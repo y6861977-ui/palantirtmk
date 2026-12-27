@@ -1,0 +1,19 @@
+{
+  "saveOnly": "Sadece Kaydet",
+  "toast": {
+    "error": {
+      "savingError": "Yapılandırma kaydedilirken hata oluştu"
+    },
+    "success": {
+      "copyToClipboard": "Yapılandırma panoya kopyalandı.",
+      "saved": "Yapılandırma başarıyla kaydedildi."
+    }
+  },
+  "copyConfig": "Yapılandırmayı Kopyala",
+  "configEditor": "Yapılandırma Düzenleyicisi",
+  "documentTitle": "Yapılandırma Düzenleyicisi - Frigate",
+  "saveAndRestart": "Kaydet & Yeniden Başlat",
+  "confirm": "Kaydetmeden çıkılsın mı?",
+  "safeConfigEditor": "Yapılandırma Düzenleyicisi (Güvenli Mod)",
+  "safeModeDescription": "Frigate, yapılandırmanızdaki bir hata nedeniyle güvenli moda geçti."
+}
