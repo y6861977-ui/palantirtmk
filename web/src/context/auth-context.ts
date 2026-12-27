@@ -4,6 +4,7 @@ export interface AuthState {
   user: { username: string; role: string | null } | null;
   allowedCameras: string[];
   fullCameraAccess: boolean;
+  mayReadActionLog: boolean;
   isLoading: boolean;
   isAuthenticated: boolean; // true if auth is required
 }
@@ -19,6 +20,7 @@ export const AuthContext = createContext<AuthContextType>({
     user: null,
     allowedCameras: [],
     fullCameraAccess: false,
+    mayReadActionLog: false,
     isLoading: true,
     isAuthenticated: false,
   },

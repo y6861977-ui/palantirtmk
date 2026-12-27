@@ -73,8 +73,19 @@ export default function RoleChangeDialog({
                 </span>
                 : {t("users.dialog.changeRole.roleInfo.viewerDesc")}
               </li>
+              <li>
+                <span className="font-medium">
+                  {t("users.dialog.changeRole.roleInfo.owner")}
+                </span>
+                : {t("users.dialog.changeRole.roleInfo.ownerDesc")}
+              </li>
               {availableRoles
-                .filter((role) => role !== "admin" && role !== "viewer")
+                .filter(
+                  (role) =>
+                    role !== "admin" &&
+                    role !== "owner" &&
+                    role !== "viewer",
+                )
                 .map((role) => (
                   <li key={role}>
                     <span className="font-medium">{role}</span>:{" "}
@@ -98,17 +109,21 @@ export default function RoleChangeDialog({
                   <div className="flex items-center gap-2">
                     {role === "admin" ? (
                       <LuShield className="size-4 text-primary" />
-                    ) : role === "viewer" ? (
+                    ) : role === "viewer" || role === "owner" ? (
                       <LuUser className="size-4 text-primary" />
                     ) : (
                       <LuUser className="size-4 text-muted-foreground" />
                     )}
                     <span>
-                      {role === "admin"
-                        ? t("role.admin", { ns: "common" })
-                        : role === "viewer"
-                          ? t("role.viewer", { ns: "common" })
-                          : role}
+                      {role === "admin" ? (
+                        t("role.admin", { ns: "common" })
+                      ) : role === "owner" ? (
+                        t("role.owner", { ns: "common" })
+                      ) : role === "viewer" ? (
+                        t("role.viewer", { ns: "common" })
+                      ) : (
+                        role
+                      )}
                     </span>
                   </div>
                 </SelectItem>

@@ -8,6 +8,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     user: null,
     allowedCameras: [],
     fullCameraAccess: false,
+    mayReadActionLog: false,
     isLoading: true,
     isAuthenticated: false,
   });
@@ -27,6 +28,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           user: null,
           allowedCameras: [],
           fullCameraAccess: false,
+          mayReadActionLog: false,
           isLoading: false,
           isAuthenticated: true,
         });
@@ -48,6 +50,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           user: newUser,
           allowedCameras,
           fullCameraAccess: profile.full_camera_access === true,
+          mayReadActionLog: profile.may_read_action_log === true,
           isLoading: false,
           isAuthenticated: true,
         });
@@ -57,6 +60,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           user: null,
           allowedCameras: [],
           fullCameraAccess: profile.full_camera_access === true,
+          mayReadActionLog: false,
           isLoading: false,
           isAuthenticated: false,
         });
@@ -78,6 +82,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user: null,
       allowedCameras: [],
       fullCameraAccess: false,
+      mayReadActionLog: false,
       isLoading: false,
       isAuthenticated: true,
     });

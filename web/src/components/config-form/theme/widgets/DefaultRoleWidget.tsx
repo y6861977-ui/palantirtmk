@@ -11,7 +11,7 @@ import {
 import type { ConfigFormContext } from "@/types/configForm";
 import { getSizedFieldClassName } from "../utils";
 
-const BUILT_IN_ROLES = ["admin", "viewer"];
+const BUILT_IN_ROLES = ["admin", "owner", "viewer"];
 const NONE_ROLE = "none";
 
 export function DefaultRoleWidget(props: WidgetProps) {

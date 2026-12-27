@@ -27,6 +27,7 @@ import environmentVars from "./section-configs/environment_vars";
 import faceRecognition from "./section-configs/face_recognition";
 import ffmpeg from "./section-configs/ffmpeg";
 import genai from "./section-configs/genai";
+import installation from "./section-configs/installation";
 import live from "./section-configs/live";
 import logger from "./section-configs/logger";
 import lpr from "./section-configs/lpr";
@@ -77,6 +78,7 @@ export const sectionConfigs: Record<string, SectionConfigOverrides> = {
   telemetry,
   models,
   genai,
+  installation,
   classification,
 };
 

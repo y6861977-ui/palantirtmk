@@ -562,6 +562,10 @@ export interface FrigateConfig {
     logs: Record<string, string>;
   };
 
+  installation: {
+    ordinary_pc: boolean;
+  };
+
   models: DetectionModelConfig[];
 
   motion: Record<string, unknown> | null;
