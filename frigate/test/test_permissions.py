@@ -54,23 +54,31 @@ class TestOwnerRoleConfig(unittest.TestCase):
         self.assertEqual(config.auth.roles["guard"], ["front_door"])
         self.assertIn("owner", config.auth.roles)
 
-    def test_owner_is_a_reserved_role_name(self):
-        with self.assertRaises(ValidationError):
-            FrigateConfig(
-                **{
-                    **MINIMAL_CONFIG,
-                    "auth": {"roles": {"owner": ["front_door"]}},
-                }
-            )
+    def test_custom_owner_role_is_migrated_not_rejected(self):
+        # an existing custom role named "owner" is renamed, not an error, so
+        # older installations keep starting; see test_http_owner_migration
+        config = FrigateConfig(
+            **{
+                **MINIMAL_CONFIG,
+                "auth": {"roles": {"owner": ["front_door"]}},
+            }
+        )
+
+        self.assertEqual(config.auth.roles["owner"], [])
+        self.assertEqual(config.auth.roles["owner_renamed"], ["front_door"])
+        self.assertEqual(config.auth.owner_role_renames, {"owner": "owner_renamed"})
 
     def test_owner_is_reserved_regardless_of_case(self):
-        with self.assertRaises(ValidationError):
-            FrigateConfig(
-                **{
-                    **MINIMAL_CONFIG,
-                    "auth": {"roles": {"OWNER": ["front_door"]}},
-                }
-            )
+        config = FrigateConfig(
+            **{
+                **MINIMAL_CONFIG,
+                "auth": {"roles": {"OWNER": ["front_door"]}},
+            }
+        )
+
+        self.assertEqual(config.auth.roles["owner"], [])
+        self.assertEqual(config.auth.roles["owner_renamed"], ["front_door"])
+        self.assertEqual(config.auth.owner_role_renames, {"OWNER": "owner_renamed"})
 
     def test_builtin_roles_cannot_be_limited(self):
         for reserved in ("admin", "viewer"):
