@@ -137,6 +137,9 @@ jobs:
         env:
           DOCKER_BUILDKIT: "1"
         run: devcontainer build --workspace-folder .
+      - name: Report disk space after build
+        if: always()
+        run: df -h
       - name: Start devcontainer
         run: devcontainer up --workspace-folder .
       - name: Run mypy in devcontainer
