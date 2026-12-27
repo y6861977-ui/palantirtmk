@@ -5,6 +5,7 @@ never touch the built-in admin account, and (until the product owner decides)
 cannot change retention, turn recording off, or change storage paths.
 """
 
+import io as _io
 import os
 import tempfile
 import unittest
@@ -12,6 +13,9 @@ from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import ruamel.yaml
+
+from frigate.api.auth import hash_password
 from frigate.models import (
     Event,
     Export,
@@ -26,6 +30,45 @@ from frigate.test.http_api.base_http_test import AuthTestClient, BaseTestHttp
 OWNER_HEADERS = {"remote-user": "owner", "remote-role": "site_owner"}
 VIEWER_HEADERS = {"remote-user": "viewer", "remote-role": "viewer"}
 LIMITED_HEADERS = {"remote-user": "guard", "remote-role": "limited_guard"}
+
+
+def _base_config_yaml() -> str:
+    config = {
+        "mqtt": {"host": "mqtt"},
+        "cameras": {
+            "front_door": {
+                "ffmpeg": {
+                    "inputs": [
+                        {"path": "rtsp://10.0.0.1:554/video", "roles": ["detect"]}
+                    ]
+                },
+                "detect": {"height": 1080, "width": 1920, "fps": 5},
+                "record": {"enabled": True, "continuous": {"days": 3}},
+                "enabled": True,
+            },
+            "back_door": {
+                "ffmpeg": {
+                    "inputs": [
+                        {"path": "rtsp://10.0.0.2:554/video", "roles": ["detect"]}
+                    ]
+                },
+                "detect": {"height": 1080, "width": 1920, "fps": 5},
+            },
+        },
+    }
+    yaml = ruamel.yaml.YAML()
+    stream = _io.StringIO()
+    yaml.dump(config, stream)
+    return stream.getvalue()
+
+
+def _mutated_yaml(base: str, mutate) -> str:
+    yaml = ruamel.yaml.YAML()
+    config = yaml.load(base)
+    mutate(config)
+    stream = _io.StringIO()
+    yaml.dump(config, stream)
+    return stream.getvalue()
 
 
 class TestHttpOwnerManage(BaseTestHttp):
@@ -360,7 +403,6 @@ class TestHttpOwnerManage(BaseTestHttp):
             headers=OWNER_HEADERS,
             json={
                 "config_data": config_data,
-                "update_topic": "config/test",
                 "requires_restart": 0,
             },
         )
@@ -758,3 +800,475 @@ class TestHttpOwnerManage(BaseTestHttp):
 
 if __name__ == "__main__":
     unittest.main()
+
+# ── Review findings 1-12 and gaps ───────────────────────────────────────────
+
+
+class TestHttpOwnerReviewFindings(BaseTestHttp):
+    """One test per must-fix finding from the independent review."""
+
+    def setUp(self):
+        super().setUp(
+            [Event, Export, ExportCase, Previews, Recordings, ReviewSegment, User]
+        )
+        self.minimal_config["cameras"]["back_door"] = {
+            "ffmpeg": {
+                "inputs": [{"path": "rtsp://10.0.0.2:554/video", "roles": ["detect"]}]
+            },
+            "detect": {"height": 1080, "width": 1920, "fps": 5},
+        }
+        self.minimal_config["auth"] = {
+            "roles": {"limited_guard": ["front_door"]},
+        }
+        self.app = super().create_app(enforce_default_admin=True)
+        self.app.config_publisher = MagicMock()
+
+        User.create(
+            username="admin",
+            role="admin",
+            password_hash="x$y$z$w",
+            password_changed_at=datetime.now(),
+            notification_tokens=[],
+        )
+        User.create(
+            username="bob",
+            role="viewer",
+            password_hash="x$y$z$w",
+            password_changed_at=datetime.now(),
+            notification_tokens=[],
+        )
+
+    def tearDown(self):
+        self.app.dependency_overrides.clear()
+        super().tearDown()
+
+    def _put_set(self, client, config_data, **extra):
+        body = {"config_data": config_data, "requires_restart": 0, **extra}
+        return client.put("/config/set", headers=OWNER_HEADERS, json=body)
+
+    def _assert_set_refused(self, config_data, **extra):
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = self._put_set(client, config_data, **extra)
+        assert response.status_code == 403, response.text[:200]
+
+    def _config_yaml(self) -> str:
+        return _base_config_yaml()
+
+    def _write_config_file(self) -> str:
+        f = tempfile.NamedTemporaryFile(mode="w", suffix=".yml", delete=False)
+        f.write(self._config_yaml())
+        f.close()
+        self.addCleanup(os.unlink, f.name)
+        return f.name
+
+    # 1. replace_paths must be judged with the final config
+    def test_finding_1_replace_paths_cannot_remove_sections(self):
+        for section in ("cameras.back_door", "cameras.front_door.record"):
+            with self.subTest(section=section):
+                config_path = self._write_config_file()
+                with patch(
+                    "frigate.api.app.find_config_file", return_value=config_path
+                ):
+                    with AuthTestClient(self.app) as client:
+                        response = self._put_set(
+                            client,
+                            {"ui": {"timezone": "UTC"}},
+                            replace_paths=[section],
+                        )
+                assert response.status_code == 403, response.text[:200]
+
+    # 2. a bare cameras.<name> path with an empty value deletes the camera
+    def test_finding_2_empty_camera_value_cannot_remove_camera(self):
+        self._assert_set_refused({"cameras": {"back_door": ""}})
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = client.put(
+                    "/config/set?cameras.back_door=",
+                    headers=OWNER_HEADERS,
+                    json={"requires_restart": 0},
+                )
+        assert response.status_code == 403, response.text[:200]
+
+    # 3. escaped keys and whole-dict values are judged with the final config
+    def test_finding_3_escaped_key_cannot_reach_record(self):
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = client.put(
+                    "/config/set?cameras.front_door.record%5C.enabled=false",
+                    headers=OWNER_HEADERS,
+                    json={"requires_restart": 0},
+                )
+        assert response.status_code == 403, response.text[:200]
+
+    def test_finding_3_dict_value_cannot_reach_record(self):
+        self._assert_set_refused(
+            {"cameras": {"front_door": {"record": {"enabled": False}}}}
+        )
+
+    # 4. camera profiles follow the same rules
+    def test_finding_4_profiles_cannot_disable_recording(self):
+        self._assert_set_refused(
+            {
+                "cameras": {
+                    "front_door": {
+                        "profiles": {"night": {"record": {"enabled": False}}}
+                    }
+                }
+            }
+        )
+
+    # 5. ffmpeg restriction gaps
+    def test_finding_5_output_args_values_are_checked(self):
+        self._assert_set_refused(
+            {
+                "cameras": {
+                    "front_door": {"ffmpeg": {"output_args": {"record": "-f rawvideo"}}}
+                }
+            }
+        )
+
+    def test_finding_5_unknown_preset_name_is_refused(self):
+        self._assert_set_refused(
+            {
+                "cameras": {
+                    "front_door": {"ffmpeg": {"input_args": "preset-does-not-exist"}}
+                }
+            }
+        )
+
+    def test_finding_5_new_camera_cannot_set_ffmpeg_path_or_ai(self):
+        config_path = self._write_config_file()
+
+        def add_bad_camera(config):
+            config["cameras"]["garage"] = {
+                "ffmpeg": {
+                    "path": "/bin/evil",
+                    "inputs": [
+                        {"path": "rtsp://10.0.0.9:554/video", "roles": ["detect"]}
+                    ],
+                },
+                "detect": {"height": 1080, "width": 1920, "fps": 5},
+            }
+
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = client.post(
+                    "/config/save?save_option=none",
+                    headers=OWNER_HEADERS,
+                    content=_mutated_yaml(self._config_yaml(), add_bad_camera),
+                )
+        assert response.status_code == 403
+
+        def add_ai_camera(config):
+            config["cameras"]["garage"] = {
+                "ffmpeg": {
+                    "inputs": [
+                        {"path": "rtsp://10.0.0.9:554/video", "roles": ["detect"]}
+                    ]
+                },
+                "detect": {"height": 1080, "width": 1920, "fps": 5},
+                "genai": {"test": {"provider": "openai"}},
+            }
+
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = client.post(
+                    "/config/save?save_option=none",
+                    headers=OWNER_HEADERS,
+                    content=_mutated_yaml(self._config_yaml(), add_ai_camera),
+                )
+        # genai is not a camera field at all, so the schema refuses it
+        assert response.status_code in (400, 403)
+
+    def test_finding_5_in_memory_updates_are_guarded(self):
+        with AuthTestClient(self.app) as client:
+            response = client.put(
+                "/config/set",
+                headers=OWNER_HEADERS,
+                json={
+                    "config_data": {
+                        "cameras": {"front_door": {"record": {"enabled": False}}}
+                    },
+                    "requires_restart": 0,
+                    "skip_save": True,
+                },
+            )
+        assert response.status_code == 403, response.text[:200]
+
+    # 6. every address in an ffprobe list is checked
+    def test_finding_6_second_address_in_ffprobe_list_is_checked(self):
+        with AuthTestClient(self.app) as client:
+            response = client.get(
+                "/ffprobe?paths=rtsp%3A%2F%2F10.0.0.99%3A554%2Fvideo%2C%2Fetc%2Fpasswd",
+                headers=OWNER_HEADERS,
+            )
+        assert response.status_code == 403, response.text[:200]
+
+    # 7. camera addresses must not point at the server itself
+    def test_finding_7_loopback_camera_address_is_refused(self):
+        self._assert_set_refused(
+            {
+                "cameras": {
+                    "front_door": {
+                        "ffmpeg": {
+                            "inputs": [
+                                {
+                                    "path": "rtsp://127.0.0.1:554/secret",
+                                    "roles": ["detect"],
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        )
+
+    def test_finding_7_wizard_restream_address_is_allowed(self):
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = self._put_set(
+                    client,
+                    {
+                        "cameras": {
+                            "front_door": {
+                                "ffmpeg": {
+                                    "inputs": [
+                                        {
+                                            "path": "rtsp://127.0.0.1:8554/front_door",
+                                            "input_args": "preset-rtsp-restream",
+                                            "roles": ["detect"],
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                )
+        assert response.status_code == 200, response.text[:200]
+
+    def test_finding_7_servers_own_address_is_refused(self):
+        with patch(
+            "frigate.permissions._server_own_addresses",
+            lambda: frozenset({"10.0.0.1"}),
+        ):
+            self._assert_set_refused(
+                {
+                    "cameras": {
+                        "front_door": {
+                            "ffmpeg": {
+                                "inputs": [
+                                    {
+                                        "path": "rtsp://10.0.0.1:8555/live",
+                                        "roles": ["detect"],
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            )
+
+    # 8. update_topic must match the changed section and never remove
+    def test_finding_8_update_topic_cannot_remove(self):
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = self._put_set(
+                    client,
+                    {"cameras": {"front_door": {"detect": {"fps": 10}}}},
+                    update_topic="config/cameras/front_door/remove",
+                )
+        assert response.status_code == 403, response.text[:200]
+
+    def test_finding_8_update_topic_must_match_section(self):
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                mismatch = self._put_set(
+                    client,
+                    {"cameras": {"front_door": {"detect": {"fps": 10}}}},
+                    update_topic="config/ui",
+                )
+                match = self._put_set(
+                    client,
+                    {"cameras": {"front_door": {"detect": {"fps": 10}}}},
+                    update_topic="config/cameras/front_door/detect",
+                )
+        assert mismatch.status_code == 403, mismatch.text[:200]
+        assert match.status_code == 200, match.text[:200]
+
+    # 9. the exact wizard requests work for the owner
+    def test_finding_9_wizard_camera_save_with_enabled_true(self):
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = self._put_set(
+                    client,
+                    {
+                        "cameras": {
+                            "garage": {
+                                "enabled": True,
+                                "friendly_name": "Garage",
+                                "ffmpeg": {
+                                    "inputs": [
+                                        {
+                                            "path": "rtsp://10.0.0.9:554/video",
+                                            "input_args": "preset-rtsp-generic",
+                                            "roles": ["detect"],
+                                        }
+                                    ]
+                                },
+                                "detect": {"height": 1080, "width": 1920, "fps": 5},
+                            }
+                        }
+                    },
+                    update_topic="config/cameras/garage/detect",
+                )
+        assert response.status_code == 200, response.text[:200]
+
+    def test_finding_9_wizard_go2rtc_stream_save_and_create(self):
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                save = self._put_set(
+                    client,
+                    {
+                        "go2rtc": {
+                            "streams": {
+                                "garage": [
+                                    "rtsp://10.0.0.9:554/video#backchannel=0",
+                                    "rtsp://10.0.0.9:554/video",
+                                ]
+                            }
+                        }
+                    },
+                )
+        assert save.status_code == 200, save.text[:200]
+
+        with patch("frigate.api.camera.requests.put") as mock_put:
+            mock_put.return_value.ok = True
+            with AuthTestClient(self.app) as client:
+                create = client.put(
+                    "/go2rtc/streams/garage?src=rtsp%3A%2F%2F10.0.0.9%3A554%2Fvideo",
+                    headers=OWNER_HEADERS,
+                )
+        assert create.status_code == 200, create.text[:200]
+
+    # 10. new secret placeholders are refused
+    def test_finding_10_new_frigate_placeholder_is_refused(self):
+        self._assert_set_refused(
+            {
+                "cameras": {
+                    "front_door": {
+                        "ffmpeg": {
+                            "inputs": [
+                                {
+                                    "path": "rtsp://camera.example.com/{FRIGATE_FOO}",
+                                    "roles": ["detect"],
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        )
+
+    # 11. probe hosts must not point at the server
+    def test_finding_11_onvif_and_reolink_hosts_are_checked(self):
+        with AuthTestClient(self.app) as client:
+            onvif = client.get("/onvif/probe?host=127.0.0.1", headers=OWNER_HEADERS)
+            reolink = client.get(
+                "/reolink/detect?host=127.0.0.1", headers=OWNER_HEADERS
+            )
+        assert onvif.status_code == 403, onvif.text[:200]
+        assert reolink.status_code == 403, reolink.text[:200]
+
+    # 12. owners cannot overwrite or delete existing go2rtc streams
+    def test_finding_12_existing_go2rtc_stream_is_protected(self):
+        with patch("frigate.api.camera._is_existing_go2rtc_stream", return_value=True):
+            with AuthTestClient(self.app) as client:
+                overwrite = client.put(
+                    "/go2rtc/streams/front_door_main?src=rtsp%3A%2F%2F10.0.0.9%2Fvideo",
+                    headers=OWNER_HEADERS,
+                )
+                delete = client.delete(
+                    "/go2rtc/streams/front_door_main", headers=OWNER_HEADERS
+                )
+        assert overwrite.status_code == 403, overwrite.text[:200]
+        assert delete.status_code == 403
+
+    # gaps: second admin accounts are protected too
+    def test_gap_owner_cannot_delete_or_demote_second_admin(self):
+        User.create(
+            username="admin2",
+            role="admin",
+            password_hash="x$y$z$w",
+            password_changed_at=datetime.now(),
+            notification_tokens=[],
+        )
+
+        with AuthTestClient(self.app) as client:
+            delete = client.delete("/users/admin2", headers=OWNER_HEADERS)
+            demote = client.put(
+                "/users/admin2/role", headers=OWNER_HEADERS, json={"role": "viewer"}
+            )
+        assert delete.status_code == 403
+        assert demote.status_code == 403
+
+    def test_gap_owner_can_change_own_password(self):
+        User.create(
+            username="owner",
+            role="site_owner",
+            password_hash=hash_password("old-long-password", iterations=1),
+            password_changed_at=datetime.now(),
+            notification_tokens=[],
+        )
+
+        with AuthTestClient(self.app) as client:
+            response = client.put(
+                "/users/owner/password",
+                headers=OWNER_HEADERS,
+                json={
+                    "password": "new-long-password",
+                    "old_password": "old-long-password",
+                },
+            )
+        assert response.status_code == 200, response.text[:200]
+
+    def test_gap_viewer_cannot_probe_account_names_via_password(self):
+        with AuthTestClient(self.app) as client:
+            existing = client.put(
+                "/users/bob/password",
+                headers=VIEWER_HEADERS,
+                json={"password": "new-long-password"},
+            )
+            missing = client.put(
+                "/users/nobody/password",
+                headers=VIEWER_HEADERS,
+                json={"password": "new-long-password"},
+            )
+        assert existing.status_code == 403
+        assert missing.status_code == 403
+
+    def test_small_version_change_is_refused(self):
+        current = {"mqtt": {"host": "mqtt"}, "version": "1"}
+        new = {"mqtt": {"host": "mqtt"}, "version": "0.13"}
+        from frigate.permissions import owner_config_change_violation
+
+        self.assertIsNotNone(owner_config_change_violation(current, new))
+
+    def test_small_unreadable_saved_config_refuses_owner_save(self):
+        with AuthTestClient(self.app) as client:
+            response = client.post(
+                "/config/save?save_option=none",
+                headers=OWNER_HEADERS,
+                content=self._config_yaml(),
+            )
+        # no config file exists at the (unpatched) path in tests; the owner
+        # must be refused instead of comparing against an empty config
+        assert response.status_code == 403, response.text[:200]

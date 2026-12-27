@@ -339,12 +339,18 @@ class TestOwnerConfigGuards(unittest.TestCase):
 
     def test_recording_and_camera_switches_are_refused(self):
         self.assertIsNotNone(owner_config_set_violation("record.enabled", False))
-        self.assertIsNotNone(
-            owner_config_set_violation("cameras.front_door.record.enabled", False)
-        )
-        self.assertIsNotNone(
-            owner_config_set_violation("cameras.front_door.enabled", False)
-        )
+
+        current = self._raw()
+        disabled_camera = self._raw({"enabled": False})
+        self.assertIsNotNone(owner_config_change_violation(current, disabled_camera))
+
+        recording_off = self._raw()
+        recording_off["record"] = {"enabled": True, "continuous": {"days": 3}}
+        recording_off["cameras"]["front_door"]["record"] = {
+            "enabled": False,
+            "continuous": {"days": 3},
+        }
+        self.assertIsNotNone(owner_config_change_violation(current, recording_off))
 
     def test_admin_surface_is_refused(self):
         for key_path in (
@@ -360,12 +366,27 @@ class TestOwnerConfigGuards(unittest.TestCase):
             "mqtt.host",
             "cameras.front_door.record.export.timelapse",
             "cameras.front_door.genai.test.provider",
-            "cameras.front_door.ffmpeg.path",
             "notifications.email",
             "future_feature.enabled",
         ):
             with self.subTest(key_path=key_path):
                 self.assertIsNotNone(owner_config_set_violation(key_path, "x"))
+
+    def test_camera_ffmpeg_path_and_unknown_fields_are_refused(self):
+        current = self._raw()
+        binary_change = self._raw()
+        binary_change["cameras"]["front_door"]["ffmpeg"]["path"] = "/bin/evil"
+        self.assertIsNotNone(owner_config_change_violation(current, binary_change))
+
+        unknown_field = self._raw()
+        unknown_field["cameras"]["front_door"]["hacked"] = True
+        self.assertIsNotNone(owner_config_change_violation(current, unknown_field))
+
+        profile_record = self._raw()
+        profile_record["cameras"]["front_door"].setdefault("profiles", {})["night"] = {
+            "record": {"enabled": False}
+        }
+        self.assertIsNotNone(owner_config_change_violation(current, profile_record))
 
     def test_allowed_set_paths_pass(self):
         for key_path in (

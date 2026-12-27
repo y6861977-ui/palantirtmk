@@ -3,6 +3,7 @@
 import os
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from pydantic import ValidationError
@@ -47,7 +48,9 @@ class TestGo2RtcAddStreamSubstitution(unittest.TestCase):
 
         with patch.object(camera_api.requests, "put", side_effect=fake_put):
             camera_api.go2rtc_add_stream(
-                request=MagicMock(), stream_name="cam1", src=src
+                request=SimpleNamespace(headers={"remote-role": "admin"}),
+                stream_name="cam1",
+                src=src,
             )
         return captured["params"]["src"]
 

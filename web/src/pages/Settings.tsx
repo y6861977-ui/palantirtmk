@@ -528,7 +528,7 @@ export default function Settings() {
     go2rtc: { streams: Record<string, string | string[]> };
   }>(isAdmin ? "config/raw_paths" : null);
 
-  const isOwner = auth.user?.role === "owner";
+  const isOwner = auth.user?.role === "site_owner";
 
   const visibleSettingsViews = isAdmin
     ? allSettingsViews

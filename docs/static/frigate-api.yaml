@@ -405,7 +405,7 @@ paths:
         - Camera
       summary: Go2Rtc Delete Stream
       description: |-
-        **Access:** Any authenticated user.
+        **Access:** Admin role required.
 
         Delete a go2rtc stream.
       operationId: go2rtc_delete_stream_go2rtc_streams__stream_name__delete
@@ -429,8 +429,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
       security:
-        - frigateUserAuth: []
-      x-required-role: any
+        - frigateAdminAuth: []
+      x-required-role: admin
   /go2rtc/streams/{stream_name}/bitrate:
     get:
       tags:

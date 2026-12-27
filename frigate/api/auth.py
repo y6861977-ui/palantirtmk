@@ -1214,12 +1214,8 @@ async def update_password(
     current_username = current_user.get("username")
     current_role = current_user.get("role")
 
-    try:
-        user = User.get_by_id(username)
-    except DoesNotExist:
-        return JSONResponse(content={"message": "User not found"}, status_code=404)
-
-    # Who may target which account:
+    # Who may target which account, checked before the account lookup so the
+    # response does not reveal which account names exist:
     # - admins may change any password
     # - anyone may change their own password (verified below)
     # - the owner (users:manage) may change any non-admin password
@@ -1228,11 +1224,21 @@ async def update_password(
             raise HTTPException(
                 status_code=403, detail="Users can only update their own password"
             )
-        if user.role == ROLE_ADMIN:
-            raise HTTPException(
-                status_code=403,
-                detail="Only admins may change an admin user's password",
-            )
+
+    try:
+        user = User.get_by_id(username)
+    except DoesNotExist:
+        return JSONResponse(content={"message": "User not found"}, status_code=404)
+
+    if (
+        current_role != ROLE_ADMIN
+        and current_username != username
+        and user.role == ROLE_ADMIN
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Only admins may change an admin user's password",
+        )
 
     HASH_ITERATIONS = request.app.frigate_config.auth.hash_iterations
 

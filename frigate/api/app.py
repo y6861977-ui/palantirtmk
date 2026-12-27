@@ -61,9 +61,8 @@ from frigate.permissions import (
     PERMISSION_CAMERAS_MANAGE,
     PERMISSION_SETTINGS_MANAGE,
     ROLE_ADMIN,
-    owner_camera_value_violation,
     owner_config_change_violation,
-    owner_config_set_violation,
+    owner_update_topic_violation,
 )
 from frigate.plus import PlusKeyStatus, PlusRateLimitError, load_plus_model_info
 from frigate.stats.prometheus import get_metrics, update_metrics
@@ -77,6 +76,7 @@ from frigate.util.builtin import (
     process_config_query_string,
     scope_stats_for_non_admin,
     split_config_key_path,
+    update_yaml,
     update_yaml_file_bulk,
 )
 from frigate.util.config import (
@@ -786,14 +786,20 @@ def config_save(
             with open(config_file) as f:
                 old_raw_config = f.read()
         except OSError:
-            old_raw_config = ""
+            raise HTTPException(
+                status_code=403,
+                detail="The current config cannot be read; only admins may save",
+            ) from None
 
         try:
             old_config_dict: dict = (
                 ruamel.yaml.YAML(typ="safe").load(old_raw_config) or {}
             )
         except ruamel.yaml.YAMLError:
-            old_config_dict = {}
+            raise HTTPException(
+                status_code=403,
+                detail="The current config cannot be read; only admins may save",
+            ) from None
 
         violation = owner_config_change_violation(old_config_dict, full_config)
         if violation is not None:
@@ -1025,17 +1031,29 @@ def _config_set_in_memory(request: Request, body: AppConfigSetBody) -> JSONRespo
                     content={"success": False, "message": error}, status_code=400
                 )
 
-        # Retention, turning recording off, storage paths and non-preset
-        # camera sources stay admin-only even for in-memory updates
+        # In-memory updates follow the same rules: build the config the
+        # updates would produce and judge it with the whole-config guard
         if request.headers.get("remote-role") != ROLE_ADMIN:
-            for key, value in updates.items():
-                violation = owner_config_set_violation(key, value)
-                if violation is None:
-                    violation = owner_camera_value_violation(
-                        split_config_key_path(key), value
-                    )
-                if violation is not None:
-                    raise HTTPException(status_code=403, detail=violation)
+            in_memory_base = _saved_config_from_memory(request.app.frigate_config)
+            candidate_config = copy.deepcopy(in_memory_base)
+            for key_path_str, value in updates.items():
+                key_path = split_config_key_path(key_path_str)
+                for i in range(len(key_path)):
+                    try:
+                        index = int(key_path[i])
+                        key_path[i] = (key_path[i - 1], index)
+                        key_path.pop(i - 1)
+                    except ValueError:
+                        pass
+                candidate_config = update_yaml(candidate_config, key_path, value)
+
+            violation = owner_config_change_violation(in_memory_base, candidate_config)
+            if violation is None:
+                violation = owner_update_topic_violation(
+                    body.update_topic or "", list(updates.keys())
+                )
+            if violation is not None:
+                raise HTTPException(status_code=403, detail=violation)
 
         if not updates:
             return JSONResponse(
@@ -1226,32 +1244,47 @@ def config_set(request: Request, body: AppConfigSetBody):
                         status_code=400,
                     )
 
-                # Retention, turning recording off, storage paths and
-                # non-preset camera sources stay admin-only until the product
-                # owner decides otherwise. Values already in the saved config
-                # are skipped so unrelated edits keep working.
+                old_yaml = ruamel.yaml.YAML(typ="safe").load(old_raw_config) or {}
+
+                # The owner may only save a final config that passes the
+                # same whole-config allow-list as /config/save: build the
+                # config that updates and replace_paths would produce and
+                # judge that, not the individual fields.
                 if request.headers.get("remote-role") != ROLE_ADMIN:
-                    saved_lookup = (
-                        saved_config if isinstance(saved_config, dict) else {}
+                    effective_updates = dict(updates)
+                    if body.replace_paths:
+                        effective_updates = {
+                            **{
+                                path: ""
+                                for path in body.replace_paths
+                                if _config_path_exists(old_yaml, path)
+                            },
+                            **effective_updates,
+                        }
+
+                    candidate_config = copy.deepcopy(old_yaml)
+                    for key_path_str, value in effective_updates.items():
+                        key_path = split_config_key_path(key_path_str)
+                        for i in range(len(key_path)):
+                            try:
+                                index = int(key_path[i])
+                                key_path[i] = (key_path[i - 1], index)
+                                key_path.pop(i - 1)
+                            except ValueError:
+                                pass
+                        candidate_config = update_yaml(
+                            candidate_config, key_path, value
+                        )
+
+                    violation = owner_config_change_violation(
+                        old_yaml, candidate_config
                     )
-
-                    def _saved_value(parts: list[str]):
-                        node = saved_lookup
-                        for part in parts:
-                            if not isinstance(node, dict):
-                                return None
-                            node = node.get(part)
-                        return node
-
-                    for key, value in updates.items():
-                        violation = owner_config_set_violation(key, value)
-                        if violation is None:
-                            parts = split_config_key_path(key)
-                            violation = owner_camera_value_violation(
-                                parts, value, _saved_value(parts)
-                            )
-                        if violation is not None:
-                            raise HTTPException(status_code=403, detail=violation)
+                    if violation is None:
+                        violation = owner_update_topic_violation(
+                            body.update_topic or "", list(effective_updates.keys())
+                        )
+                    if violation is not None:
+                        raise HTTPException(status_code=403, detail=violation)
 
                 if not updates:
                     return JSONResponse(
@@ -1267,7 +1300,6 @@ def config_set(request: Request, body: AppConfigSetBody):
                 # delete replaced paths first so their maps are rewritten in
                 # the order sent; update_yaml would otherwise keep old order
                 if body.replace_paths:
-                    old_yaml = ruamel.yaml.YAML(typ="safe").load(old_raw_config) or {}
                     updates = {
                         **{
                             path: ""

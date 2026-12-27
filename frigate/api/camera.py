@@ -21,6 +21,7 @@ from zeep.transports import AsyncTransport
 
 from frigate.api.auth import (
     _get_stream_owner_cameras,
+    _is_existing_go2rtc_stream,
     allow_any_authenticated,
     get_current_user,
     require_go2rtc_stream_access,
@@ -38,7 +39,8 @@ from frigate.config.camera.updater import (
 from frigate.models import User
 from frigate.permissions import (
     PERMISSION_CAMERAS_MANAGE,
-    owner_camera_source_violation,
+    owner_camera_address_violation,
+    owner_camera_source_and_address_violation,
 )
 from frigate.util.builtin import (
     clean_camera_user_pass,
@@ -174,6 +176,27 @@ def go2rtc_camera_stream(request: Request, stream_name: str):
     return JSONResponse(content=_clean_stream(request, r.json()))
 
 
+def _configured_go2rtc_sources(request: Request, stream_name: str) -> list[str] | None:
+    """Current source list of a go2rtc stream from config or the running go2rtc."""
+    config_streams = getattr(request.app.frigate_config.go2rtc, "streams", None) or {}
+    if stream_name in config_streams:
+        configured = config_streams[stream_name]
+        return configured if isinstance(configured, list) else [configured]
+
+    try:
+        r = requests.get("http://127.0.0.1:1984/api/streams", timeout=2)
+    except requests.RequestException:
+        return None
+    if not r.ok:
+        return None
+    try:
+        stream = r.json().get(stream_name) or {}
+        sources = stream.get("src") or []
+        return sources if isinstance(sources, list) else [sources]
+    except ValueError:
+        return None
+
+
 @router.put(
     "/go2rtc/streams/{stream_name}",
     dependencies=[Depends(require_permission(PERMISSION_CAMERAS_MANAGE))],
@@ -182,12 +205,43 @@ def go2rtc_add_stream(request: Request, stream_name: str, src: str = ""):
     """Add or update a go2rtc stream configuration."""
     is_privileged = request.headers.get("remote-role") == "admin"
     if src and not is_privileged:
-        violation = owner_camera_source_violation(src)
-        if violation is not None:
+        if "{FRIGATE_" in src:
             return JSONResponse(
-                content={"success": False, "message": violation},
+                content={
+                    "success": False,
+                    "message": "New {FRIGATE_*} placeholders are not allowed "
+                    "for the owner role",
+                },
                 status_code=403,
             )
+        # owners may create new stream names for cameras they add, and may
+        # re-save a stream with the same source, but not change an existing
+        # stream to a different source
+        if _is_existing_go2rtc_stream(request, stream_name):
+            resolved_for_check = src
+            try:
+                resolved_for_check = substitute_frigate_vars(src)
+            except UnknownVariableError:
+                pass
+            current_sources = _configured_go2rtc_sources(request, stream_name)
+            if current_sources is None or (
+                resolved_for_check not in current_sources and src not in current_sources
+            ):
+                return JSONResponse(
+                    content={
+                        "success": False,
+                        "message": "Changing an existing go2rtc stream "
+                        "requires the admin role",
+                    },
+                    status_code=403,
+                )
+        else:
+            violation = owner_camera_source_and_address_violation(src)
+            if violation is not None:
+                return JSONResponse(
+                    content={"success": False, "message": violation},
+                    status_code=403,
+                )
 
     if src and is_restricted_go2rtc_api_source(src):
         logger.warning(
@@ -212,7 +266,7 @@ def go2rtc_add_stream(request: Request, stream_name: str, src: str = ""):
 
             if is_restricted_go2rtc_api_source(resolved_src) or (
                 not is_privileged
-                and owner_camera_source_violation(resolved_src) is not None
+                and owner_camera_source_and_address_violation(resolved_src) is not None
             ):
                 logger.warning(
                     "Rejected go2rtc stream '%s' with restricted source",
@@ -259,7 +313,7 @@ def go2rtc_add_stream(request: Request, stream_name: str, src: str = ""):
 
 @router.delete(
     "/go2rtc/streams/{stream_name}",
-    dependencies=[Depends(require_permission(PERMISSION_CAMERAS_MANAGE))],
+    dependencies=[Depends(require_role(["admin"]))],
 )
 def go2rtc_delete_stream(stream_name: str):
     """Delete a go2rtc stream."""
@@ -337,13 +391,14 @@ def ffprobe(request: Request, paths: str = "", detailed: bool = False):
         request.headers.get("remote-role") != "admin"
     ):
         # the wizard probes camera URLs (rtsp and similar); anything else
-        # would run ffprobe on an arbitrary server path
-        violation = owner_camera_source_violation(path_param)
-        if violation is not None:
-            return JSONResponse(
-                content={"success": False, "message": violation},
-                status_code=403,
-            )
+        # would run ffprobe on an arbitrary server path or address
+        for address in path_param.split(","):
+            violation = owner_camera_source_and_address_violation(address.strip())
+            if violation is not None:
+                return JSONResponse(
+                    content={"success": False, "message": violation},
+                    status_code=403,
+                )
 
     if path_param.startswith("camera"):
         camera = path_param[7:]
@@ -527,7 +582,7 @@ def ffprobe_snapshot(request: Request, url: str = "", timeout: int = 10):
         )
 
     if request.headers.get("remote-role") != "admin":
-        violation = owner_camera_source_violation(url)
+        violation = owner_camera_source_and_address_violation(url)
         if violation is not None:
             return JSONResponse(
                 content={"success": False, "message": violation},
@@ -563,7 +618,9 @@ def ffprobe_snapshot(request: Request, url: str = "", timeout: int = 10):
     "/reolink/detect",
     dependencies=[Depends(require_permission(PERMISSION_CAMERAS_MANAGE))],
 )
-def reolink_detect(host: str = "", username: str = "", password: str = ""):
+def reolink_detect(
+    request: Request, host: str = "", username: str = "", password: str = ""
+):
     """
     Detect Reolink camera capabilities and recommend optimal protocol.
 
@@ -575,6 +632,14 @@ def reolink_detect(host: str = "", username: str = "", password: str = ""):
             content={"success": False, "message": "Host parameter is required"},
             status_code=400,
         )
+
+    if request.headers.get("remote-role") != "admin":
+        violation = owner_camera_address_violation(f"http://{host}")
+        if violation is not None:
+            return JSONResponse(
+                content={"success": False, "message": violation},
+                status_code=403,
+            )
 
     if not username:
         return JSONResponse(
@@ -828,6 +893,14 @@ async def onvif_probe(
             content={"success": False, "message": "host parameter is required"},
             status_code=400,
         )
+
+    if request.headers.get("remote-role") != "admin":
+        violation = owner_camera_address_violation(f"http://{host}")
+        if violation is not None:
+            return JSONResponse(
+                content={"success": False, "message": violation},
+                status_code=403,
+            )
 
     # Validate host format
     if not _is_valid_host(host):
@@ -1212,6 +1285,18 @@ async def onvif_probe(
                     rtsp_candidates.append({"source": "pattern", "uri": uri})
         except Exception:
             logger.debug("Failed to collect RTSP candidates")
+
+        if request.headers.get("remote-role") != "admin":
+            # a probed device can return addresses the owner rule would
+            # refuse; only test candidates that pass it
+            allowed_candidates = []
+            for candidate in rtsp_candidates:
+                violation = owner_camera_source_and_address_violation(candidate["uri"])
+                if violation is None:
+                    allowed_candidates.append(candidate)
+                else:
+                    logger.debug("Skipping ONVIF candidate for owner: %s", violation)
+            rtsp_candidates = allowed_candidates
 
         # Optionally test RTSP candidates using ffprobe_stream
         tested_candidates = []

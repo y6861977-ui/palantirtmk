@@ -4,14 +4,22 @@ The rules enforced here were confirmed by the product owner in
 docs/product/roadmap.md: the admin can do everything the owner can; the
 action log is read by the admin and the owner only, while no user, including
 admin and owner, may edit or delete its entries. The owner may add, edit and
-remove cameras, manage users and change settings, but may not delete video,
-may not touch the built-in admin account, and may not shorten retention,
+remove cameras, manage users and change settings, but may not delete video, may not remove cameras (retention cleanup
+deletes their recordings), may not touch the built-in admin account, and may not shorten retention,
 turn recording off or change storage paths until the product owner decides
 otherwise. This module is the single place that decides which roles hold
 which product permissions, so endpoints and tests check the same thing.
 """
 
 from __future__ import annotations
+
+import ipaddress
+import re
+import socket
+import urllib.parse
+from functools import cache
+
+from frigate.util.builtin import split_config_key_path
 
 __all__ = [
     "PERMISSION_ACTION_LOG_READ",
@@ -23,10 +31,13 @@ __all__ = [
     "ROLE_VIEWER",
     "has_permission",
     "may_read_action_log",
+    "owner_camera_address_violation",
+    "owner_camera_source_and_address_violation",
     "owner_camera_source_violation",
     "owner_camera_value_violation",
     "owner_config_change_violation",
     "owner_config_set_violation",
+    "owner_update_topic_violation",
 ]
 
 ROLE_ADMIN = "admin"
@@ -67,12 +78,14 @@ _ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
 }
 
 # Allow-list of top-level config sections the owner may change. Everything
-# else (auth, proxy, database, mqtt, go2rtc, ffmpeg, environment variables,
+# else (auth, proxy, database, mqtt, ffmpeg, environment variables,
 # enrichments, system internals, ...) is refused by default. Retention and
 # recording changes are admin-only until the product owner decides otherwise.
+# The owner may add and edit cameras; removing a camera is admin-only because
+# the retention cleanup deletes the recordings of cameras that no longer
+# exist. go2rtc streams are handled separately below.
 _OWNER_ALLOWED_TOP_LEVEL = frozenset(
     {
-        "version",  # metadata string
         "ui",
         "birdseye",
         "detect",
@@ -86,8 +99,35 @@ _OWNER_ALLOWED_TOP_LEVEL = frozenset(
     }
 )
 
-# Per-camera fields the owner may not change. record covers retention,
-# recording on/off and export settings; the enrichments are admin-only.
+# Camera fields the owner may change, by name. An unknown field is refused.
+_OWNER_CAMERA_ALLOWED_FIELDS = frozenset(
+    {
+        "name",
+        "friendly_name",
+        "enabled",  # true only on a new camera, see the walk below
+        "audio",
+        "birdseye",
+        "detect",
+        "ffmpeg",
+        "live",
+        "motion",
+        "objects",
+        "review",
+        "snapshots",
+        "timestamp_style",
+        "best_image_timeout",
+        "mqtt",
+        "notifications",
+        "onvif",
+        "type",
+        "ui",
+        "webui_url",
+        "zones",
+        "profiles",  # same rules apply inside each profile
+    }
+)
+
+# Camera fields the owner may never change, on a camera or inside a profile.
 _OWNER_CAMERA_REFUSED_FIELDS = frozenset(
     {
         "record",
@@ -99,8 +139,12 @@ _OWNER_CAMERA_REFUSED_FIELDS = frozenset(
     }
 )
 
-# Per-camera ffmpeg fields that can execute an arbitrary binary.
-_OWNER_CAMERA_FFMPEG_REFUSED_FIELDS = frozenset({"path"})
+# Camera protocols an owner may use. go2rtc ffmpeg: sources are allowed only
+# when the wrapped source is itself an allowed protocol.
+_OWNER_CAMERA_SOURCE_SCHEMES = frozenset({"rtsp", "rtsps", "http", "https", "rtmp"})
+
+# The camera wizard restreams through the local go2rtc RTSP endpoint.
+_OWNER_LOCAL_RTSP_EXCEPTION = re.compile(r"rtsp://127\.0\.0\.1:8554/[A-Za-z0-9_-]+")
 
 
 def has_permission(role: str, permission: str) -> bool:
@@ -111,6 +155,226 @@ def has_permission(role: str, permission: str) -> bool:
 def may_read_action_log(role: str) -> bool:
     """Return True if `role` may read the action log once it exists."""
     return has_permission(role, PERMISSION_ACTION_LOG_READ)
+
+
+def owner_camera_source_violation(source: str) -> str | None:
+    """Refuse camera or stream sources outside the owner protocol allow-list."""
+    candidate = source.split("#", 1)[0].strip()
+    if candidate.lower().startswith("ffmpeg:"):
+        # the camera wizard wraps sources as ffmpeg:<url>; the wrapped source
+        # must be allowed on its own
+        return owner_camera_source_violation(candidate[len("ffmpeg:") :])
+    scheme = candidate.split(":", 1)[0].lower() if ":" in candidate else ""
+    if scheme not in _OWNER_CAMERA_SOURCE_SCHEMES:
+        return (
+            "Camera and stream sources must use rtsp, rtsps, http, https or "
+            f"rtmp; '{source[:64]}' is not allowed for the owner role"
+        )
+    return None
+
+
+@cache
+def _server_own_addresses() -> frozenset[str]:
+    """IP addresses belonging to this server, for the owner address check."""
+    addresses: set[str] = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None):
+            addresses.add(str(info[4][0]).split("%")[0])
+    except OSError:
+        pass
+    try:
+        import netifaces
+
+        for iface in netifaces.interfaces():
+            for family in (netifaces.AF_INET, netifaces.AF_INET6):
+                for addr in netifaces.ifaddresses(iface).get(family, []):
+                    addresses.add(addr["addr"].split("%")[0])
+    except Exception:
+        pass
+    return frozenset(addresses)
+
+
+def owner_camera_address_violation(source: str) -> str | None:
+    """Refuse owner camera addresses that point at the server itself.
+
+    Resolves the host and refuses loopback, unspecified, link-local and
+    multicast addresses, IPv6 included, and any address belonging to the
+    server. Private camera LAN ranges stay allowed. The only loopback
+    exception is the wizard restream address rtsp://127.0.0.1:8554/<name>.
+    """
+    candidate = source.split("#", 1)[0].strip()
+    if _OWNER_LOCAL_RTSP_EXCEPTION.fullmatch(candidate):
+        return None
+    if candidate.lower().startswith("ffmpeg:"):
+        candidate = candidate[len("ffmpeg:") :]
+
+    host: str | None = None
+    if "://" in candidate:
+        try:
+            host = urllib.parse.urlsplit(candidate).hostname
+        except ValueError:
+            host = None
+    else:
+        host = candidate.split(":", 1)[0].split("/", 1)[0] or None
+
+    if not host:
+        return f"Camera address '{source[:64]}' has no host"
+    if "{FRIGATE_" in source:
+        return (
+            "New {FRIGATE_*} placeholders are not allowed in owner camera "
+            f"addresses ({source[:64]})"
+        )
+
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        # unresolvable names are left to the fetch to fail; they cannot be
+        # classified, and cameras may legitimately be offline at save time
+        return None
+
+    for info in infos:
+        ip = ipaddress.ip_address(str(info[4][0]).split("%")[0])
+        if (
+            ip.is_loopback
+            or ip.is_unspecified
+            or ip.is_link_local
+            or ip.is_multicast
+            or str(ip) in _server_own_addresses()
+        ):
+            return (
+                f"Camera address '{host}' points at the server or a special "
+                "address and is not allowed for the owner role"
+            )
+    return None
+
+
+def owner_camera_source_and_address_violation(source: str) -> str | None:
+    """Protocol and address checks combined for one camera source."""
+    return owner_camera_source_violation(source) or owner_camera_address_violation(
+        source
+    )
+
+
+@cache
+def _known_ffmpeg_presets() -> frozenset[str]:
+    """Exact names of every ffmpeg argument preset Frigate ships."""
+    from frigate.ffmpeg_presets import (
+        PRESETS_HW_ACCEL_DECODE,
+        PRESETS_HW_ACCEL_ENCODE_BIRDSEYE,
+        PRESETS_HW_ACCEL_ENCODE_PREVIEW,
+        PRESETS_HW_ACCEL_ENCODE_TIMELAPSE,
+        PRESETS_HW_ACCEL_SCALE,
+        PRESETS_INPUT,
+        PRESETS_RECORD_OUTPUT,
+    )
+
+    names: set[str] = set()
+    for presets in (
+        PRESETS_HW_ACCEL_DECODE,
+        PRESETS_HW_ACCEL_SCALE,
+        PRESETS_HW_ACCEL_ENCODE_BIRDSEYE,
+        PRESETS_HW_ACCEL_ENCODE_TIMELAPSE,
+        PRESETS_HW_ACCEL_ENCODE_PREVIEW,
+        PRESETS_INPUT,
+        PRESETS_RECORD_OUTPUT,
+    ):
+        names.update(presets.keys())
+    return frozenset(names)
+
+
+# FFmpeg's benign default global arguments; owners may keep these, an empty
+# list, "auto" or an exact preset name, but no custom argument lists.
+_FFMPEG_DEFAULT_GLOBAL_ARGS = ["-hide_banner", "-loglevel", "warning", "-threads", "2"]
+
+
+def _owner_ffmpeg_args_violation(key_path: str, value: object) -> str | None:
+    if isinstance(value, list):
+        if not value or value == _FFMPEG_DEFAULT_GLOBAL_ARGS:
+            return None
+        return f"Custom ffmpeg argument lists require the admin role ({key_path})"
+    if isinstance(value, str):
+        if value == "auto" or value in _known_ffmpeg_presets():
+            return None
+        return (
+            f"Only known ffmpeg argument presets are allowed for the owner ({key_path})"
+        )
+    return None
+
+
+def owner_camera_value_violation(
+    parts: list[str], value: object, current_value: object = None
+) -> str | None:
+    """Value-level guard for owner changes under cameras.<name>.
+
+    `current_value` is the value already in the saved config; unchanged
+    values are skipped so editing other fields of a camera that an admin
+    configured with custom values keeps working. Pass None (the default)
+    when no current value is available, which refuses non-preset values.
+    """
+    if len(parts) < 3 or parts[0] != "cameras":
+        return None
+
+    changed = current_value is None or value != current_value
+    if not changed:
+        return None
+
+    # camera ffmpeg settings, also inside profiles
+    if "ffmpeg" in parts:
+        idx = parts.index("ffmpeg")
+        field = parts[idx + 1] if len(parts) > idx + 1 else ""
+
+        if field == "path":
+            return f"Changing the ffmpeg binary path requires the admin role ({'.'.join(parts)})"
+
+        if field == "inputs" and isinstance(value, list):
+            for item in value:
+                if not isinstance(item, dict):
+                    continue
+                if "path" in item:
+                    violation = owner_camera_source_and_address_violation(
+                        str(item["path"])
+                    )
+                    if violation is not None:
+                        return violation
+                for args_key in ("global_args", "hwaccel_args", "input_args"):
+                    if args_key in item:
+                        violation = _owner_ffmpeg_args_violation(
+                            ".".join(parts) + f".{args_key}", item[args_key]
+                        )
+                        if violation is not None:
+                            return violation
+            return None
+
+        if field in ("global_args", "hwaccel_args", "input_args"):
+            return _owner_ffmpeg_args_violation(".".join(parts), value)
+
+        if field == "output_args":
+            if isinstance(value, dict):
+                for output_value in value.values():
+                    violation = _owner_ffmpeg_args_violation(
+                        ".".join(parts), output_value
+                    )
+                    if violation is not None:
+                        return violation
+                return None
+            return _owner_ffmpeg_args_violation(".".join(parts), value)
+
+        return None
+
+    # ONVIF camera hosts are fetched by the server as well
+    if "onvif" in parts and parts[-1] == "host" and isinstance(value, str):
+        return owner_camera_address_violation(f"http://{value}")
+
+    return None
+
+
+def _camera_field_for_parts(parts: list[str]) -> tuple[str, bool]:
+    """Return (field, inside_profile) for a camera config path."""
+    if len(parts) >= 5 and parts[2] == "profiles":
+        return parts[4], True
+    if len(parts) >= 3:
+        return parts[2], False
+    return "", False
 
 
 def _owner_path_violation(
@@ -126,33 +390,12 @@ def _owner_path_violation(
         return f"Changing retention settings requires the admin role ({key_path})"
 
     if parts and parts[0] == "cameras" and len(parts) >= 2:
-        if new_camera:
-            # adding a camera: recording stays at defaults and the camera
-            # must be enabled; everything else about the camera is editable
-            field = parts[2] if len(parts) >= 3 else ""
-            if field == "record":
-                return (
-                    "Configuring recording when adding a camera requires "
-                    f"the admin role ({key_path})"
-                )
-            if field == "enabled":
-                return f"Adding a disabled camera requires the admin role ({key_path})"
-            return None
-
-        field = parts[2] if len(parts) >= 3 else ""
+        field, _ = _camera_field_for_parts(parts)
         if field in _OWNER_CAMERA_REFUSED_FIELDS:
             return f"Changing '{key_path}' requires the admin role"
-        if field == "enabled":
+        if field and field not in _OWNER_CAMERA_ALLOWED_FIELDS:
             return (
-                f"Enabling or disabling a camera requires the admin role ({key_path})"
-            )
-        if (
-            field == "ffmpeg"
-            and len(parts) >= 4
-            and parts[3] in _OWNER_CAMERA_FFMPEG_REFUSED_FIELDS
-        ):
-            return (
-                f"Changing the ffmpeg binary path requires the admin role ({key_path})"
+                f"Unknown camera field '{field}' requires the admin role ({key_path})"
             )
         return None
 
@@ -167,6 +410,29 @@ def _owner_path_violation(
     return f"Changing '{parts[0]}' settings requires the admin role"
 
 
+def _owner_go2rtc_violation(
+    parts: list[str], new: object, current_raw: dict
+) -> str | None:
+    """Owners may add new go2rtc streams with allowed sources only.
+
+    Changing or removing an existing stream entry stays admin-only.
+    """
+    current_streams = (current_raw.get("go2rtc") or {}).get("streams") or {}
+    name = parts[2]
+    if name in current_streams:
+        return (
+            f"Changing the existing go2rtc stream '{name}' requires the "
+            f"admin role ({'.'.join(parts)})"
+        )
+    sources = new if isinstance(new, list) else [new]
+    for source in sources:
+        if isinstance(source, str):
+            violation = owner_camera_source_and_address_violation(source)
+            if violation is not None:
+                return violation
+    return None
+
+
 def owner_config_change_violation(
     current_raw: dict | None, new_raw: dict | None
 ) -> str | None:
@@ -176,7 +442,8 @@ def owner_config_change_violation(
     every changed path against the owner allow-list: anything not named as
     safe is refused. Removing a camera is refused because the retention
     cleanup later deletes the stored recordings of cameras that no longer
-    exist.
+    exist. Used by /config/save and by /config/set on the config built in
+    memory from the updates and replace_paths.
     """
     current_raw = current_raw or {}
     new_raw = new_raw or {}
@@ -215,108 +482,107 @@ def owner_config_change_violation(
                     "Removing a camera requires the admin role because its "
                     f"recordings are deleted by retention cleanup ({parts[1]})"
                 )
+            new_camera = parts[1] not in current_cameras
+
             path_violation = _owner_path_violation(
-                parts, ".".join(parts), new_camera=parts[1] not in current_cameras
+                parts, ".".join(parts), new_camera=new_camera
             )
             if path_violation is not None:
                 return path_violation
+
+            field, _ = _camera_field_for_parts(parts)
+            if field == "enabled":
+                if new_camera:
+                    if new is False:
+                        return (
+                            f"Adding a disabled camera requires the admin role "
+                            f"({parts[1]})"
+                        )
+                    return None
+                return (
+                    f"Enabling or disabling a camera requires the admin role "
+                    f"({parts[1]})"
+                )
+
+            if isinstance(new, str) and "{FRIGATE_" in new and new != old:
+                return (
+                    "New {FRIGATE_*} placeholders require the admin role "
+                    f"({'.'.join(parts)})"
+                )
+
             return owner_camera_value_violation(parts, new)
+
+        if len(parts) >= 3 and parts[0] == "go2rtc" and parts[1] == "streams":
+            return _owner_go2rtc_violation(parts, new, current_raw)
+
+        if isinstance(new, str) and "{FRIGATE_" in new and new != old:
+            return (
+                "New {FRIGATE_*} placeholders require the admin role "
+                f"({'.'.join(parts)})"
+            )
 
         return _owner_path_violation(parts, ".".join(parts))
 
     return walk(current_raw, new_raw, [])
 
 
-# Network protocols an owner may point a camera or go2rtc stream at. The
-# server fetches these addresses itself, so anything outside this list is
-# refused: local files, pipes, lavfi devices and the exec/echo/expr/ffmpeg
-# source types can read server files or run commands.
-_OWNER_CAMERA_SOURCE_SCHEMES = frozenset({"rtsp", "rtsps", "http", "https", "rtmp"})
+# camera section names as used in the config/set update_topic values
+_CAMERA_UPDATE_TOPICS = {
+    "detect": "detect",
+    "record": "record",
+    "snapshots": "snapshots",
+    "motion": "motion",
+    "objects": "objects",
+    "review": "review",
+    "audio": "audio",
+    "notifications": "notifications",
+    "live": "live",
+    "timestamp_style": "timestamp_style",
+    "audio_transcription": "audio_transcription",
+    "birdseye": "birdseye",
+    "face_recognition": "face_recognition",
+    "ffmpeg": "ffmpeg",
+    "lpr": "lpr",
+    "semantic_search": "semantic_search",
+    "mqtt": "mqtt",
+    "onvif": "onvif",
+    "ui": "ui",
+    "zones": "zones",
+}
 
 
-def owner_camera_source_violation(source: str) -> str | None:
-    """Refuse camera or stream sources outside the owner allow-list of protocols."""
-    candidate = source.strip()
-    scheme = candidate.split(":", 1)[0].lower() if ":" in candidate else ""
-    if scheme not in _OWNER_CAMERA_SOURCE_SCHEMES:
-        return (
-            "Camera and stream sources must use rtsp, rtsps, http, https or "
-            f"rtmp; '{candidate[:64]}' is not allowed for the owner role"
-        )
-    return None
+def owner_update_topic_violation(topic: str, update_keys: list[str]) -> str | None:
+    """Refuse owner update_topic values that do not match the changed section.
 
-
-# FFmpeg's benign default global arguments; owners may keep these, an empty
-# list, "auto" or a preset reference, but no custom argument lists.
-_FFMPEG_DEFAULT_GLOBAL_ARGS = ["-hide_banner", "-loglevel", "warning", "-threads", "2"]
-
-
-def _owner_ffmpeg_args_violation(key_path: str, value: object) -> str | None:
-    if isinstance(value, list):
-        if not value or value == _FFMPEG_DEFAULT_GLOBAL_ARGS:
-            return None
-        return f"Custom ffmpeg argument lists require the admin role ({key_path})"
-    if isinstance(value, str):
-        if value == "auto" or value.startswith("preset-"):
-            return None
-        return f"Only preset ffmpeg arguments are allowed for the owner ({key_path})"
-    return None
-
-
-def owner_camera_value_violation(
-    parts: list[str], value: object, current_value: object = None
-) -> str | None:
-    """Value-level guard for owner changes under cameras.<name>.ffmpeg.
-
-    `current_value` is the value already in the saved config; unchanged
-    values are skipped so editing other fields of a camera that an admin
-    configured with custom arguments keeps working. Pass None (the default)
-    when no current value is available, which refuses non-preset arguments.
+    Removal and record/enabled topics can stop a camera, so they are always
+    refused for the owner.
     """
-    if len(parts) < 4 or parts[0] != "cameras" or parts[2] != "ffmpeg":
+    if not topic:
         return None
 
-    field = parts[3]
+    segments = topic.split("/")
+    if "remove" in segments or segments[-1] in ("record", "enabled"):
+        return f"update_topic '{topic}' is not allowed for the owner role"
 
-    if field == "inputs" and isinstance(value, list):
-        if current_value is not None and value == current_value:
-            return None
-        for item in value:
-            if not isinstance(item, dict):
-                continue
-            if "path" in item:
-                violation = owner_camera_source_violation(str(item["path"]))
-                if violation is not None:
-                    return violation
-            for args_key in ("global_args", "hwaccel_args", "input_args"):
-                if args_key in item:
-                    violation = _owner_ffmpeg_args_violation(
-                        ".".join(parts) + f".{args_key}", item[args_key]
-                    )
-                    if violation is not None:
-                        return violation
-        return None
+    allowed: set[str] = set()
+    for key in update_keys:
+        parts = split_config_key_path(key)
+        if parts[0] == "cameras" and len(parts) >= 3:
+            mapped = _CAMERA_UPDATE_TOPICS.get(parts[2])
+            if mapped:
+                allowed.add(f"config/cameras/{parts[1]}/{mapped}")
+        elif parts[0] in _CAMERA_UPDATE_TOPICS:
+            mapped = _CAMERA_UPDATE_TOPICS[parts[0]]
+            allowed.add(f"config/{parts[0]}")
+            allowed.add(f"config/cameras/*/{mapped}")
+        else:
+            allowed.add(f"config/{parts[0]}")
 
-    if field in ("global_args", "hwaccel_args", "input_args"):
-        if current_value is not None and value == current_value:
-            return None
-        return _owner_ffmpeg_args_violation(".".join(parts), value)
-
-    if field == "output_args" and isinstance(value, dict):
-        if current_value is not None and value == current_value:
-            return None
-        for output_value in value.values():
-            if (
-                isinstance(output_value, str)
-                and output_value
-                and not output_value.startswith("preset-")
-            ):
-                return (
-                    "Only preset ffmpeg output arguments are allowed for the "
-                    f"owner ({'.'.join(parts)})"
-                )
-        return None
-
+    if topic not in allowed:
+        return (
+            f"update_topic '{topic}' does not match the changed section, "
+            "which is not allowed for the owner role"
+        )
     return None
 
 
@@ -325,6 +591,7 @@ def owner_config_set_violation(key_path: str, value: object) -> str | None:
 
     `key_path` is a flattened dotted config path such as
     "cameras.front_door.detect.fps". Only allow-listed paths pass; see
-    _owner_path_violation.
+    _owner_path_violation. The /config/set handler itself judges the final
+    in-memory config with owner_config_change_violation instead.
     """
-    return _owner_path_violation(key_path.split("."), key_path)
+    return _owner_path_violation(split_config_key_path(key_path), key_path)
