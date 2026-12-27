@@ -64,7 +64,7 @@
     },
     "roles": {
       "label": "Role mappings",
-      "description": "Map custom roles to camera lists. An empty list grants access to all cameras for the role. Built-in roles (admin, owner, viewer) always have access to all cameras."
+      "description": "Map custom roles to camera lists. An empty list grants access to all cameras for the role. Built-in roles (admin, site_owner, viewer) always have access to all cameras."
     },
     "admin_first_time_login": {
       "label": "First-time admin flag",

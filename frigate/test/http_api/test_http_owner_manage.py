@@ -22,7 +22,7 @@ from frigate.models import (
 )
 from frigate.test.http_api.base_http_test import AuthTestClient, BaseTestHttp
 
-OWNER_HEADERS = {"remote-user": "owner", "remote-role": "owner"}
+OWNER_HEADERS = {"remote-user": "owner", "remote-role": "site_owner"}
 VIEWER_HEADERS = {"remote-user": "viewer", "remote-role": "viewer"}
 LIMITED_HEADERS = {"remote-user": "guard", "remote-role": "limited_guard"}
 

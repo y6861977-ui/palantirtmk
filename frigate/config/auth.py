@@ -1,6 +1,6 @@
 import ipaddress
 
-from pydantic import Field, PrivateAttr, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from .base import FrigateBaseModel
 
@@ -60,7 +60,7 @@ class AuthConfig(FrigateBaseModel):
     roles: dict[str, list[str]] = Field(
         default_factory=dict,
         title="Role mappings",
-        description="Map custom roles to camera lists. An empty list grants access to all cameras for the role. Built-in roles (admin, owner, viewer) always have access to all cameras.",
+        description="Map custom roles to camera lists. An empty list grants access to all cameras for the role. Built-in roles (admin, site_owner, viewer) always have access to all cameras.",
     )
     admin_first_time_login: bool | None = Field(
         default=False,
@@ -69,20 +69,6 @@ class AuthConfig(FrigateBaseModel):
             "When true the UI may show a help link on the login page informing users how to sign in after an admin password reset. "
         ),
     )
-
-    # Old custom role name (exact spelling) -> replacement name, for custom
-    # roles that collided with the built-in owner role. Kept out of dumps and
-    # the config schema; used at startup to move users to the renamed role.
-    _owner_role_renames: dict[str, str] = PrivateAttr(default_factory=dict)
-
-    @property
-    def owner_role_renames(self) -> dict[str, str]:
-        """Custom roles renamed because they collided with the built-in owner role.
-
-        Maps the exact old name to its replacement. Empty when no custom role
-        was named "owner" (in any casing) in the loaded configuration.
-        """
-        return self._owner_role_renames
 
     @field_validator("trusted_proxies")
     @classmethod
@@ -103,10 +89,13 @@ class AuthConfig(FrigateBaseModel):
                 )
 
         # Proxy role headers match role names case-insensitively, so reserved
-        # names are reserved in every casing and names must differ beyond case.
-        # A custom role named "owner" is not rejected here: ensure_default_roles
-        # renames it instead so installations that used it keep working.
-        used_reserved = sorted(r for r in v if r.lower() in ("admin", "viewer", "none"))
+        # names are reserved in every casing and names must differ beyond
+        # case. "site_owner" is the built-in installation owner role; a config
+        # that already uses that name for a custom role must rename it before
+        # upgrading.
+        used_reserved = sorted(
+            r for r in v if r.lower() in ("admin", "site_owner", "viewer", "none")
+        )
         if used_reserved:
             raise ValueError(
                 f"Reserved role name(s) {', '.join(used_reserved)} cannot be used as custom roles."
@@ -126,30 +115,13 @@ class AuthConfig(FrigateBaseModel):
 
     @model_validator(mode="after")
     def ensure_default_roles(self):
-        renames: dict[str, str] = {}
-
-        # Migrate a custom role that collides with the built-in owner role
-        # (in any casing) to a generated name that keeps its camera list, so
-        # existing installations start and nobody gains the built-in owner's
-        # rights silently. At most one case-variant can exist because role
-        # names must differ beyond case.
-        for name in list(self.roles):
-            if name.lower() == "owner":
-                cameras = self.roles.pop(name)
-                new_name = "owner_renamed"
-                suffix = 2
-                while new_name in self.roles:
-                    new_name = f"owner_renamed_{suffix}"
-                    suffix += 1
-                self.roles[new_name] = cameras
-                renames[name] = new_name
-
         # Ensure built-in roles are never overridden. An empty camera list
-        # grants access to all cameras.
+        # grants access to all cameras. The installation owner role is stored
+        # under the internal name "site_owner" so existing installations that
+        # happen to use "owner" as a custom role are unaffected and need no
+        # migration.
         self.roles["admin"] = []
-        self.roles["owner"] = []
+        self.roles["site_owner"] = []
         self.roles["viewer"] = []
-
-        self._owner_role_renames = renames
 
         return self

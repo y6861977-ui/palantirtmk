@@ -35,7 +35,7 @@ from frigate.api.media_auth import (
     normalize_request_path,
     split_request_uri,
 )
-from frigate.config import AuthConfig, FrigateConfig, ProxyConfig
+from frigate.config import AuthConfig, ProxyConfig
 from frigate.const import (
     CONFIG_DIR,
     JWT_SECRET_ENV_VAR,
@@ -512,66 +512,6 @@ def _user_session(user: User) -> tuple[str, int | None]:
 def load_user_sessions() -> dict[str, tuple[str, int | None]]:
     """Map each username to its role and password change time for /auth."""
     return {user.username: _user_session(user) for user in User.select()}
-
-
-def reconcile_owner_role_users(frigate_config: FrigateConfig) -> None:
-    """One-time migration for installations that used "owner" as a custom role.
-
-    Runs at API startup before the session map is built (including safe
-    mode, which parses the same auth config). Custom roles that collided
-    with the built-in owner role were renamed while the config was parsed;
-    their users follow the role under its new name. On the first startup
-    after the built-in owner was introduced, accounts whose stored role is
-    "owner" (in any casing) with no renamed custom role behind them are
-    parked under an invalid role name: they predate the built-in role,
-    could never log in with it, and must not silently become the owner. A
-    marker file keeps later startups from parking owner accounts that an
-    admin assigned legitimately. The admin is told about renames in the log.
-    """
-    renames = frigate_config.auth.owner_role_renames
-
-    if renames:
-        for old_name, new_name in renames.items():
-            logger.info(
-                "Custom role '%s' was renamed to '%s' because 'owner' is now a "
-                "built-in role with access to all cameras; review the role and "
-                "its users in the UI",
-                old_name,
-                new_name,
-            )
-            moved = User.update(role=new_name).where(User.role == old_name).execute()
-            if moved:
-                logger.info(
-                    "Moved %d user(s) from custom role '%s' to '%s'",
-                    moved,
-                    old_name,
-                    new_name,
-                )
-
-    marker = os.path.join(CONFIG_DIR, ".owner_role_introduced")
-    if os.path.isfile(marker):
-        return
-    try:
-        with open(marker, "x"):
-            pass
-    except OSError:
-        logger.warning(
-            "Unable to record the owner role introduction marker in %s", marker
-        )
-
-    # Stale accounts: any remaining stored role of "owner" (in any casing)
-    # came from before the built-in role existed; users of renamed custom
-    # roles were already moved above. Such accounts were refused login then;
-    # park them so they cannot log in as the owner now.
-    for user in User.select().where(User.role.in_(("owner", "Owner", "OWNER"))):
-        parked = f"{user.role}_orphaned"
-        logger.warning(
-            "User '%s' has the stale role '%s', which is now the built-in owner "
-            "role; the account was disabled and an admin must assign a new role",
-            user.username,
-            user.role,
-        )
-        User.update(role=parked).where(User.username == user.username).execute()
 
 
 def refresh_user_session(request: Request, username: str) -> None:

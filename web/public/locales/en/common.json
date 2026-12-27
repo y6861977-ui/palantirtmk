@@ -294,9 +294,9 @@
   "role": {
     "title": "Role",
     "admin": "Admin",
-    "owner": "Owner",
     "viewer": "Viewer",
-    "desc": "Admins have full access to all features in the Frigate UI, including everything the owner can do. Owners can watch live and archived video and export and download recordings for the cameras they may access, and together with admins they are the only ones who may read the action log. Viewers are limited to viewing cameras, review items, and historical footage in the UI."
+    "desc": "Admins have full access to all features in the Frigate UI, including everything the installation owner can do. Installation owners can watch live and archived video and export and download recordings for the cameras they may access; reading the action log will be limited to admins and installation owners once the log exists. Viewers are limited to viewing cameras, review items, and historical footage in the UI.",
+    "site_owner": "Installation owner"
   },
   "pagination": {
     "label": "pagination",

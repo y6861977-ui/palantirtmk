@@ -28,7 +28,7 @@ __all__ = [
 ]
 
 ROLE_ADMIN = "admin"
-ROLE_OWNER = "owner"
+ROLE_OWNER = "site_owner"
 ROLE_VIEWER = "viewer"
 
 # Reading the action log. The log does not exist yet; endpoints that serve it

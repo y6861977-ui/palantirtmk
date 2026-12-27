@@ -38,8 +38,8 @@ class TestOwnerRoleConfig(unittest.TestCase):
     def test_owner_role_is_added_by_default(self):
         config = FrigateConfig(**MINIMAL_CONFIG)
 
-        self.assertIn("owner", config.auth.roles)
-        self.assertEqual(config.auth.roles["owner"], [])
+        self.assertIn("site_owner", config.auth.roles)
+        self.assertEqual(config.auth.roles["site_owner"], [])
         self.assertEqual(config.auth.roles["admin"], [])
         self.assertEqual(config.auth.roles["viewer"], [])
 
@@ -52,11 +52,11 @@ class TestOwnerRoleConfig(unittest.TestCase):
         )
 
         self.assertEqual(config.auth.roles["guard"], ["front_door"])
-        self.assertIn("owner", config.auth.roles)
+        self.assertIn("site_owner", config.auth.roles)
 
-    def test_custom_owner_role_is_migrated_not_rejected(self):
-        # an existing custom role named "owner" is renamed, not an error, so
-        # older installations keep starting; see test_http_owner_migration
+    def test_custom_owner_role_stays_ordinary(self):
+        # an existing custom role named "owner" is untouched: no migration,
+        # no rename; see frigate/test/http_api/test_http_site_owner.py
         config = FrigateConfig(
             **{
                 **MINIMAL_CONFIG,
@@ -64,21 +64,19 @@ class TestOwnerRoleConfig(unittest.TestCase):
             }
         )
 
-        self.assertEqual(config.auth.roles["owner"], [])
-        self.assertEqual(config.auth.roles["owner_renamed"], ["front_door"])
-        self.assertEqual(config.auth.owner_role_renames, {"owner": "owner_renamed"})
+        self.assertEqual(config.auth.roles["owner"], ["front_door"])
+        self.assertEqual(config.auth.roles["site_owner"], [])
 
-    def test_owner_is_reserved_regardless_of_case(self):
-        config = FrigateConfig(
-            **{
-                **MINIMAL_CONFIG,
-                "auth": {"roles": {"OWNER": ["front_door"]}},
-            }
-        )
-
-        self.assertEqual(config.auth.roles["owner"], [])
-        self.assertEqual(config.auth.roles["owner_renamed"], ["front_door"])
-        self.assertEqual(config.auth.owner_role_renames, {"OWNER": "owner_renamed"})
+    def test_site_owner_is_reserved_regardless_of_case(self):
+        for spelling in ("site_owner", "Site_Owner", "SITE_OWNER"):
+            with self.subTest(spelling=spelling):
+                with self.assertRaises(ValidationError):
+                    FrigateConfig(
+                        **{
+                            **MINIMAL_CONFIG,
+                            "auth": {"roles": {spelling: ["front_door"]}},
+                        }
+                    )
 
     def test_builtin_roles_cannot_be_limited(self):
         for reserved in ("admin", "viewer"):
@@ -110,7 +108,7 @@ class TestActionLogPermission(unittest.TestCase):
         self.assertTrue(may_read_action_log("admin"))
 
     def test_owner_may_read_action_log(self):
-        self.assertTrue(may_read_action_log("owner"))
+        self.assertTrue(may_read_action_log("site_owner"))
 
     def test_viewer_may_not_read_action_log(self):
         self.assertFalse(may_read_action_log("viewer"))
@@ -120,19 +118,22 @@ class TestActionLogPermission(unittest.TestCase):
 
     def test_unknown_role_may_not_read_action_log(self):
         self.assertFalse(may_read_action_log("does_not_exist"))
+        self.assertFalse(may_read_action_log("owner"))
 
     def test_admin_inherits_every_owner_permission(self):
         for permission in _OWNER_PERMISSIONS:
             self.assertTrue(has_permission("admin", permission))
 
     def test_owner_holds_action_log_permission(self):
-        self.assertTrue(has_permission("owner", PERMISSION_ACTION_LOG_READ))
+        self.assertTrue(has_permission("site_owner", PERMISSION_ACTION_LOG_READ))
         self.assertTrue(has_permission("admin", PERMISSION_ACTION_LOG_READ))
         self.assertFalse(has_permission("viewer", PERMISSION_ACTION_LOG_READ))
+        self.assertFalse(has_permission("owner", PERMISSION_ACTION_LOG_READ))
 
     def test_unknown_permission_is_denied(self):
         self.assertFalse(has_permission("admin", "no_such_permission"))
-        self.assertFalse(has_permission("owner", "video:delete"))
+        self.assertFalse(has_permission("site_owner", "video:delete"))
+        self.assertFalse(has_permission("viewer", "video:delete"))
 
 
 class TestManagePermissions(unittest.TestCase):
@@ -142,7 +143,7 @@ class TestManagePermissions(unittest.TestCase):
             PERMISSION_SETTINGS_MANAGE,
             PERMISSION_USERS_MANAGE,
         ):
-            self.assertTrue(has_permission("owner", permission))
+            self.assertTrue(has_permission("site_owner", permission))
 
     def test_admin_inherits_manage_permissions(self):
         for permission in _OWNER_PERMISSIONS:
@@ -158,7 +159,8 @@ class TestManagePermissions(unittest.TestCase):
                 self.assertFalse(has_permission(role, permission))
 
     def test_video_delete_is_admin_only(self):
-        self.assertFalse(has_permission("owner", "video:delete"))
+        self.assertFalse(has_permission("site_owner", "video:delete"))
+        self.assertFalse(has_permission("viewer", "video:delete"))
         self.assertFalse(has_permission("viewer", "video:delete"))
 
 
