@@ -1,5 +1,7 @@
 """HTTP tests for the owner role against the existing access control."""
 
+import shutil
+import tempfile
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -124,9 +126,16 @@ class TestHttpOwnerRole(BaseTestHttp):
     def test_owner_can_download_clip(self):
         self._insert_recording("rec-front", "front_door")
 
-        with patch(
-            "frigate.api.media._run_clip_download",
-            return_value=iter([b"fake-bytes"]),
+        # the route stages a concat playlist in CACHE_DIR; point it at a temp
+        # dir so the test does not depend on the production cache folder
+        cache_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, cache_dir, ignore_errors=True)
+        with (
+            patch("frigate.api.media.CACHE_DIR", cache_dir),
+            patch(
+                "frigate.api.media._run_clip_download",
+                return_value=iter([b"fake-bytes"]),
+            ),
         ):
             with AuthTestClient(self.app) as client:
                 response = client.get(

@@ -1,6 +1,6 @@
 import ipaddress
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, PrivateAttr, field_validator, model_validator
 
 from .base import FrigateBaseModel
 
@@ -70,6 +70,20 @@ class AuthConfig(FrigateBaseModel):
         ),
     )
 
+    # Old custom role name (exact spelling) -> replacement name, for custom
+    # roles that collided with the built-in owner role. Kept out of dumps and
+    # the config schema; used at startup to move users to the renamed role.
+    _owner_role_renames: dict[str, str] = PrivateAttr(default_factory=dict)
+
+    @property
+    def owner_role_renames(self) -> dict[str, str]:
+        """Custom roles renamed because they collided with the built-in owner role.
+
+        Maps the exact old name to its replacement. Empty when no custom role
+        was named "owner" (in any casing) in the loaded configuration.
+        """
+        return self._owner_role_renames
+
     @field_validator("trusted_proxies")
     @classmethod
     def validate_trusted_proxies(cls, v: list[str]) -> list[str]:
@@ -89,10 +103,10 @@ class AuthConfig(FrigateBaseModel):
                 )
 
         # Proxy role headers match role names case-insensitively, so reserved
-        # names are reserved in every casing and names must differ beyond case
-        used_reserved = sorted(
-            r for r in v if r.lower() in ("admin", "owner", "viewer", "none")
-        )
+        # names are reserved in every casing and names must differ beyond case.
+        # A custom role named "owner" is not rejected here: ensure_default_roles
+        # renames it instead so installations that used it keep working.
+        used_reserved = sorted(r for r in v if r.lower() in ("admin", "viewer", "none"))
         if used_reserved:
             raise ValueError(
                 f"Reserved role name(s) {', '.join(used_reserved)} cannot be used as custom roles."
@@ -112,10 +126,30 @@ class AuthConfig(FrigateBaseModel):
 
     @model_validator(mode="after")
     def ensure_default_roles(self):
+        renames: dict[str, str] = {}
+
+        # Migrate a custom role that collides with the built-in owner role
+        # (in any casing) to a generated name that keeps its camera list, so
+        # existing installations start and nobody gains the built-in owner's
+        # rights silently. At most one case-variant can exist because role
+        # names must differ beyond case.
+        for name in list(self.roles):
+            if name.lower() == "owner":
+                cameras = self.roles.pop(name)
+                new_name = "owner_renamed"
+                suffix = 2
+                while new_name in self.roles:
+                    new_name = f"owner_renamed_{suffix}"
+                    suffix += 1
+                self.roles[new_name] = cameras
+                renames[name] = new_name
+
         # Ensure built-in roles are never overridden. An empty camera list
         # grants access to all cameras.
         self.roles["admin"] = []
         self.roles["owner"] = []
         self.roles["viewer"] = []
+
+        self._owner_role_renames = renames
 
         return self

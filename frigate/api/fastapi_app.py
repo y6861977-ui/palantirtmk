@@ -198,6 +198,14 @@ def create_fastapi_app(
             key_bytes = str(secret).encode("utf-8")
 
         app.jwt_token = OctKey.import_key(key_bytes)
+
+        # migrate users off custom/stale "owner" roles before the session
+        # map is built, so nobody silently becomes the built-in owner
+        try:
+            auth.reconcile_owner_role_users(frigate_config)
+        except Exception:
+            logger.exception("Unable to reconcile owner role collisions")
+
         app.user_sessions = auth.load_user_sessions()
     else:
         app.jwt_token = None
