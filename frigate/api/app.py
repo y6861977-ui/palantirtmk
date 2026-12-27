@@ -71,6 +71,7 @@ from frigate.util.builtin import (
     clean_camera_user_pass,
     deep_merge,
     flatten_config_data,
+    index_aware_key_path,
     is_masked_camera_path,
     load_labels,
     process_config_query_string,
@@ -1037,20 +1038,23 @@ def _config_set_in_memory(request: Request, body: AppConfigSetBody) -> JSONRespo
             in_memory_base = _saved_config_from_memory(request.app.frigate_config)
             candidate_config = copy.deepcopy(in_memory_base)
             for key_path_str, value in updates.items():
-                key_path = split_config_key_path(key_path_str)
-                for i in range(len(key_path)):
-                    try:
-                        index = int(key_path[i])
-                        key_path[i] = (key_path[i - 1], index)
-                        key_path.pop(i - 1)
-                    except ValueError:
-                        pass
-                candidate_config = update_yaml(candidate_config, key_path, value)
+                key_path = index_aware_key_path(split_config_key_path(key_path_str))
+                try:
+                    candidate_config = update_yaml(candidate_config, key_path, value)
+                except (KeyError, IndexError, TypeError):
+                    if value == "":
+                        # clearing a value that is not set is a no-op
+                        continue
+                    raise
 
             violation = owner_config_change_violation(in_memory_base, candidate_config)
             if violation is None:
+                added_cameras = frozenset(
+                    set(candidate_config.get("cameras") or {})
+                    - set(in_memory_base.get("cameras") or {})
+                )
                 violation = owner_update_topic_violation(
-                    body.update_topic or "", list(updates.keys())
+                    body.update_topic or "", list(updates.keys()), added_cameras
                 )
             if violation is not None:
                 raise HTTPException(status_code=403, detail=violation)
@@ -1262,26 +1266,37 @@ def config_set(request: Request, body: AppConfigSetBody):
                             **effective_updates,
                         }
 
-                    candidate_config = copy.deepcopy(old_yaml)
+                    # apply the updates to the real YAML document (merge keys
+                    # and anchors intact) and judge the text that would be
+                    # written, parsed again, so the guard and the writer work
+                    # on the same result
+                    roundtrip_yaml = ruamel.yaml.YAML()
+                    candidate_doc = roundtrip_yaml.load(old_raw_config)
                     for key_path_str, value in effective_updates.items():
-                        key_path = split_config_key_path(key_path_str)
-                        for i in range(len(key_path)):
-                            try:
-                                index = int(key_path[i])
-                                key_path[i] = (key_path[i - 1], index)
-                                key_path.pop(i - 1)
-                            except ValueError:
-                                pass
-                        candidate_config = update_yaml(
-                            candidate_config, key_path, value
+                        key_path = index_aware_key_path(
+                            split_config_key_path(key_path_str)
                         )
+                        candidate_doc = update_yaml(candidate_doc, key_path, value)
+
+                    candidate_stream = StringIO()
+                    roundtrip_yaml.dump(candidate_doc, candidate_stream)
+                    candidate_config = (
+                        ruamel.yaml.YAML(typ="safe").load(candidate_stream.getvalue())
+                        or {}
+                    )
 
                     violation = owner_config_change_violation(
                         old_yaml, candidate_config
                     )
                     if violation is None:
+                        added_cameras = frozenset(
+                            set(candidate_config.get("cameras") or {})
+                            - set(old_yaml.get("cameras") or {})
+                        )
                         violation = owner_update_topic_violation(
-                            body.update_topic or "", list(effective_updates.keys())
+                            body.update_topic or "",
+                            list(effective_updates.keys()),
+                            added_cameras,
                         )
                     if violation is not None:
                         raise HTTPException(status_code=403, detail=violation)

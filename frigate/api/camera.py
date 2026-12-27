@@ -205,15 +205,6 @@ def go2rtc_add_stream(request: Request, stream_name: str, src: str = ""):
     """Add or update a go2rtc stream configuration."""
     is_privileged = request.headers.get("remote-role") == "admin"
     if src and not is_privileged:
-        if "{FRIGATE_" in src:
-            return JSONResponse(
-                content={
-                    "success": False,
-                    "message": "New {FRIGATE_*} placeholders are not allowed "
-                    "for the owner role",
-                },
-                status_code=403,
-            )
         # owners may create new stream names for cameras they add, and may
         # re-save a stream with the same source, but not change an existing
         # stream to a different source

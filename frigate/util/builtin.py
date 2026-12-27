@@ -334,6 +334,23 @@ def split_config_key_path(key_path_str: str) -> list[str]:
     return parts
 
 
+def index_aware_key_path(key_path: list[str]) -> list[Any]:
+    """Turn numeric segments into (name, index) tuples for update_yaml.
+
+    Shared by the config writer and the owner guard so both resolve a path
+    to the same nodes.
+    """
+    key_path = list(key_path)
+    for i in range(len(key_path)):
+        try:
+            index = int(key_path[i])
+            key_path[i] = (key_path[i - 1], index)
+            key_path.pop(i - 1)
+        except ValueError:
+            pass
+    return key_path
+
+
 def update_yaml_file_bulk(file_path: str, updates: dict[str, Any]):
     yaml = YAML()
     yaml.indent(mapping=2, sequence=4, offset=2)
@@ -349,14 +366,7 @@ def update_yaml_file_bulk(file_path: str, updates: dict[str, Any]):
 
     # Apply all updates
     for key_path_str, new_value in updates.items():
-        key_path = split_config_key_path(key_path_str)
-        for i in range(len(key_path)):
-            try:
-                index = int(key_path[i])
-                key_path[i] = (key_path[i - 1], index)
-                key_path.pop(i - 1)
-            except ValueError:
-                pass
+        key_path = index_aware_key_path(split_config_key_path(key_path_str))
         data = update_yaml(data, key_path, new_value)
 
     try:

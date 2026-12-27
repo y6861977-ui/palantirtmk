@@ -3,12 +3,14 @@
 The rules enforced here were confirmed by the product owner in
 docs/product/roadmap.md: the admin can do everything the owner can; the
 action log is read by the admin and the owner only, while no user, including
-admin and owner, may edit or delete its entries. The owner may add, edit and
-remove cameras, manage users and change settings, but may not delete video, may not remove cameras (retention cleanup
-deletes their recordings), may not touch the built-in admin account, and may not shorten retention,
-turn recording off or change storage paths until the product owner decides
-otherwise. This module is the single place that decides which roles hold
-which product permissions, so endpoints and tests check the same thing.
+admin and owner, may edit or delete its entries. The owner may add and edit
+cameras, manage users and change settings, but may not delete video, may not
+remove cameras (retention cleanup deletes the recordings of removed
+cameras), may not touch the built-in admin account, and may not shorten
+retention, turn recording off or change storage paths until the product
+owner decides otherwise. This module is the single place that decides which
+roles hold which product permissions, so endpoints and tests check the same
+thing.
 """
 
 from __future__ import annotations
@@ -102,7 +104,6 @@ _OWNER_ALLOWED_TOP_LEVEL = frozenset(
 # Camera fields the owner may change, by name. An unknown field is refused.
 _OWNER_CAMERA_ALLOWED_FIELDS = frozenset(
     {
-        "name",
         "friendly_name",
         "enabled",  # true only on a new camera, see the walk below
         "audio",
@@ -157,10 +158,28 @@ def may_read_action_log(role: str) -> bool:
     return has_permission(role, PERMISSION_ACTION_LOG_READ)
 
 
+# go2rtc source options after "#" that owners may use; anything else,
+# including transport=, can redirect the connection away from the checked
+# address.
+_OWNER_GO2RTC_SOURCE_OPTIONS = frozenset({"backchannel", "timeout"})
+
+
 def owner_camera_source_violation(source: str) -> str | None:
     """Refuse camera or stream sources outside the owner protocol allow-list."""
-    candidate = source.split("#", 1)[0].strip()
-    if candidate.lower().startswith("ffmpeg:"):
+    candidate = source.strip()
+    if "#" in candidate:
+        base, *options = candidate.split("#")
+        for option in options:
+            name = option.split("=", 1)[0].strip()
+            if name not in _OWNER_GO2RTC_SOURCE_OPTIONS:
+                return (
+                    f"go2rtc source option '#{option[:32]}' is not allowed "
+                    "for the owner role"
+                )
+        candidate = base.strip()
+    if candidate.lower().startswith("ffmpeg:") and not candidate.startswith("ffmpeg:"):
+        return "Source schemes must be lowercase for the owner role"
+    if candidate.startswith("ffmpeg:"):
         # the camera wizard wraps sources as ffmpeg:<url>; the wrapped source
         # must be allowed on its own
         return owner_camera_source_violation(candidate[len("ffmpeg:") :])
@@ -171,6 +190,25 @@ def owner_camera_source_violation(source: str) -> str | None:
             f"rtmp; '{source[:64]}' is not allowed for the owner role"
         )
     return None
+
+
+_PLAIN_HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$")
+
+
+def owner_plain_host_violation(host: str) -> str | None:
+    """Address check for a plain host name or IP, with no scheme or path."""
+    candidate = host.strip()
+    if (
+        "://" in candidate
+        or "/" in candidate
+        or any(c.isspace() for c in candidate)
+        or not _PLAIN_HOST_RE.match(candidate)
+    ):
+        return (
+            f"ONVIF and Reolink hosts must be a plain host name or address, "
+            f"got '{host[:64]}'"
+        )
+    return owner_camera_address_violation(f"http://{candidate}")
 
 
 @cache
@@ -228,12 +266,20 @@ def owner_camera_address_violation(source: str) -> str | None:
     try:
         infos = socket.getaddrinfo(host, None)
     except OSError:
-        # unresolvable names are left to the fetch to fail; they cannot be
-        # classified, and cameras may legitimately be offline at save time
-        return None
+        # a name that does not resolve is allowed only when it is a
+        # well-formed host name; cameras may legitimately be offline at
+        # save time, but malformed hosts are refused
+        if _PLAIN_HOST_RE.match(host):
+            return None
+        return f"Camera address host '{host[:64]}' is not well-formed"
 
     for info in infos:
         ip = ipaddress.ip_address(str(info[4][0]).split("%")[0])
+        # convert IPv4-mapped IPv6 before the property checks; the Python
+        # shipped in the image classifies mapped forms differently
+        mapped = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) else None
+        if mapped is not None:
+            ip = mapped
         if (
             ip.is_loopback
             or ip.is_unspecified
@@ -301,6 +347,42 @@ def _owner_ffmpeg_args_violation(key_path: str, value: object) -> str | None:
     return None
 
 
+def _ffmpeg_parts_index(parts: list[str]) -> int | None:
+    """Position of the ffmpeg section in a camera path, by structure only.
+
+    Camera, profile and zone names never influence the result, so a camera
+    named "ffmpeg" or a profile named "onvif" cannot move the checks.
+    """
+    if len(parts) >= 4 and parts[0] == "cameras" and parts[2] == "ffmpeg":
+        return 2
+    if (
+        len(parts) >= 6
+        and parts[0] == "cameras"
+        and parts[2] == "profiles"
+        and parts[4] == "ffmpeg"
+    ):
+        return 4
+    return None
+
+
+def _contains_retained_field(parts: list[str]) -> bool:
+    """Whether a path crosses a retain field, ignoring names of cameras,
+    profiles and zones."""
+    skip_next = False
+    for i, segment in enumerate(parts):
+        if i <= 1:
+            continue  # top-level key and camera name
+        if skip_next:
+            skip_next = False
+            continue
+        if segment in ("zones", "profiles"):
+            skip_next = True  # the next segment is a zone/profile name
+            continue
+        if segment == "retain":
+            return True
+    return False
+
+
 def owner_camera_value_violation(
     parts: list[str], value: object, current_value: object = None
 ) -> str | None:
@@ -318,10 +400,10 @@ def owner_camera_value_violation(
     if not changed:
         return None
 
-    # camera ffmpeg settings, also inside profiles
-    if "ffmpeg" in parts:
-        idx = parts.index("ffmpeg")
-        field = parts[idx + 1] if len(parts) > idx + 1 else ""
+    # camera ffmpeg settings, also inside profiles, by position only
+    ffmpeg_idx = _ffmpeg_parts_index(parts)
+    if ffmpeg_idx is not None:
+        field = parts[ffmpeg_idx + 1] if len(parts) > ffmpeg_idx + 1 else ""
 
         if field == "path":
             return f"Changing the ffmpeg binary path requires the admin role ({'.'.join(parts)})"
@@ -361,9 +443,16 @@ def owner_camera_value_violation(
 
         return None
 
-    # ONVIF camera hosts are fetched by the server as well
-    if "onvif" in parts and parts[-1] == "host" and isinstance(value, str):
-        return owner_camera_address_violation(f"http://{value}")
+    # ONVIF camera hosts are fetched by the server as well, by position only
+    onvif_field = (
+        parts[3]
+        if len(parts) == 4 and parts[2] == "onvif"
+        else parts[5]
+        if len(parts) == 6 and parts[2] == "profiles"
+        else None
+    )
+    if onvif_field == "host" and isinstance(value, str):
+        return owner_plain_host_violation(value)
 
     return None
 
@@ -386,7 +475,19 @@ def _owner_path_violation(
     None. `new_camera` marks paths under a camera the current config does
     not have yet.
     """
-    if "retain" in parts:
+    email_field = (
+        parts[1]
+        if parts[0] == "notifications" and len(parts) >= 2
+        else parts[3]
+        if parts[0] == "cameras" and len(parts) >= 4 and parts[2] == "notifications"
+        else None
+    )
+    if email_field == "email":
+        return (
+            f"Changing notification email settings requires the admin role ({key_path})"
+        )
+
+    if _contains_retained_field(parts):
         return f"Changing retention settings requires the admin role ({key_path})"
 
     if parts and parts[0] == "cameras" and len(parts) >= 2:
@@ -398,11 +499,6 @@ def _owner_path_violation(
                 f"Unknown camera field '{field}' requires the admin role ({key_path})"
             )
         return None
-
-    if parts[0] == "notifications" and len(parts) >= 2 and parts[1] == "email":
-        return (
-            f"Changing notification email settings requires the admin role ({key_path})"
-        )
 
     if parts[0] in _OWNER_ALLOWED_TOP_LEVEL:
         return None
@@ -462,8 +558,16 @@ def owner_config_change_violation(
             return None
 
         if isinstance(new, dict):
+            if old is not None and not isinstance(old, dict):
+                # a mapping replaces a non-mapping value (for example an
+                # empty dict blanking a setting); judge it as one change
+                return _owner_path_violation(parts, ".".join(parts))
             for key in sorted(new, key=str):
-                result = walk(None, new[key], parts + [str(key)])
+                result = walk(
+                    old.get(key) if isinstance(old, dict) else None,
+                    new[key],
+                    parts + [str(key)],
+                )
                 if result:
                     return result
             return None
@@ -551,11 +655,17 @@ _CAMERA_UPDATE_TOPICS = {
 }
 
 
-def owner_update_topic_violation(topic: str, update_keys: list[str]) -> str | None:
+def owner_update_topic_violation(
+    topic: str,
+    update_keys: list[str],
+    added_cameras: frozenset[str] = frozenset(),
+) -> str | None:
     """Refuse owner update_topic values that do not match the changed section.
 
     Removal and record/enabled topics can stop a camera, so they are always
-    refused for the owner.
+    refused for the owner. The camera wizard announces a new camera with
+    config/cameras/<name>/add, which is allowed only for a camera that is
+    new in the same save.
     """
     if not topic:
         return None
@@ -563,6 +673,15 @@ def owner_update_topic_violation(topic: str, update_keys: list[str]) -> str | No
     segments = topic.split("/")
     if "remove" in segments or segments[-1] in ("record", "enabled"):
         return f"update_topic '{topic}' is not allowed for the owner role"
+
+    if len(segments) == 4 and segments[:2] == ["config", "cameras"]:
+        if segments[3] == "add":
+            if segments[2] in added_cameras:
+                return None
+            return (
+                f"update_topic '{topic}' is only allowed when the camera is "
+                "added in the same save"
+            )
 
     allowed: set[str] = set()
     for key in update_keys:
