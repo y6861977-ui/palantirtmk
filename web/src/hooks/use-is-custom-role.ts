@@ -5,7 +5,7 @@ export function useIsCustomRole() {
   const { auth } = useContext(AuthContext);
   return !(
     auth.user?.role === "admin" ||
-    auth.user?.role == "owner" ||
+    auth.user?.role == "site_owner" ||
     auth.user?.role == "viewer" ||
     !auth.isAuthenticated
   );

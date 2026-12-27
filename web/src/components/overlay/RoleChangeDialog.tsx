@@ -75,15 +75,15 @@ export default function RoleChangeDialog({
               </li>
               <li>
                 <span className="font-medium">
-                  {t("users.dialog.changeRole.roleInfo.owner")}
+                  {t("users.dialog.changeRole.roleInfo.site_owner")}
                 </span>
-                : {t("users.dialog.changeRole.roleInfo.ownerDesc")}
+                : {t("users.dialog.changeRole.roleInfo.site_ownerDesc")}
               </li>
               {availableRoles
                 .filter(
                   (role) =>
                     role !== "admin" &&
-                    role !== "owner" &&
+                    role !== "site_owner" &&
                     role !== "viewer",
                 )
                 .map((role) => (
@@ -109,21 +109,19 @@ export default function RoleChangeDialog({
                   <div className="flex items-center gap-2">
                     {role === "admin" ? (
                       <LuShield className="size-4 text-primary" />
-                    ) : role === "viewer" || role === "owner" ? (
+                    ) : role === "viewer" || role === "site_owner" ? (
                       <LuUser className="size-4 text-primary" />
                     ) : (
                       <LuUser className="size-4 text-muted-foreground" />
                     )}
                     <span>
-                      {role === "admin" ? (
-                        t("role.admin", { ns: "common" })
-                      ) : role === "owner" ? (
-                        t("role.owner", { ns: "common" })
-                      ) : role === "viewer" ? (
-                        t("role.viewer", { ns: "common" })
-                      ) : (
-                        role
-                      )}
+                      {role === "admin"
+                        ? t("role.admin", { ns: "common" })
+                        : role === "site_owner"
+                          ? t("role.site_owner", { ns: "common" })
+                          : role === "viewer"
+                            ? t("role.viewer", { ns: "common" })
+                            : role}
                     </span>
                   </div>
                 </SelectItem>
