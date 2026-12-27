@@ -9,6 +9,7 @@ import os
 import tempfile
 import unittest
 from datetime import datetime
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from frigate.models import (
@@ -426,6 +427,92 @@ class TestHttpOwnerManage(BaseTestHttp):
                 response = client.put(
                     "/go2rtc/streams/front_door_main?src=rtsp%3A%2F%2F10.0.0.1%3A554%2Fvideo",
                     headers=OWNER_HEADERS,
+                )
+        assert response.status_code == 200, response.text[:200]
+
+    def test_owner_cannot_probe_local_file_via_ffprobe(self):
+        with AuthTestClient(self.app) as client:
+            for target in ("/etc/passwd", "exec:echo owned", "pipe:0"):
+                with self.subTest(target=target):
+                    response = client.get(
+                        f"/ffprobe?paths={target.replace(':', '%3A').replace('/', '%2F')}",
+                        headers=OWNER_HEADERS,
+                    )
+                    assert response.status_code == 403, response.text[:200]
+
+    def test_owner_can_probe_camera_url_via_ffprobe(self):
+        failed_probe = SimpleNamespace(returncode=1, stderr=b"unreachable", stdout=b"")
+        with patch("frigate.api.camera.ffprobe_stream", return_value=failed_probe):
+            with AuthTestClient(self.app) as client:
+                response = client.get(
+                    "/ffprobe?paths=rtsp%3A%2F%2F10.0.0.99%3A554%2Fvideo",
+                    headers=OWNER_HEADERS,
+                )
+        assert response.status_code != 403
+
+    def test_owner_cannot_snapshot_local_file(self):
+        with AuthTestClient(self.app) as client:
+            response = client.get(
+                "/ffprobe/snapshot?url=%2Fetc%2Fpasswd", headers=OWNER_HEADERS
+            )
+        assert response.status_code == 403
+
+    def test_owner_cannot_use_custom_global_or_hwaccel_args_via_set(self):
+        self._assert_set_refused(
+            {
+                "cameras": {
+                    "front_door": {"ffmpeg": {"global_args": ["-i", "/etc/passwd"]}}
+                }
+            }
+        )
+        self._assert_set_refused(
+            {
+                "cameras": {
+                    "front_door": {"ffmpeg": {"hwaccel_args": "-init_hw_device vaapi"}}
+                }
+            }
+        )
+
+    def test_owner_can_use_preset_hwaccel_args_via_set(self):
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = self._put_set(
+                    client,
+                    {
+                        "cameras": {
+                            "front_door": {
+                                "ffmpeg": {"hwaccel_args": "preset-intel-qsv-h264"}
+                            }
+                        }
+                    },
+                )
+        assert response.status_code == 200, response.text[:200]
+
+    def test_owner_can_add_wizard_style_camera_via_set(self):
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = self._put_set(
+                    client,
+                    {
+                        "cameras": {
+                            "garage": {
+                                "ffmpeg": {
+                                    "inputs": [
+                                        {
+                                            "path": "rtsp://10.0.0.9:554/video",
+                                            "roles": ["detect"],
+                                            "global_args": [],
+                                            "hwaccel_args": [],
+                                            "input_args": [],
+                                        }
+                                    ]
+                                },
+                                "detect": {"height": 1080, "width": 1920, "fps": 5},
+                            }
+                        }
+                    },
                 )
         assert response.status_code == 200, response.text[:200]
 

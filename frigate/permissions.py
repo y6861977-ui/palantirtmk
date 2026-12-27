@@ -246,6 +246,23 @@ def owner_camera_source_violation(source: str) -> str | None:
     return None
 
 
+# FFmpeg's benign default global arguments; owners may keep these, an empty
+# list, "auto" or a preset reference, but no custom argument lists.
+_FFMPEG_DEFAULT_GLOBAL_ARGS = ["-hide_banner", "-loglevel", "warning", "-threads", "2"]
+
+
+def _owner_ffmpeg_args_violation(key_path: str, value: object) -> str | None:
+    if isinstance(value, list):
+        if not value or value == _FFMPEG_DEFAULT_GLOBAL_ARGS:
+            return None
+        return f"Custom ffmpeg argument lists require the admin role ({key_path})"
+    if isinstance(value, str):
+        if value == "auto" or value.startswith("preset-"):
+            return None
+        return f"Only preset ffmpeg arguments are allowed for the owner ({key_path})"
+    return None
+
+
 def owner_camera_value_violation(
     parts: list[str], value: object, current_value: object = None
 ) -> str | None:
@@ -265,26 +282,25 @@ def owner_camera_value_violation(
         if current_value is not None and value == current_value:
             return None
         for item in value:
-            if isinstance(item, dict) and "path" in item:
+            if not isinstance(item, dict):
+                continue
+            if "path" in item:
                 violation = owner_camera_source_violation(str(item["path"]))
                 if violation is not None:
                     return violation
+            for args_key in ("global_args", "hwaccel_args", "input_args"):
+                if args_key in item:
+                    violation = _owner_ffmpeg_args_violation(
+                        ".".join(parts) + f".{args_key}", item[args_key]
+                    )
+                    if violation is not None:
+                        return violation
         return None
 
-    if field == "input_args":
+    if field in ("global_args", "hwaccel_args", "input_args"):
         if current_value is not None and value == current_value:
             return None
-        if isinstance(value, list):
-            return (
-                "Custom ffmpeg input argument lists require the admin role "
-                f"({'.'.join(parts)})"
-            )
-        if isinstance(value, str) and not value.startswith("preset-"):
-            return (
-                "Only preset ffmpeg input arguments are allowed for the owner "
-                f"({'.'.join(parts)})"
-            )
-        return None
+        return _owner_ffmpeg_args_violation(".".join(parts), value)
 
     if field == "output_args" and isinstance(value, dict):
         if current_value is not None and value == current_value:

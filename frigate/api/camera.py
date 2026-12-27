@@ -333,6 +333,18 @@ def ffprobe(request: Request, paths: str = "", detailed: bool = False):
             status_code=404,
         )
 
+    if not path_param.startswith("camera") and (
+        request.headers.get("remote-role") != "admin"
+    ):
+        # the wizard probes camera URLs (rtsp and similar); anything else
+        # would run ffprobe on an arbitrary server path
+        violation = owner_camera_source_violation(path_param)
+        if violation is not None:
+            return JSONResponse(
+                content={"success": False, "message": violation},
+                status_code=403,
+            )
+
     if path_param.startswith("camera"):
         camera = path_param[7:]
 
@@ -513,6 +525,14 @@ def ffprobe_snapshot(request: Request, url: str = "", timeout: int = 10):
             content={"success": False, "message": "URL parameter is required"},
             status_code=400,
         )
+
+    if request.headers.get("remote-role") != "admin":
+        violation = owner_camera_source_violation(url)
+        if violation is not None:
+            return JSONResponse(
+                content={"success": False, "message": violation},
+                status_code=403,
+            )
 
     config: FrigateConfig = request.app.frigate_config
 

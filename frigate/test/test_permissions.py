@@ -473,5 +473,57 @@ class TestOwnerCameraValueGuard(unittest.TestCase):
             )
         )
 
+    def test_global_and_hwaccel_args_rules(self):
+        base = ["cameras", "front_door", "ffmpeg"]
+        self.assertIsNone(owner_camera_value_violation(base + ["global_args"], []))
+        self.assertIsNone(
+            owner_camera_value_violation(
+                base + ["global_args"],
+                ["-hide_banner", "-loglevel", "warning", "-threads", "2"],
+            )
+        )
+        self.assertIsNone(owner_camera_value_violation(base + ["hwaccel_args"], "auto"))
+        self.assertIsNone(
+            owner_camera_value_violation(
+                base + ["hwaccel_args"], "preset-intel-qsv-h264"
+            )
+        )
+        self.assertIsNotNone(
+            owner_camera_value_violation(base + ["global_args"], ["-i", "/etc/passwd"])
+        )
+        self.assertIsNotNone(
+            owner_camera_value_violation(
+                base + ["hwaccel_args"], "-init_hw_device vaapi"
+            )
+        )
+
+    def test_input_item_arguments_are_checked(self):
+        self.assertIsNotNone(
+            owner_camera_value_violation(
+                ["cameras", "front_door", "ffmpeg", "inputs"],
+                [
+                    {
+                        "path": "rtsp://10.0.0.1:554/video",
+                        "roles": ["detect"],
+                        "global_args": ["-i", "/etc/passwd"],
+                    }
+                ],
+            )
+        )
+        self.assertIsNone(
+            owner_camera_value_violation(
+                ["cameras", "front_door", "ffmpeg", "inputs"],
+                [
+                    {
+                        "path": "rtsp://10.0.0.1:554/video",
+                        "roles": ["detect"],
+                        "global_args": [],
+                        "hwaccel_args": [],
+                        "input_args": [],
+                    }
+                ],
+            )
+        )
+
     def test_non_camera_paths_are_not_checked(self):
         self.assertIsNone(owner_camera_value_violation(["ui", "timezone"], "UTC", None))
