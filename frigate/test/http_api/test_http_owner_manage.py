@@ -409,6 +409,95 @@ class TestHttpOwnerManage(BaseTestHttp):
             {"cameras": {"front_door": {"ffmpeg": {"path": "/bin/evil"}}}}
         )
 
+    def test_owner_cannot_add_restricted_stream_source(self):
+        with AuthTestClient(self.app) as client:
+            for source in ("exec:echo owned", "echo:owned", "/etc/passwd"):
+                with self.subTest(source=source):
+                    response = client.put(
+                        f"/go2rtc/streams/evil?src={source.replace(' ', '%20').replace(':', '%3A')}",
+                        headers=OWNER_HEADERS,
+                    )
+                    assert response.status_code == 403, response.text[:200]
+
+    def test_owner_can_add_camera_stream_source(self):
+        with patch("frigate.api.camera.requests.put") as mock_put:
+            mock_put.return_value.ok = True
+            with AuthTestClient(self.app) as client:
+                response = client.put(
+                    "/go2rtc/streams/front_door_main?src=rtsp%3A%2F%2F10.0.0.1%3A554%2Fvideo",
+                    headers=OWNER_HEADERS,
+                )
+        assert response.status_code == 200, response.text[:200]
+
+    def test_owner_cannot_set_local_camera_input_via_set(self):
+        self._assert_set_refused(
+            {
+                "cameras": {
+                    "front_door": {
+                        "ffmpeg": {
+                            "inputs": [{"path": "/etc/passwd", "roles": ["detect"]}]
+                        }
+                    }
+                }
+            }
+        )
+
+    def test_owner_cannot_set_custom_ffmpeg_args_via_set(self):
+        self._assert_set_refused(
+            {
+                "cameras": {
+                    "front_door": {
+                        "ffmpeg": {"input_args": "-f lavfi -i movie=/etc/passwd"}
+                    }
+                }
+            }
+        )
+
+    def test_owner_can_resubmit_existing_camera_inputs_via_set(self):
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = self._put_set(
+                    client,
+                    {
+                        "cameras": {
+                            "front_door": {
+                                "ffmpeg": {
+                                    "inputs": [
+                                        {
+                                            "path": "rtsp://10.0.0.1:554/video",
+                                            "roles": ["detect"],
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                )
+        assert response.status_code == 200, response.text[:200]
+
+    def test_owner_cannot_add_local_file_camera_via_save(self):
+        config_path = self._write_config_file()
+
+        def add_local_camera(config):
+            config["cameras"]["garage"] = {
+                "ffmpeg": {
+                    "inputs": [
+                        {"path": "/media/frigate/secret.mp4", "roles": ["detect"]}
+                    ]
+                },
+                "detect": {"height": 1080, "width": 1920, "fps": 5},
+            }
+
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = client.post(
+                    "/config/save?save_option=none",
+                    headers=OWNER_HEADERS,
+                    content=self._config_yaml_mutated(add_local_camera),
+                )
+        assert response.status_code == 403
+
     def test_owner_cannot_use_unknown_setting_via_set(self):
         self._assert_set_refused({"future_feature": {"enabled": True}})
 

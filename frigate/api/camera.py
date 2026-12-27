@@ -36,7 +36,10 @@ from frigate.config.camera.updater import (
     CameraConfigUpdateTopic,
 )
 from frigate.models import User
-from frigate.permissions import PERMISSION_CAMERAS_MANAGE
+from frigate.permissions import (
+    PERMISSION_CAMERAS_MANAGE,
+    owner_camera_source_violation,
+)
 from frigate.util.builtin import (
     clean_camera_user_pass,
     clear_orphaned_comments,
@@ -177,6 +180,15 @@ def go2rtc_camera_stream(request: Request, stream_name: str):
 )
 def go2rtc_add_stream(request: Request, stream_name: str, src: str = ""):
     """Add or update a go2rtc stream configuration."""
+    is_privileged = request.headers.get("remote-role") == "admin"
+    if src and not is_privileged:
+        violation = owner_camera_source_violation(src)
+        if violation is not None:
+            return JSONResponse(
+                content={"success": False, "message": violation},
+                status_code=403,
+            )
+
     if src and is_restricted_go2rtc_api_source(src):
         logger.warning(
             "Rejected go2rtc stream '%s' with restricted source",
@@ -198,7 +210,10 @@ def go2rtc_add_stream(request: Request, stream_name: str, src: str = ""):
             except UnknownVariableError:
                 resolved_src = src
 
-            if is_restricted_go2rtc_api_source(resolved_src):
+            if is_restricted_go2rtc_api_source(resolved_src) or (
+                not is_privileged
+                and owner_camera_source_violation(resolved_src) is not None
+            ):
                 logger.warning(
                     "Rejected go2rtc stream '%s' with restricted source",
                     stream_name,

@@ -175,7 +175,9 @@ class TestCustomOwnerRoleRegression(BaseTestHttp):
 
         # no header and no group claim: denied, not the custom role
         self.assertEqual(resolve_role({}, proxy, config_roles), "none")
-        self.assertEqual(resolve_role({"x-role": "other-group"}, proxy, config_roles), "none")
+        self.assertEqual(
+            resolve_role({"x-role": "other-group"}, proxy, config_roles), "none"
+        )
         # the group claim maps to the custom role
         self.assertEqual(
             resolve_role({"x-role": "frigate-owner"}, proxy, config_roles), "owner"

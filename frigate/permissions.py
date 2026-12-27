@@ -23,6 +23,8 @@ __all__ = [
     "ROLE_VIEWER",
     "has_permission",
     "may_read_action_log",
+    "owner_camera_source_violation",
+    "owner_camera_value_violation",
     "owner_config_change_violation",
     "owner_config_set_violation",
 ]
@@ -213,13 +215,93 @@ def owner_config_change_violation(
                     "Removing a camera requires the admin role because its "
                     f"recordings are deleted by retention cleanup ({parts[1]})"
                 )
-            return _owner_path_violation(
+            path_violation = _owner_path_violation(
                 parts, ".".join(parts), new_camera=parts[1] not in current_cameras
             )
+            if path_violation is not None:
+                return path_violation
+            return owner_camera_value_violation(parts, new)
 
         return _owner_path_violation(parts, ".".join(parts))
 
     return walk(current_raw, new_raw, [])
+
+
+# Network protocols an owner may point a camera or go2rtc stream at. The
+# server fetches these addresses itself, so anything outside this list is
+# refused: local files, pipes, lavfi devices and the exec/echo/expr/ffmpeg
+# source types can read server files or run commands.
+_OWNER_CAMERA_SOURCE_SCHEMES = frozenset({"rtsp", "rtsps", "http", "https", "rtmp"})
+
+
+def owner_camera_source_violation(source: str) -> str | None:
+    """Refuse camera or stream sources outside the owner allow-list of protocols."""
+    candidate = source.strip()
+    scheme = candidate.split(":", 1)[0].lower() if ":" in candidate else ""
+    if scheme not in _OWNER_CAMERA_SOURCE_SCHEMES:
+        return (
+            "Camera and stream sources must use rtsp, rtsps, http, https or "
+            f"rtmp; '{candidate[:64]}' is not allowed for the owner role"
+        )
+    return None
+
+
+def owner_camera_value_violation(
+    parts: list[str], value: object, current_value: object = None
+) -> str | None:
+    """Value-level guard for owner changes under cameras.<name>.ffmpeg.
+
+    `current_value` is the value already in the saved config; unchanged
+    values are skipped so editing other fields of a camera that an admin
+    configured with custom arguments keeps working. Pass None (the default)
+    when no current value is available, which refuses non-preset arguments.
+    """
+    if len(parts) < 4 or parts[0] != "cameras" or parts[2] != "ffmpeg":
+        return None
+
+    field = parts[3]
+
+    if field == "inputs" and isinstance(value, list):
+        if current_value is not None and value == current_value:
+            return None
+        for item in value:
+            if isinstance(item, dict) and "path" in item:
+                violation = owner_camera_source_violation(str(item["path"]))
+                if violation is not None:
+                    return violation
+        return None
+
+    if field == "input_args":
+        if current_value is not None and value == current_value:
+            return None
+        if isinstance(value, list):
+            return (
+                "Custom ffmpeg input argument lists require the admin role "
+                f"({'.'.join(parts)})"
+            )
+        if isinstance(value, str) and not value.startswith("preset-"):
+            return (
+                "Only preset ffmpeg input arguments are allowed for the owner "
+                f"({'.'.join(parts)})"
+            )
+        return None
+
+    if field == "output_args" and isinstance(value, dict):
+        if current_value is not None and value == current_value:
+            return None
+        for output_value in value.values():
+            if (
+                isinstance(output_value, str)
+                and output_value
+                and not output_value.startswith("preset-")
+            ):
+                return (
+                    "Only preset ffmpeg output arguments are allowed for the "
+                    f"owner ({'.'.join(parts)})"
+                )
+        return None
+
+    return None
 
 
 def owner_config_set_violation(key_path: str, value: object) -> str | None:

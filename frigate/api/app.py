@@ -61,6 +61,7 @@ from frigate.permissions import (
     PERMISSION_CAMERAS_MANAGE,
     PERMISSION_SETTINGS_MANAGE,
     ROLE_ADMIN,
+    owner_camera_value_violation,
     owner_config_change_violation,
     owner_config_set_violation,
 )
@@ -1024,11 +1025,15 @@ def _config_set_in_memory(request: Request, body: AppConfigSetBody) -> JSONRespo
                     content={"success": False, "message": error}, status_code=400
                 )
 
-        # Retention, turning recording off and storage paths stay admin-only
-        # even for in-memory updates
+        # Retention, turning recording off, storage paths and non-preset
+        # camera sources stay admin-only even for in-memory updates
         if request.headers.get("remote-role") != ROLE_ADMIN:
             for key, value in updates.items():
                 violation = owner_config_set_violation(key, value)
+                if violation is None:
+                    violation = owner_camera_value_violation(
+                        split_config_key_path(key), value
+                    )
                 if violation is not None:
                     raise HTTPException(status_code=403, detail=violation)
 
@@ -1188,6 +1193,7 @@ def config_set(request: Request, body: AppConfigSetBody):
 
             try:
                 updates = {}
+                saved_config = None
 
                 # process query string parameters (takes precedence over body.config_data)
                 parsed_url = urllib.parse.urlparse(str(request.url))
@@ -1220,11 +1226,30 @@ def config_set(request: Request, body: AppConfigSetBody):
                         status_code=400,
                     )
 
-                # Retention, turning recording off and storage paths stay
-                # admin-only until the product owner decides otherwise
+                # Retention, turning recording off, storage paths and
+                # non-preset camera sources stay admin-only until the product
+                # owner decides otherwise. Values already in the saved config
+                # are skipped so unrelated edits keep working.
                 if request.headers.get("remote-role") != ROLE_ADMIN:
+                    saved_lookup = (
+                        saved_config if isinstance(saved_config, dict) else {}
+                    )
+
+                    def _saved_value(parts: list[str]):
+                        node = saved_lookup
+                        for part in parts:
+                            if not isinstance(node, dict):
+                                return None
+                            node = node.get(part)
+                        return node
+
                     for key, value in updates.items():
                         violation = owner_config_set_violation(key, value)
+                        if violation is None:
+                            parts = split_config_key_path(key)
+                            violation = owner_camera_value_violation(
+                                parts, value, _saved_value(parts)
+                            )
                         if violation is not None:
                             raise HTTPException(status_code=403, detail=violation)
 

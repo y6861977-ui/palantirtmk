@@ -13,6 +13,8 @@ from frigate.permissions import (
     PERMISSION_USERS_MANAGE,
     has_permission,
     may_read_action_log,
+    owner_camera_source_violation,
+    owner_camera_value_violation,
     owner_config_change_violation,
     owner_config_set_violation,
 )
@@ -376,3 +378,100 @@ class TestOwnerConfigGuards(unittest.TestCase):
         ):
             with self.subTest(key_path=key_path):
                 self.assertIsNone(owner_config_set_violation(key_path, "x"))
+
+
+class TestOwnerCameraSourceGuard(unittest.TestCase):
+    def test_allowed_protocols_pass(self):
+        for source in (
+            "rtsp://10.0.0.1:554/video",
+            "rtsps://camera.example.com/stream",
+            "http://10.0.0.2/flv",
+            "https://camera.example.com/stream",
+            "rtmp://camera.example.com/live",
+        ):
+            with self.subTest(source=source):
+                self.assertIsNone(owner_camera_source_violation(source))
+
+    def test_exec_and_transform_sources_are_refused(self):
+        for source in (
+            "exec:echo owned",
+            "echo:owned",
+            "expr:1+1",
+            "ffmpeg:device?input_format=exec",
+        ):
+            with self.subTest(source=source):
+                self.assertIsNotNone(owner_camera_source_violation(source))
+
+    def test_local_paths_and_pipes_are_refused(self):
+        for source in (
+            "/etc/passwd",
+            "media/frigate/car-stopping.mp4",
+            "pipe:0",
+            "lavfi:some=device",
+        ):
+            with self.subTest(source=source):
+                self.assertIsNotNone(owner_camera_source_violation(source))
+
+
+class TestOwnerCameraValueGuard(unittest.TestCase):
+    def test_input_path_outside_allow_list_is_refused(self):
+        violation = owner_camera_value_violation(
+            ["cameras", "front_door", "ffmpeg", "inputs"],
+            [{"path": "/etc/passwd", "roles": ["detect"]}],
+        )
+        self.assertIsNotNone(violation)
+
+    def test_allowed_input_path_passes(self):
+        self.assertIsNone(
+            owner_camera_value_violation(
+                ["cameras", "front_door", "ffmpeg", "inputs"],
+                [{"path": "rtsp://10.0.0.1:554/video", "roles": ["detect"]}],
+            )
+        )
+
+    def test_unchanged_inputs_are_skipped(self):
+        current = [{"path": "/media/frigate/test.mp4", "roles": ["detect"]}]
+        self.assertIsNone(
+            owner_camera_value_violation(
+                ["cameras", "front_door", "ffmpeg", "inputs"],
+                current,
+                current_value=current,
+            )
+        )
+
+    def test_custom_input_args_are_refused_but_presets_pass(self):
+        self.assertIsNotNone(
+            owner_camera_value_violation(
+                ["cameras", "front_door", "ffmpeg", "input_args"],
+                "-f lavfi -i movie=/etc/passwd",
+            )
+        )
+        self.assertIsNotNone(
+            owner_camera_value_violation(
+                ["cameras", "front_door", "ffmpeg", "input_args"],
+                ["-f", "lavfi"],
+            )
+        )
+        self.assertIsNone(
+            owner_camera_value_violation(
+                ["cameras", "front_door", "ffmpeg", "input_args"],
+                "preset-rtsp-generic",
+            )
+        )
+
+    def test_custom_output_args_are_refused_but_presets_pass(self):
+        self.assertIsNotNone(
+            owner_camera_value_violation(
+                ["cameras", "front_door", "ffmpeg", "output_args"],
+                {"detect": "-f rawvideo"},
+            )
+        )
+        self.assertIsNone(
+            owner_camera_value_violation(
+                ["cameras", "front_door", "ffmpeg", "output_args"],
+                {"record": "preset-record-generic"},
+            )
+        )
+
+    def test_non_camera_paths_are_not_checked(self):
+        self.assertIsNone(owner_camera_value_violation(["ui", "timezone"], "UTC", None))
