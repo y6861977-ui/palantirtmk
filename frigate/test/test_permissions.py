@@ -163,112 +163,214 @@ class TestManagePermissions(unittest.TestCase):
 
 
 class TestOwnerConfigGuards(unittest.TestCase):
-    def _config(self, camera_overrides=None, **top_level):
+    def _raw(self, camera_overrides=None, **top_level):
         camera = {
             "ffmpeg": {
                 "inputs": [{"path": "rtsp://10.0.0.1:554/video", "roles": ["detect"]}]
             },
             "detect": {"height": 1080, "width": 1920, "fps": 5},
+            "record": {"enabled": True, "continuous": {"days": 3}},
+            "enabled": True,
         }
         if camera_overrides:
             camera.update(camera_overrides)
-        return FrigateConfig(
-            **{
-                "mqtt": {"host": "mqtt"},
-                "cameras": {"front_door": camera},
-                **top_level,
-            }
-        )
+        return {
+            "mqtt": {"host": "mqtt"},
+            "cameras": {"front_door": camera},
+            **top_level,
+        }
 
     def test_benign_change_is_allowed(self):
-        current = self._config()
-        new = self._config({"detect": {"height": 720, "width": 1280, "fps": 5}})
+        current = self._raw()
+        new = self._raw({"detect": {"height": 720, "width": 1280, "fps": 5}})
+        self.assertIsNone(owner_config_change_violation(current, new))
+
+    def test_identical_config_is_allowed(self):
+        current = self._raw()
+        self.assertIsNone(owner_config_change_violation(current, self._raw()))
+
+    def test_ui_change_is_allowed(self):
+        current = self._raw()
+        new = self._raw()
+        new["ui"] = {"timezone": "UTC"}
         self.assertIsNone(owner_config_change_violation(current, new))
 
     def test_retention_change_is_refused(self):
-        current = self._config()
-        new = self._config({"record": {"enabled": True, "continuous": {"days": 0}}})
+        current = self._raw()
+        new = self._raw({"record": {"enabled": True, "continuous": {"days": 1}}})
         self.assertIsNotNone(owner_config_change_violation(current, new))
 
-    def test_alert_retention_change_is_refused(self):
-        current = self._config()
-        new = self._config(
-            {"record": {"alerts": {"retain": {"days": 1, "mode": "active_objects"}}}}
-        )
+    def test_snapshot_retention_change_is_refused(self):
+        current = self._raw({"snapshots": {"enabled": True, "retain": {"days": 7}}})
+        new = self._raw({"snapshots": {"enabled": True, "retain": {"days": 1}}})
         self.assertIsNotNone(owner_config_change_violation(current, new))
 
     def test_recording_disable_is_refused(self):
-        current = self._config({"record": {"enabled": True}})
-        new = self._config({"record": {"enabled": False}})
+        current = self._raw()
+        new = self._raw({"record": {"enabled": False, "continuous": {"days": 3}}})
         self.assertIsNotNone(owner_config_change_violation(current, new))
 
-    def test_recording_enable_change_is_refused(self):
-        current = self._config({"record": {"enabled": False}})
-        new = self._config({"record": {"enabled": True}})
+    def test_camera_disable_is_refused(self):
+        current = self._raw()
+        new = self._raw({"enabled": False})
         self.assertIsNotNone(owner_config_change_violation(current, new))
 
-    def test_database_path_change_is_refused(self):
-        current = self._config()
-        new = self._config(database={"path": "/somewhere/else.db"})
+    def test_camera_removal_is_refused(self):
+        current = self._raw()
+        new = self._raw()
+        del new["cameras"]["front_door"]
         self.assertIsNotNone(owner_config_change_violation(current, new))
 
     def test_new_camera_is_allowed(self):
-        current = self._config()
-        other = {
+        current = self._raw()
+        new = self._raw()
+        new["cameras"]["garage"] = {
             "ffmpeg": {
                 "inputs": [{"path": "rtsp://10.0.0.9:554/video", "roles": ["detect"]}]
             },
             "detect": {"height": 1080, "width": 1920, "fps": 5},
         }
-        new = FrigateConfig(
-            **{
-                "mqtt": {"host": "mqtt"},
-                "cameras": {
-                    "front_door": {
-                        "ffmpeg": {
-                            "inputs": [
-                                {
-                                    "path": "rtsp://10.0.0.1:554/video",
-                                    "roles": ["detect"],
-                                }
-                            ]
-                        },
-                        "detect": {"height": 1080, "width": 1920, "fps": 5},
-                    },
-                    "garage": other,
-                },
-            }
-        )
         self.assertIsNone(owner_config_change_violation(current, new))
 
-    def test_removed_camera_is_allowed(self):
-        current = self._config()
-        new = FrigateConfig(**{"mqtt": {"host": "mqtt"}, "cameras": {}})
+    def test_new_camera_with_recording_config_is_refused(self):
+        current = self._raw()
+        new = self._raw()
+        new["cameras"]["garage"] = {
+            "ffmpeg": {
+                "inputs": [{"path": "rtsp://10.0.0.9:554/video", "roles": ["detect"]}]
+            },
+            "detect": {"height": 1080, "width": 1920, "fps": 5},
+            "record": {"enabled": True},
+        }
+        self.assertIsNotNone(owner_config_change_violation(current, new))
+
+    def test_new_disabled_camera_is_refused(self):
+        current = self._raw()
+        new = self._raw()
+        new["cameras"]["garage"] = {
+            "ffmpeg": {
+                "inputs": [{"path": "rtsp://10.0.0.9:554/video", "roles": ["detect"]}]
+            },
+            "detect": {"height": 1080, "width": 1920, "fps": 5},
+            "enabled": False,
+        }
+        self.assertIsNotNone(owner_config_change_violation(current, new))
+
+    def test_auth_changes_are_refused(self):
+        for auth_key in (
+            {"enabled": False},
+            {"reset_admin_password": True},
+            {"roles": {"guard": ["front_door"]}},
+        ):
+            with self.subTest(auth_key=auth_key):
+                current = self._raw()
+                new = self._raw()
+                new["auth"] = auth_key
+                self.assertIsNotNone(owner_config_change_violation(current, new))
+
+    def test_proxy_changes_are_refused(self):
+        current = self._raw()
+        new = self._raw()
+        new["proxy"] = {
+            "header_map": {"role": "x-admin-role"},
+            "default_role": "admin",
+        }
+        self.assertIsNotNone(owner_config_change_violation(current, new))
+
+    def test_storage_and_environment_changes_are_refused(self):
+        for section in (
+            {"database": {"path": "/elsewhere.db"}},
+            {"environment_vars": {"FOO": "bar"}},
+            {"go2rtc": {"streams": {"cam": "exec:evil"}}},
+            {"ffmpeg": {"ffmpeg_path": "/bin/evil"}},
+            {"mqtt": {"host": "evil"}},
+        ):
+            with self.subTest(section=section):
+                current = self._raw()
+                new = self._raw()
+                new.update(section)
+                self.assertIsNotNone(owner_config_change_violation(current, new))
+
+    def test_unknown_new_section_is_refused(self):
+        current = self._raw()
+        new = self._raw()
+        new["future_feature"] = {"enabled": True}
+        self.assertIsNotNone(owner_config_change_violation(current, new))
+
+    def test_camera_ffmpeg_path_change_is_refused(self):
+        current = self._raw()
+        new = self._raw()
+        new["cameras"]["front_door"]["ffmpeg"]["path"] = "/bin/evil"
+        self.assertIsNotNone(owner_config_change_violation(current, new))
+
+    def test_enrichment_changes_are_refused(self):
+        for section in (
+            {"genai": {"test": {"provider": "openai"}}},
+            {"semantic_search": {"enabled": True}},
+            {"face_recognition": {"enabled": True}},
+            {"lpr": {"enabled": True}},
+        ):
+            with self.subTest(section=section):
+                current = self._raw()
+                new = self._raw()
+                new.update(section)
+                self.assertIsNotNone(owner_config_change_violation(current, new))
+
+    def test_notifications_email_change_is_refused(self):
+        current = self._raw()
+        new = self._raw()
+        new["notifications"] = {"enabled": True}
         self.assertIsNone(owner_config_change_violation(current, new))
+        new["notifications"]["email"] = "admin@example.com"
+        self.assertIsNotNone(owner_config_change_violation(current, new))
 
     def test_retention_set_path_is_refused(self):
         self.assertIsNotNone(
             owner_config_set_violation("cameras.front_door.record.continuous.days", 1)
         )
         self.assertIsNotNone(
-            owner_config_set_violation(
-                "cameras.front_door.record.alerts.retain.days", 1
-            )
+            owner_config_set_violation("cameras.front_door.snapshots.retain.days", 1)
         )
+        self.assertIsNotNone(owner_config_set_violation("record.continuous.days", 1))
 
-    def test_recording_disable_set_is_refused_but_enable_allowed(self):
+    def test_recording_and_camera_switches_are_refused(self):
+        self.assertIsNotNone(owner_config_set_violation("record.enabled", False))
         self.assertIsNotNone(
             owner_config_set_violation("cameras.front_door.record.enabled", False)
         )
-        self.assertIsNone(
-            owner_config_set_violation("cameras.front_door.record.enabled", True)
+        self.assertIsNotNone(
+            owner_config_set_violation("cameras.front_door.enabled", False)
         )
 
-    def test_database_path_set_is_refused(self):
-        self.assertIsNotNone(owner_config_set_violation("database.path", "/x.db"))
+    def test_admin_surface_is_refused(self):
+        for key_path in (
+            "auth.enabled",
+            "auth.reset_admin_password",
+            "auth.roles.guard",
+            "proxy.header_map.role",
+            "proxy.default_role",
+            "database.path",
+            "environment_vars.FOO",
+            "go2rtc.streams.cam",
+            "ffmpeg.ffmpeg_path",
+            "mqtt.host",
+            "cameras.front_door.record.export.timelapse",
+            "cameras.front_door.genai.test.provider",
+            "cameras.front_door.ffmpeg.path",
+            "notifications.email",
+            "future_feature.enabled",
+        ):
+            with self.subTest(key_path=key_path):
+                self.assertIsNotNone(owner_config_set_violation(key_path, "x"))
 
-    def test_benign_set_path_is_allowed(self):
-        self.assertIsNone(owner_config_set_violation("ui.timezone", "UTC"))
-        self.assertIsNone(
-            owner_config_set_violation("cameras.front_door.detect.fps", 10)
-        )
+    def test_allowed_set_paths_pass(self):
+        for key_path in (
+            "ui.timezone",
+            "birdseye.mode",
+            "cameras.front_door.detect.fps",
+            "cameras.front_door.ffmpeg.inputs",
+            "cameras.front_door.motion.threshold",
+            "notifications.enabled",
+        ):
+            with self.subTest(key_path=key_path):
+                self.assertIsNone(owner_config_set_violation(key_path, "x"))

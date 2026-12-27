@@ -122,9 +122,9 @@ export const ALLOWED_VIEWS_FOR_VIEWER: SettingsType[] = [
 
 /**
  * Sections the owner may open. The owner manages cameras, users and settings,
- * but not video deletion, enrichment integrations, the raw config editor or
- * system internals. Retention, recording on/off and storage paths are
- * rejected by the backend even inside the allowed sections.
+ * but not video deletion, retention or recording, enrichments, the raw
+ * config editor or system internals. The backend allow-list in
+ * frigate/permissions.py refuses every change outside this surface.
  */
 export const ALLOWED_VIEWS_FOR_OWNER: SettingsType[] = [
   ...ALLOWED_VIEWS_FOR_VIEWER,
@@ -134,10 +134,6 @@ export const ALLOWED_VIEWS_FOR_OWNER: SettingsType[] = [
   "globalDetect",
   "globalObjects",
   "globalMotion",
-  "globalFfmpeg",
-  "globalRecording",
-  "globalSnapshots",
-  "globalReview",
   "globalAudioEvents",
   "globalLivePlayback",
   "globalTimestampStyle",
@@ -146,12 +142,8 @@ export const ALLOWED_VIEWS_FOR_OWNER: SettingsType[] = [
   "cameraMotion",
   "motionTuner",
   "cameraFfmpeg",
-  "cameraRecording",
-  "cameraSnapshots",
   "masksAndZones",
-  "cameraReview",
   "cameraAudioEvents",
-  "cameraAudioTranscription",
   "cameraBirdseye",
   "cameraLivePlayback",
   "cameraNotifications",

@@ -716,7 +716,7 @@ def config_save(
         yaml_config.preserve_quotes = True
         full_config = yaml_config.load(StringIO(new_config))
 
-        parsed_config = FrigateConfig.parse_yaml(new_config)
+        FrigateConfig.parse_yaml(new_config)
 
     except ValidationError as e:
         error_message = []
@@ -774,16 +774,29 @@ def config_save(
             status_code=400,
         )
 
-    # Retention, recording on/off and storage paths stay admin-only until the
-    # product owner decides otherwise
+    config_file = find_config_file()
+
+    # The owner may only change allow-listed settings; everything else,
+    # including retention, recording on/off, auth, proxy, storage paths and
+    # unknown sections, is refused. The whole raw config is compared so the
+    # same rules apply as for /config/set.
     if request.headers.get("remote-role") != ROLE_ADMIN:
-        violation = owner_config_change_violation(
-            request.app.frigate_config, parsed_config
-        )
+        try:
+            with open(config_file) as f:
+                old_raw_config = f.read()
+        except OSError:
+            old_raw_config = ""
+
+        try:
+            old_config_dict: dict = (
+                ruamel.yaml.YAML(typ="safe").load(old_raw_config) or {}
+            )
+        except ruamel.yaml.YAMLError:
+            old_config_dict = {}
+
+        violation = owner_config_change_violation(old_config_dict, full_config)
         if violation is not None:
             raise HTTPException(status_code=403, detail=violation)
-
-    config_file = find_config_file()
 
     try:
         with open(config_file) as f:

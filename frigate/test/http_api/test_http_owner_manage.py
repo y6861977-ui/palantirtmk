@@ -353,6 +353,130 @@ class TestHttpOwnerManage(BaseTestHttp):
 
     # ── Video deletion stays admin-only, by every route ────────────────
 
+    def _put_set(self, client, config_data):
+        return client.put(
+            "/config/set",
+            headers=OWNER_HEADERS,
+            json={
+                "config_data": config_data,
+                "update_topic": "config/test",
+                "requires_restart": 0,
+            },
+        )
+
+    def _assert_set_refused(self, config_data):
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = self._put_set(client, config_data)
+        assert response.status_code == 403, response.text[:200]
+
+    def test_owner_cannot_change_global_record_via_set(self):
+        self._assert_set_refused({"record": {"enabled": False}})
+        self._assert_set_refused({"record": {"continuous": {"days": 1}}})
+
+    def test_owner_cannot_disable_camera_via_set(self):
+        self._assert_set_refused({"cameras": {"front_door": {"enabled": False}}})
+
+    def test_owner_cannot_change_snapshot_retention_via_set(self):
+        self._assert_set_refused(
+            {"cameras": {"front_door": {"snapshots": {"retain": {"days": 1}}}}}
+        )
+
+    def test_owner_cannot_touch_auth_or_proxy_via_set(self):
+        self._assert_set_refused({"auth": {"enabled": False}})
+        self._assert_set_refused({"auth": {"reset_admin_password": True}})
+        self._assert_set_refused({"auth": {"roles": {"guard": ["front_door"]}}})
+        self._assert_set_refused({"proxy": {"default_role": "admin"}})
+        self._assert_set_refused({"proxy": {"header_map": {"role": "x-role"}}})
+
+    def test_owner_cannot_touch_system_surface_via_set(self):
+        self._assert_set_refused({"environment_vars": {"FOO": "bar"}})
+        self._assert_set_refused({"go2rtc": {"streams": {"cam": "exec:evil"}}})
+        self._assert_set_refused({"ffmpeg": {"ffmpeg_path": "/bin/evil"}})
+        self._assert_set_refused({"mqtt": {"host": "evil"}})
+
+    def test_owner_cannot_change_export_or_ai_via_set(self):
+        self._assert_set_refused(
+            {"cameras": {"front_door": {"record": {"export": {"timelapse": 2}}}}}
+        )
+        self._assert_set_refused(
+            {"cameras": {"front_door": {"genai": {"test": {"provider": "openai"}}}}}
+        )
+
+    def test_owner_cannot_change_ffmpeg_path_via_set(self):
+        self._assert_set_refused(
+            {"cameras": {"front_door": {"ffmpeg": {"path": "/bin/evil"}}}}
+        )
+
+    def test_owner_cannot_use_unknown_setting_via_set(self):
+        self._assert_set_refused({"future_feature": {"enabled": True}})
+
+    def _config_yaml_mutated(self, mutate) -> str:
+        import io
+
+        import ruamel.yaml
+
+        yaml = ruamel.yaml.YAML()
+        current = yaml.load(self._config_yaml())
+        mutate(current)
+        stream = io.StringIO()
+        yaml.dump(current, stream)
+        return stream.getvalue()
+
+    def test_owner_can_add_camera_via_save(self):
+        config_path = self._write_config_file()
+
+        def add_camera(config):
+            config["cameras"]["garage"] = {
+                "ffmpeg": {
+                    "inputs": [
+                        {"path": "rtsp://10.0.0.9:554/video", "roles": ["detect"]}
+                    ]
+                },
+                "detect": {"height": 1080, "width": 1920, "fps": 5},
+            }
+
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = client.post(
+                    "/config/save?save_option=none",
+                    headers=OWNER_HEADERS,
+                    content=self._config_yaml_mutated(add_camera),
+                )
+        assert response.status_code == 200, response.text[:200]
+
+    def test_owner_cannot_remove_camera_via_save(self):
+        config_path = self._write_config_file()
+
+        def remove_camera(config):
+            del config["cameras"]["back_door"]
+
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = client.post(
+                    "/config/save?save_option=none",
+                    headers=OWNER_HEADERS,
+                    content=self._config_yaml_mutated(remove_camera),
+                )
+        assert response.status_code == 403
+
+    def test_owner_cannot_add_unknown_section_via_save(self):
+        config_path = self._write_config_file()
+
+        def add_unknown(config):
+            config["future_feature"] = {"enabled": True}
+
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = client.post(
+                    "/config/save?save_option=none",
+                    headers=OWNER_HEADERS,
+                    content=self._config_yaml_mutated(add_unknown),
+                )
+        # the schema rejects unknown sections before the owner guard runs
+        assert response.status_code in (400, 403), response.text[:200]
+
     def test_owner_cannot_delete_recordings(self):
         with AuthTestClient(self.app) as client:
             response = client.delete(
