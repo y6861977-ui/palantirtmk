@@ -161,19 +161,22 @@ class TestCustomOwnerRoleRegression(BaseTestHttp):
         )
 
     def test_proxy_default_role_and_group_map_keep_custom_scope(self):
+        # role_map maps a role name to the groups that grant it; with the
+        # default denied, these pass only if the mapping itself resolves
         proxy = SimpleNamespace(
-            default_role="owner",
+            default_role="none",
             separator=",",
             header_map=SimpleNamespace(
                 role="x-role",
-                role_map={"frigate-owner": ["owner"]},
+                role_map={"owner": ["frigate-owner"]},
             ),
         )
         config_roles = set(self.app.frigate_config.auth.roles.keys())
 
-        # no header: falls back to the default role, which is the custom one
-        self.assertEqual(resolve_role({}, proxy, config_roles), "owner")
-        # group claim maps to the custom role
+        # no header and no group claim: denied, not the custom role
+        self.assertEqual(resolve_role({}, proxy, config_roles), "none")
+        self.assertEqual(resolve_role({"x-role": "other-group"}, proxy, config_roles), "none")
+        # the group claim maps to the custom role
         self.assertEqual(
             resolve_role({"x-role": "frigate-owner"}, proxy, config_roles), "owner"
         )
