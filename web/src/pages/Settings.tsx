@@ -25,10 +25,12 @@ import { Button } from "@/components/ui/button";
 import {
   useCallback,
   useEffect,
+  useContext,
   useMemo,
   useState,
   type ReactNode,
 } from "react";
+import { AuthContext } from "@/context/auth-context";
 import useOptimisticState from "@/hooks/use-optimistic-state";
 import { isMobile } from "react-device-detect";
 import { FaVideo } from "react-icons/fa";
@@ -60,6 +62,7 @@ import { useSearchEffect } from "@/hooks/use-overlay-state";
 import {
   allSettingsViews,
   settingsViewGroups,
+  ALLOWED_VIEWS_FOR_OWNER,
   ALLOWED_VIEWS_FOR_VIEWER,
   type SettingsType,
 } from "@/types/settings";
@@ -518,15 +521,20 @@ export default function Settings() {
   // auth and roles
 
   const isAdmin = useIsAdmin();
+  const { auth } = useContext(AuthContext);
 
   // for unmasked go2rtc stream sources
   const { data: rawPaths } = useSWR<{
     go2rtc: { streams: Record<string, string | string[]> };
   }>(isAdmin ? "config/raw_paths" : null);
 
-  const visibleSettingsViews = !isAdmin
-    ? ALLOWED_VIEWS_FOR_VIEWER
-    : allSettingsViews;
+  const isOwner = auth.user?.role === "owner";
+
+  const visibleSettingsViews = isAdmin
+    ? allSettingsViews
+    : isOwner
+      ? ALLOWED_VIEWS_FOR_OWNER
+      : ALLOWED_VIEWS_FOR_VIEWER;
 
   const [unsavedChanges, setUnsavedChanges] = useState(false);
   const [confirmationDialogOpen, setConfirmationDialogOpen] = useState(false);
@@ -1040,10 +1048,12 @@ export default function Settings() {
 
   useSearchEffect("page", (page: string) => {
     if (allSettingsViews.includes(page as SettingsType)) {
-      // Restrict viewer to UI settings
+      // Restrict viewer and owner to the views their role may open
       if (
         !isAdmin &&
-        !ALLOWED_VIEWS_FOR_VIEWER.includes(page as SettingsType)
+        !(
+          isOwner ? ALLOWED_VIEWS_FOR_OWNER : ALLOWED_VIEWS_FOR_VIEWER
+        ).includes(page as SettingsType)
       ) {
         setPageToggle("uiSettings");
       } else {

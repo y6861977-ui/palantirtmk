@@ -1,0 +1,460 @@
+"""HTTP tests for owner management rights: cameras, users, settings.
+
+The owner may manage cameras, users and settings but may never delete video,
+never touch the built-in admin account, and (until the product owner decides)
+cannot change retention, turn recording off, or change storage paths.
+"""
+
+import os
+import tempfile
+import unittest
+from datetime import datetime
+from unittest.mock import MagicMock, patch
+
+from frigate.models import (
+    Event,
+    Export,
+    ExportCase,
+    Previews,
+    Recordings,
+    ReviewSegment,
+    User,
+)
+from frigate.test.http_api.base_http_test import AuthTestClient, BaseTestHttp
+
+OWNER_HEADERS = {"remote-user": "owner", "remote-role": "owner"}
+VIEWER_HEADERS = {"remote-user": "viewer", "remote-role": "viewer"}
+LIMITED_HEADERS = {"remote-user": "guard", "remote-role": "limited_guard"}
+
+
+class TestHttpOwnerManage(BaseTestHttp):
+    def setUp(self):
+        super().setUp(
+            [Event, Export, ExportCase, Previews, Recordings, ReviewSegment, User]
+        )
+        self.minimal_config["cameras"]["back_door"] = {
+            "ffmpeg": {
+                "inputs": [{"path": "rtsp://10.0.0.2:554/video", "roles": ["detect"]}]
+            },
+            "detect": {"height": 1080, "width": 1920, "fps": 5},
+        }
+        self.minimal_config["cameras"]["front_door"]["record"] = {"enabled": True}
+        self.minimal_config["auth"] = {
+            "roles": {"limited_guard": ["front_door"]},
+        }
+        self.app = super().create_app(enforce_default_admin=True)
+        self.app.config_publisher = MagicMock()
+
+        User.create(
+            username="admin",
+            role="admin",
+            password_hash="x$y$z$w",
+            password_changed_at=datetime.now(),
+            notification_tokens=[],
+        )
+        User.create(
+            username="bob",
+            role="viewer",
+            password_hash="x$y$z$w",
+            password_changed_at=datetime.now(),
+            notification_tokens=[],
+        )
+
+    def tearDown(self):
+        self.app.dependency_overrides.clear()
+        super().tearDown()
+
+    def _config_yaml(self, overrides: dict | None = None) -> str:
+        config = {
+            "mqtt": {"host": "mqtt"},
+            "cameras": {
+                "front_door": {
+                    "ffmpeg": {
+                        "inputs": [
+                            {"path": "rtsp://10.0.0.1:554/video", "roles": ["detect"]}
+                        ]
+                    },
+                    "detect": {"height": 1080, "width": 1920, "fps": 5},
+                    "record": {"enabled": True},
+                },
+                "back_door": {
+                    "ffmpeg": {
+                        "inputs": [
+                            {"path": "rtsp://10.0.0.2:554/video", "roles": ["detect"]}
+                        ]
+                    },
+                    "detect": {"height": 1080, "width": 1920, "fps": 5},
+                },
+            },
+        }
+        if overrides:
+            config["cameras"]["front_door"].update(overrides)
+        import io
+
+        import ruamel.yaml
+
+        yaml = ruamel.yaml.YAML()
+        stream = io.StringIO()
+        yaml.dump(config, stream)
+        return stream.getvalue()
+
+    def _write_config_file(self) -> str:
+        f = tempfile.NamedTemporaryFile(mode="w", suffix=".yml", delete=False)
+        f.write(self._config_yaml())
+        f.close()
+        self.addCleanup(os.unlink, f.name)
+        return f.name
+
+    # ── Users: what the owner may do ───────────────────────────────────
+
+    def test_owner_can_list_users(self):
+        with AuthTestClient(self.app) as client:
+            response = client.get("/users", headers=OWNER_HEADERS)
+        assert response.status_code == 200
+        names = [u["username"] for u in response.json()]
+        assert "admin" in names and "bob" in names
+
+    def test_owner_can_create_viewer_user(self):
+        with AuthTestClient(self.app) as client:
+            response = client.post(
+                "/users",
+                headers=OWNER_HEADERS,
+                json={
+                    "username": "carol",
+                    "password": "averylongpassword",
+                    "role": "viewer",
+                },
+            )
+        assert response.status_code == 200
+        assert User.get_by_id("carol").role == "viewer"
+
+    def test_owner_can_change_role_of_non_admin(self):
+        with AuthTestClient(self.app) as client:
+            response = client.put(
+                "/users/bob/role", headers=OWNER_HEADERS, json={"role": "limited_guard"}
+            )
+        assert response.status_code == 200
+        assert User.get_by_id("bob").role == "limited_guard"
+
+    def test_owner_can_delete_non_admin_user(self):
+        with AuthTestClient(self.app) as client:
+            response = client.delete("/users/bob", headers=OWNER_HEADERS)
+        assert response.status_code == 200
+        assert User.get_or_none(User.username == "bob") is None
+
+    def test_owner_can_change_own_password(self):
+        with AuthTestClient(self.app) as client:
+            response = client.put(
+                "/users/owner/password",
+                headers=OWNER_HEADERS,
+                json={"password": "newlongenoughpassword"},
+            )
+        assert response.status_code == 404  # owner account does not exist in db
+
+    # ── Users: admin account protection ────────────────────────────────
+
+    def test_owner_cannot_create_admin(self):
+        with AuthTestClient(self.app) as client:
+            response = client.post(
+                "/users",
+                headers=OWNER_HEADERS,
+                json={
+                    "username": "mallory",
+                    "password": "averylongpassword",
+                    "role": "admin",
+                },
+            )
+        assert response.status_code == 403
+        assert User.get_or_none(User.username == "mallory") is None
+
+    def test_owner_cannot_grant_admin_role(self):
+        with AuthTestClient(self.app) as client:
+            response = client.put(
+                "/users/bob/role", headers=OWNER_HEADERS, json={"role": "admin"}
+            )
+        assert response.status_code == 403
+        assert User.get_by_id("bob").role == "viewer"
+
+    def test_owner_cannot_change_admin_role(self):
+        with AuthTestClient(self.app) as client:
+            response = client.put(
+                "/users/admin/role", headers=OWNER_HEADERS, json={"role": "viewer"}
+            )
+        assert response.status_code == 403
+        assert User.get_by_id("admin").role == "admin"
+
+    def test_owner_cannot_delete_admin(self):
+        with AuthTestClient(self.app) as client:
+            response = client.delete("/users/admin", headers=OWNER_HEADERS)
+        assert response.status_code == 403
+        assert User.get_by_id("admin") is not None
+
+    def test_owner_cannot_reset_admin_password(self):
+        with AuthTestClient(self.app) as client:
+            response = client.put(
+                "/users/admin/password",
+                headers=OWNER_HEADERS,
+                json={"password": "newlongenoughpassword"},
+            )
+        assert response.status_code == 403
+        assert User.get_by_id("admin").password_hash == "x$y$z$w"
+
+    # ── Settings: what the owner may do ────────────────────────────────
+
+    def test_owner_can_save_config_without_retention_change(self):
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = client.post(
+                    "/config/save?save_option=none",
+                    headers=OWNER_HEADERS,
+                    content=self._config_yaml(
+                        {"detect": {"height": 720, "width": 1280, "fps": 5}}
+                    ),
+                )
+        assert response.status_code == 200
+
+    def test_owner_can_set_benign_config(self):
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = client.put(
+                    "/config/set",
+                    headers=OWNER_HEADERS,
+                    json={
+                        "config_data": {"ui": {"timezone": "UTC"}},
+                        "update_topic": "config/ui",
+                        "requires_restart": 0,
+                    },
+                )
+        assert response.status_code == 200
+
+    def test_owner_can_restart(self):
+        with patch("frigate.api.app.restart_frigate", return_value=None):
+            with AuthTestClient(self.app) as client:
+                response = client.post("/restart", headers=OWNER_HEADERS)
+        assert response.status_code == 200
+
+    def test_owner_can_use_camera_probe_endpoints(self):
+        with (
+            patch(
+                "frigate.api.hardware.hwaccel_options",
+                return_value=("", []),
+            ),
+            patch(
+                "frigate.api.hardware.hardware_prober.probe",
+                return_value=[],
+            ),
+        ):
+            with AuthTestClient(self.app) as client:
+                presets = client.get("/ffmpeg/presets", headers=OWNER_HEADERS)
+                ffprobe = client.get("/ffprobe", headers=OWNER_HEADERS)
+                onvif = client.get("/onvif/probe", headers=OWNER_HEADERS)
+                keyframe = client.get("/keyframe_analysis", headers=OWNER_HEADERS)
+                reolink = client.get("/reolink/detect", headers=OWNER_HEADERS)
+                hwaccel = client.get("/hardware/hwaccel", headers=OWNER_HEADERS)
+                hwprobe = client.get("/hardware/probe", headers=OWNER_HEADERS)
+
+        assert presets.status_code == 200
+        assert hwprobe.status_code == 200
+        for response in (ffprobe, onvif, keyframe, reolink, hwaccel):
+            assert response.status_code != 403
+
+    # ── Settings: retention, recording and storage stay admin-only ─────
+
+    def test_owner_cannot_shorten_retention_via_save(self):
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = client.post(
+                    "/config/save?save_option=none",
+                    headers=OWNER_HEADERS,
+                    content=self._config_yaml(
+                        {"record": {"enabled": True, "continuous": {"days": 1}}}
+                    ),
+                )
+        assert response.status_code == 403
+
+    def test_owner_cannot_disable_recording_via_save(self):
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = client.post(
+                    "/config/save?save_option=none",
+                    headers=OWNER_HEADERS,
+                    content=self._config_yaml(
+                        {"record": {"enabled": False, "continuous": {"days": 3}}}
+                    ),
+                )
+        assert response.status_code == 403
+
+    def test_owner_cannot_change_storage_path_via_save(self):
+        config_path = self._write_config_file()
+        changed = self._config_yaml() + "database:\n  path: /somewhere/else.db\n"
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = client.post(
+                    "/config/save?save_option=none",
+                    headers=OWNER_HEADERS,
+                    content=changed,
+                )
+        assert response.status_code == 403
+
+    def test_owner_cannot_change_retention_via_set(self):
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = client.put(
+                    "/config/set",
+                    headers=OWNER_HEADERS,
+                    json={
+                        "config_data": {
+                            "cameras": {
+                                "front_door": {"record": {"continuous": {"days": 1}}}
+                            }
+                        },
+                        "update_topic": "config/record",
+                        "requires_restart": 0,
+                    },
+                )
+        assert response.status_code == 403
+
+    def test_owner_cannot_disable_recording_via_set(self):
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = client.put(
+                    "/config/set",
+                    headers=OWNER_HEADERS,
+                    json={
+                        "config_data": {
+                            "cameras": {"front_door": {"record": {"enabled": False}}}
+                        },
+                        "update_topic": "config/record",
+                        "requires_restart": 0,
+                    },
+                )
+        assert response.status_code == 403
+
+    def test_owner_cannot_change_database_path_via_set(self):
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = client.put(
+                    "/config/set",
+                    headers=OWNER_HEADERS,
+                    json={
+                        "config_data": {"database": {"path": "/somewhere/else.db"}},
+                        "update_topic": "config/database",
+                        "requires_restart": 0,
+                    },
+                )
+        assert response.status_code == 403
+
+    # ── Video deletion stays admin-only, by every route ────────────────
+
+    def test_owner_cannot_delete_recordings(self):
+        with AuthTestClient(self.app) as client:
+            response = client.delete(
+                "/recordings/start/0/end/99999", headers=OWNER_HEADERS
+            )
+        assert response.status_code == 403
+
+    def test_owner_cannot_delete_event(self):
+        super().insert_mock_event("event1", camera="front_door")
+        with AuthTestClient(self.app) as client:
+            response = client.delete("/events/event1", headers=OWNER_HEADERS)
+        assert response.status_code == 403
+
+    def test_owner_cannot_bulk_delete_exports(self):
+        with AuthTestClient(self.app) as client:
+            response = client.post(
+                "/exports/delete", headers=OWNER_HEADERS, json={"ids": ["x"]}
+            )
+        assert response.status_code == 403
+
+    def test_owner_cannot_delete_case(self):
+        ExportCase.create(
+            id="case1", name="c", description="", created_at=10, updated_at=10
+        )
+        with AuthTestClient(self.app) as client:
+            response = client.delete("/cases/case1", headers=OWNER_HEADERS)
+        assert response.status_code == 403
+
+    def test_owner_cannot_delete_camera(self):
+        with AuthTestClient(self.app) as client:
+            response = client.delete("/cameras/front_door", headers=OWNER_HEADERS)
+        assert response.status_code == 403
+        assert "front_door" in self.app.frigate_config.cameras
+
+    def test_owner_cannot_use_chat_tools(self):
+        with AuthTestClient(self.app) as client:
+            response = client.get("/chat/tools", headers=OWNER_HEADERS)
+        assert response.status_code == 403
+
+    # ── Viewer and custom roles gain nothing ───────────────────────────
+
+    def test_viewer_cannot_manage_users_or_settings(self):
+        with AuthTestClient(self.app) as client:
+            users = client.get("/users", headers=VIEWER_HEADERS)
+            create = client.post(
+                "/users",
+                headers=VIEWER_HEADERS,
+                json={
+                    "username": "dave",
+                    "password": "averylongpassword",
+                    "role": "viewer",
+                },
+            )
+            save = client.post(
+                "/config/save?save_option=none",
+                headers=VIEWER_HEADERS,
+                content=self._config_yaml(),
+            )
+            probe = client.get("/ffmpeg/presets", headers=VIEWER_HEADERS)
+            restart = client.post("/restart", headers=VIEWER_HEADERS)
+        assert users.status_code == 403
+        assert create.status_code == 403
+        assert save.status_code == 403
+        assert probe.status_code == 403
+        assert restart.status_code == 403
+
+    def test_custom_role_cannot_manage_users_or_settings(self):
+        with AuthTestClient(self.app) as client:
+            users = client.get("/users", headers=LIMITED_HEADERS)
+            save = client.post(
+                "/config/save?save_option=none",
+                headers=LIMITED_HEADERS,
+                content=self._config_yaml(),
+            )
+            probe = client.get("/ffprobe", headers=LIMITED_HEADERS)
+        assert users.status_code == 403
+        assert save.status_code == 403
+        assert probe.status_code == 403
+
+    # ── Admin keeps full rights ────────────────────────────────────────
+
+    def test_admin_can_create_admin_and_change_retention(self):
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                create = client.post(
+                    "/users",
+                    json={
+                        "username": "second_admin",
+                        "password": "averylongpassword",
+                        "role": "admin",
+                    },
+                )
+                save = client.post(
+                    "/config/save?save_option=none",
+                    content=self._config_yaml(
+                        {"record": {"enabled": True, "continuous": {"days": 1}}}
+                    ),
+                )
+        assert create.status_code == 200
+        assert save.status_code == 200
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -4,9 +4,10 @@ import logging
 
 from fastapi import APIRouter, Depends
 
-from frigate.api.auth import require_role
+from frigate.api.auth import require_permission
 from frigate.api.defs.tags import Tags
 from frigate.detectors.hardware import DetectionHardware, hardware_prober
+from frigate.permissions import PERMISSION_CAMERAS_MANAGE
 from frigate.util.hwaccel import HwaccelRecommendation, hwaccel_options
 
 logger = logging.getLogger(__name__)
@@ -17,7 +18,7 @@ router = APIRouter(tags=[Tags.hardware])
 @router.get(
     "/hardware/probe",
     response_model=list[DetectionHardware],
-    dependencies=[Depends(require_role(["admin"]))],
+    dependencies=[Depends(require_permission(PERMISSION_CAMERAS_MANAGE))],
 )
 def probe_hardware(refresh: bool = False) -> list[DetectionHardware]:
     """Get the object detection hardware attached to this system.
@@ -34,7 +35,7 @@ def probe_hardware(refresh: bool = False) -> list[DetectionHardware]:
 @router.get(
     "/hardware/hwaccel",
     response_model=HwaccelRecommendation,
-    dependencies=[Depends(require_role(["admin"]))],
+    dependencies=[Depends(require_permission(PERMISSION_CAMERAS_MANAGE))],
 )
 def hwaccel_recommendation(
     detector: str | None = None, codecs: str | None = None

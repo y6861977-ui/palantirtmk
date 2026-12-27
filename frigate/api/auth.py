@@ -44,7 +44,12 @@ from frigate.const import (
 )
 from frigate.models import User
 from frigate.notices import raise_notice
-from frigate.permissions import may_read_action_log
+from frigate.permissions import (
+    PERMISSION_USERS_MANAGE,
+    ROLE_ADMIN,
+    has_permission,
+    may_read_action_log,
+)
 from frigate.util.live_streams import is_transcode_stream_name
 from frigate.util.origin import origin_allowed
 
@@ -83,6 +88,7 @@ def require_admin_by_default():
         # Authenticated user endpoints (allow_any_authenticated)
         "/profile",
         "/profiles",
+        "/users",
         # Public info endpoints (allow_public)
         "/",
         "/version",
@@ -90,6 +96,22 @@ def require_admin_by_default():
         # Admin endpoints that enforce require_role on the route
         "/metrics",
         "/stats/history",
+        # Settings management endpoints that enforce require_permission on the
+        # route (admin and owner; retention, recording and storage changes
+        # stay admin-only through the owner config guards)
+        "/config/save",
+        "/config/set",
+        "/restart",
+        # Camera setup probes that enforce require_permission on the route
+        # (admin and owner)
+        "/ffmpeg/presets",
+        "/ffprobe",
+        "/ffprobe/snapshot",
+        "/keyframe_analysis",
+        "/reolink/detect",
+        "/onvif/probe",
+        "/hardware/probe",
+        "/hardware/hwaccel",
         # Authenticated user endpoints (allow_any_authenticated)
         "/stats",
         "/config",
@@ -575,6 +597,43 @@ def require_role(required_roles: list[str]):
     return role_checker
 
 
+def require_permission(permission: str):
+    """Dependency to enforce a product permission (see frigate.permissions).
+
+    Admin always holds every permission, so this admits admin plus every role
+    the permission model grants. Use for endpoints that the owner may use;
+    keep admin-only endpoints on require_role(["admin"]) or the global
+    default admin check.
+    """
+
+    async def permission_checker(request: Request):
+        proxy_config: ProxyConfig = request.app.frigate_config.proxy
+        config_roles = list(request.app.frigate_config.auth.roles.keys())
+
+        role_header = request.headers.get("remote-role")
+        roles = (
+            [r.strip() for r in role_header.split(proxy_config.separator)]
+            if role_header
+            else []
+        )
+
+        if not roles:
+            raise HTTPException(status_code=403, detail="Role not provided")
+
+        valid_roles = [r for r in roles if r in config_roles]
+        permitted = [r for r in valid_roles if has_permission(r, permission)]
+        if not permitted:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Role {', '.join(valid_roles)} not authorized. "
+                f"Required permission: {permission}",
+            )
+
+        return permitted[0]
+
+    return permission_checker
+
+
 def resolve_role(
     headers: dict, proxy_config: ProxyConfig, config_roles: set[str]
 ) -> str:
@@ -1042,9 +1101,9 @@ def login(request: Request, body: AppPostLoginBody):
 
 @router.get(
     "/users",
-    dependencies=[Depends(require_role(["admin"]))],
+    dependencies=[Depends(require_permission(PERMISSION_USERS_MANAGE))],
     summary="Get all users",
-    description="Returns a list of all users with their usernames and roles. Requires admin role. Each user object contains the username and assigned role.",
+    description="Returns a list of all users with their usernames and roles. Requires admin or owner role. Each user object contains the username and assigned role.",
 )
 def get_users():
     exports = (
@@ -1055,9 +1114,9 @@ def get_users():
 
 @router.post(
     "/users",
-    dependencies=[Depends(require_role(["admin"]))],
+    dependencies=[Depends(require_permission(PERMISSION_USERS_MANAGE))],
     summary="Create new user",
-    description="Creates a new user with the specified username, password, and role. Requires admin role. Password must be at least 12 characters long.",
+    description="Creates a new user with the specified username, password, and role. Requires admin or owner role; only admins may create admin users. Password must be at least 12 characters long.",
 )
 def create_user(
     request: Request,
@@ -1073,6 +1132,12 @@ def create_user(
         return JSONResponse(
             content={"message": f"Role must be one of: {', '.join(config_roles)}"},
             status_code=400,
+        )
+
+    # Only admins may create admin users; the owner manages other accounts
+    if body.role == ROLE_ADMIN and request.headers.get("remote-role") != ROLE_ADMIN:
+        raise HTTPException(
+            status_code=403, detail="Only admins may create admin users"
         )
 
     # Validate password strength
@@ -1101,15 +1166,26 @@ def create_user(
 
 @router.delete(
     "/users/{username}",
-    dependencies=[Depends(require_role(["admin"]))],
+    dependencies=[Depends(require_permission(PERMISSION_USERS_MANAGE))],
     summary="Delete user",
-    description="Deletes a user by username. The built-in admin user cannot be deleted. Requires admin role. Returns success message or error if user not found.",
+    description="Deletes a user by username. The built-in admin user cannot be deleted. Requires admin or owner role; only admins may delete an admin user. Returns success message or error if user not found.",
 )
 def delete_user(request: Request, username: str):
     # Prevent deletion of the built-in admin user
     if username == "admin":
         return JSONResponse(
             content={"message": "Cannot delete admin user"}, status_code=403
+        )
+
+    # Only admins may delete other admin accounts
+    target = User.get_or_none(User.username == username)
+    if (
+        target is not None
+        and target.role == ROLE_ADMIN
+        and request.headers.get("remote-role") != ROLE_ADMIN
+    ):
+        raise HTTPException(
+            status_code=403, detail="Only admins may delete an admin user"
         )
 
     User.delete_by_id(username)
@@ -1122,7 +1198,7 @@ def delete_user(request: Request, username: str):
     "/users/{username}/password",
     dependencies=[Depends(allow_any_authenticated())],
     summary="Update user password",
-    description="Updates a user's password. Users can only change their own password unless they have admin role. Requires the current password to verify identity for non-admin users. Password must be at least 12 characters long. If user changes their own password, a new JWT cookie is automatically issued.",
+    description="Updates a user's password. Users can only change their own password unless they have the users:manage permission (admin and owner) or they have admin role. The current password is required to verify identity when changing one's own password. Only admins may change an admin user's password. Password must be at least 12 characters long. If user changes their own password, a new JWT cookie is automatically issued.",
 )
 @limiter.limit(limit_value=rateLimiter.get_limit)
 async def update_password(
@@ -1138,23 +1214,31 @@ async def update_password(
     current_username = current_user.get("username")
     current_role = current_user.get("role")
 
-    # Only admins may target another account. This has to cover every non-admin
-    # role rather than just viewer, since custom roles are arbitrary names
-    if current_role != "admin" and current_username != username:
-        raise HTTPException(
-            status_code=403, detail="Users can only update their own password"
-        )
-
-    HASH_ITERATIONS = request.app.frigate_config.auth.hash_iterations
-
     try:
         user = User.get_by_id(username)
     except DoesNotExist:
         return JSONResponse(content={"message": "User not found"}, status_code=404)
 
-    # Require old_password when non-admin user is changing any password
-    # Admin users changing passwords do NOT need to provide the current password
-    if current_role != "admin":
+    # Who may target which account:
+    # - admins may change any password
+    # - anyone may change their own password (verified below)
+    # - the owner (users:manage) may change any non-admin password
+    if current_role != ROLE_ADMIN and current_username != username:
+        if not has_permission(current_role, PERMISSION_USERS_MANAGE):
+            raise HTTPException(
+                status_code=403, detail="Users can only update their own password"
+            )
+        if user.role == ROLE_ADMIN:
+            raise HTTPException(
+                status_code=403,
+                detail="Only admins may change an admin user's password",
+            )
+
+    HASH_ITERATIONS = request.app.frigate_config.auth.hash_iterations
+
+    # Require old_password when a non-admin user changes their own password.
+    # Admins, and the owner resetting another account, do not need it.
+    if current_role != ROLE_ADMIN and current_username == username:
         if not body.old_password:
             return JSONResponse(
                 content={"message": "Current password is required"},
@@ -1208,9 +1292,9 @@ async def update_password(
 
 @router.put(
     "/users/{username}/role",
-    dependencies=[Depends(require_role(["admin"]))],
+    dependencies=[Depends(require_permission(PERMISSION_USERS_MANAGE))],
     summary="Update user role",
-    description="Updates a user's role. The built-in admin user's role cannot be modified. Requires admin role. Valid roles are defined in the configuration.",
+    description="Updates a user's role. The built-in admin user's role cannot be modified. Requires admin or owner role; only admins may grant the admin role. Valid roles are defined in the configuration.",
 )
 async def update_role(
     request: Request,
@@ -1231,6 +1315,21 @@ async def update_role(
     if username == "admin":
         return JSONResponse(
             content={"message": "Cannot modify admin user's role"}, status_code=403
+        )
+    # Only admins may modify another admin account, including demoting it
+    target_user = User.get_or_none(User.username == username)
+    if (
+        target_user is not None
+        and target_user.role == ROLE_ADMIN
+        and current_role != ROLE_ADMIN
+    ):
+        raise HTTPException(
+            status_code=403, detail="Only admins may modify an admin user's role"
+        )
+    # Only admins may grant the admin role
+    if body.role == ROLE_ADMIN and current_role != ROLE_ADMIN:
+        raise HTTPException(
+            status_code=403, detail="Only admins may grant the admin role"
         )
     config_roles = list(request.app.frigate_config.auth.roles.keys())
     if body.role not in config_roles:

@@ -14,7 +14,7 @@ from typing import Any
 
 import aiofiles
 import ruamel.yaml
-from fastapi import APIRouter, Body, Path, Request, Response
+from fastapi import APIRouter, Body, HTTPException, Path, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.params import Depends
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
@@ -28,6 +28,7 @@ from frigate.api.auth import (
     allow_any_authenticated,
     allow_public,
     get_allowed_cameras_for_filter,
+    require_permission,
     require_role,
 )
 from frigate.api.config_util import (
@@ -56,6 +57,13 @@ from frigate.jobs.media_sync import (
     start_media_sync_job,
 )
 from frigate.models import Event, Timeline
+from frigate.permissions import (
+    PERMISSION_CAMERAS_MANAGE,
+    PERMISSION_SETTINGS_MANAGE,
+    ROLE_ADMIN,
+    owner_config_change_violation,
+    owner_config_set_violation,
+)
 from frigate.plus import PlusKeyStatus, PlusRateLimitError, load_plus_model_info
 from frigate.stats.prometheus import get_metrics, update_metrics
 from frigate.types import JobStatusTypesEnum
@@ -509,7 +517,10 @@ def get_active_profile(request: Request):
     return JSONResponse(content={"active_profile": config_obj.active_profile})
 
 
-@router.get("/ffmpeg/presets", dependencies=[Depends(allow_any_authenticated())])
+@router.get(
+    "/ffmpeg/presets",
+    dependencies=[Depends(require_permission(PERMISSION_CAMERAS_MANAGE))],
+)
 def ffmpeg_presets():
     """Return available ffmpeg preset keys for config UI usage."""
     machine = platform.machine().lower()
@@ -682,8 +693,13 @@ def _restricted_go2rtc_response(
     )
 
 
-@router.post("/config/save", dependencies=[Depends(require_role(["admin"]))])
-def config_save(save_option: str, body: Any = Body(media_type="text/plain")):
+@router.post(
+    "/config/save",
+    dependencies=[Depends(require_permission(PERMISSION_SETTINGS_MANAGE))],
+)
+def config_save(
+    request: Request, save_option: str, body: Any = Body(media_type="text/plain")
+):
     new_config = body.decode()
     if not new_config:
         return JSONResponse(
@@ -700,7 +716,7 @@ def config_save(save_option: str, body: Any = Body(media_type="text/plain")):
         yaml_config.preserve_quotes = True
         full_config = yaml_config.load(StringIO(new_config))
 
-        FrigateConfig.parse_yaml(new_config)
+        parsed_config = FrigateConfig.parse_yaml(new_config)
 
     except ValidationError as e:
         error_message = []
@@ -757,6 +773,15 @@ def config_save(save_option: str, body: Any = Body(media_type="text/plain")):
             ),
             status_code=400,
         )
+
+    # Retention, recording on/off and storage paths stay admin-only until the
+    # product owner decides otherwise
+    if request.headers.get("remote-role") != ROLE_ADMIN:
+        violation = owner_config_change_violation(
+            request.app.frigate_config, parsed_config
+        )
+        if violation is not None:
+            raise HTTPException(status_code=403, detail=violation)
 
     config_file = find_config_file()
 
@@ -986,6 +1011,14 @@ def _config_set_in_memory(request: Request, body: AppConfigSetBody) -> JSONRespo
                     content={"success": False, "message": error}, status_code=400
                 )
 
+        # Retention, turning recording off and storage paths stay admin-only
+        # even for in-memory updates
+        if request.headers.get("remote-role") != ROLE_ADMIN:
+            for key, value in updates.items():
+                violation = owner_config_set_violation(key, value)
+                if violation is not None:
+                    raise HTTPException(status_code=403, detail=violation)
+
         if not updates:
             return JSONResponse(
                 content={"success": False, "message": "No configuration data provided"},
@@ -1102,6 +1135,8 @@ def _config_set_in_memory(request: Request, body: AppConfigSetBody) -> JSONRespo
             content={"success": True, "message": "Config applied in-memory"},
             status_code=200,
         )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error applying config in-memory: {e}")
         return JSONResponse(
@@ -1121,7 +1156,10 @@ def _config_path_exists(data: Any, key_path: str) -> bool:
     return True
 
 
-@router.put("/config/set", dependencies=[Depends(require_role(["admin"]))])
+@router.put(
+    "/config/set",
+    dependencies=[Depends(require_permission(PERMISSION_SETTINGS_MANAGE))],
+)
 def config_set(request: Request, body: AppConfigSetBody):
     config_file = find_config_file()
 
@@ -1168,6 +1206,14 @@ def config_set(request: Request, body: AppConfigSetBody):
                         content={"success": False, "message": error},
                         status_code=400,
                     )
+
+                # Retention, turning recording off and storage paths stay
+                # admin-only until the product owner decides otherwise
+                if request.headers.get("remote-role") != ROLE_ADMIN:
+                    for key, value in updates.items():
+                        violation = owner_config_set_violation(key, value)
+                        if violation is not None:
+                            raise HTTPException(status_code=403, detail=violation)
 
                 if not updates:
                     return JSONResponse(
@@ -1251,6 +1297,8 @@ def config_set(request: Request, body: AppConfigSetBody):
                     with open(config_file, "w") as f:
                         f.write(old_raw_config)
                     return restricted_response
+            except HTTPException:
+                raise
             except Exception as e:
                 logging.error(f"Error updating config: {e}")
                 return JSONResponse(
@@ -1471,7 +1519,10 @@ async def logs(
         )
 
 
-@router.post("/restart", dependencies=[Depends(require_role(["admin"]))])
+@router.post(
+    "/restart",
+    dependencies=[Depends(require_permission(PERMISSION_SETTINGS_MANAGE))],
+)
 def restart():
     try:
         restart_frigate()

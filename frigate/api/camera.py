@@ -24,6 +24,7 @@ from frigate.api.auth import (
     allow_any_authenticated,
     get_current_user,
     require_go2rtc_stream_access,
+    require_permission,
     require_role,
 )
 from frigate.api.config_util import swap_runtime_config
@@ -35,6 +36,7 @@ from frigate.config.camera.updater import (
     CameraConfigUpdateTopic,
 )
 from frigate.models import User
+from frigate.permissions import PERMISSION_CAMERAS_MANAGE
 from frigate.util.builtin import (
     clean_camera_user_pass,
     clear_orphaned_comments,
@@ -170,7 +172,8 @@ def go2rtc_camera_stream(request: Request, stream_name: str):
 
 
 @router.put(
-    "/go2rtc/streams/{stream_name}", dependencies=[Depends(require_role(["admin"]))]
+    "/go2rtc/streams/{stream_name}",
+    dependencies=[Depends(require_permission(PERMISSION_CAMERAS_MANAGE))],
 )
 def go2rtc_add_stream(request: Request, stream_name: str, src: str = ""):
     """Add or update a go2rtc stream configuration."""
@@ -240,7 +243,8 @@ def go2rtc_add_stream(request: Request, stream_name: str, src: str = ""):
 
 
 @router.delete(
-    "/go2rtc/streams/{stream_name}", dependencies=[Depends(require_role(["admin"]))]
+    "/go2rtc/streams/{stream_name}",
+    dependencies=[Depends(require_permission(PERMISSION_CAMERAS_MANAGE))],
 )
 def go2rtc_delete_stream(stream_name: str):
     """Delete a go2rtc stream."""
@@ -302,7 +306,9 @@ async def go2rtc_stream_bitrate(request: Request, stream_name: str):
     return JSONResponse(content={"success": True, "kbps": round(kbps)})
 
 
-@router.get("/ffprobe", dependencies=[Depends(require_role(["admin"]))])
+@router.get(
+    "/ffprobe", dependencies=[Depends(require_permission(PERMISSION_CAMERAS_MANAGE))]
+)
 def ffprobe(request: Request, paths: str = "", detailed: bool = False):
     path_param = paths
 
@@ -436,7 +442,10 @@ def ffprobe(request: Request, paths: str = "", detailed: bool = False):
     return JSONResponse(content=output)
 
 
-@router.get("/keyframe_analysis", dependencies=[Depends(require_role(["admin"]))])
+@router.get(
+    "/keyframe_analysis",
+    dependencies=[Depends(require_permission(PERMISSION_CAMERAS_MANAGE))],
+)
 async def keyframe_analysis(request: Request, camera: str = ""):
     """Probe a camera's record stream and classify its keyframe spacing.
 
@@ -478,7 +487,10 @@ async def keyframe_analysis(request: Request, camera: str = ""):
     return JSONResponse(content=result)
 
 
-@router.get("/ffprobe/snapshot", dependencies=[Depends(require_role(["admin"]))])
+@router.get(
+    "/ffprobe/snapshot",
+    dependencies=[Depends(require_permission(PERMISSION_CAMERAS_MANAGE))],
+)
 def ffprobe_snapshot(request: Request, url: str = "", timeout: int = 10):
     """Get a snapshot from a stream URL using ffmpeg."""
     if not url:
@@ -512,7 +524,10 @@ def ffprobe_snapshot(request: Request, url: str = "", timeout: int = 10):
         )
 
 
-@router.get("/reolink/detect", dependencies=[Depends(require_role(["admin"]))])
+@router.get(
+    "/reolink/detect",
+    dependencies=[Depends(require_permission(PERMISSION_CAMERAS_MANAGE))],
+)
 def reolink_detect(host: str = "", username: str = "", password: str = ""):
     """
     Detect Reolink camera capabilities and recommend optimal protocol.
@@ -735,7 +750,7 @@ def _supports_continuous_pan_tilt(nodes) -> bool:
 
 @router.get(
     "/onvif/probe",
-    dependencies=[Depends(require_role(["admin"]))],
+    dependencies=[Depends(require_permission(PERMISSION_CAMERAS_MANAGE))],
     summary="Probe ONVIF device",
     description=(
         "Probe an ONVIF device to determine capabilities and optionally test available stream URIs. "

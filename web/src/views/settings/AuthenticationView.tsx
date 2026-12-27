@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import SetPasswordDialog from "@/components/overlay/SetPasswordDialog";
 import axios from "axios";
 import CreateUserDialog from "@/components/overlay/CreateUserDialog";
+import { useIsAdmin } from "@/hooks/use-is-admin";
 import { toast } from "sonner";
 import DeleteUserDialog from "@/components/overlay/DeleteUserDialog";
 import { HiTrash } from "react-icons/hi";
@@ -390,9 +391,13 @@ export default function AuthenticationView({
         }))
     : [];
 
+  const isAdmin = useIsAdmin();
+
   const availableRoles = useMemo(() => {
-    return config ? [...Object.keys(config.auth?.roles || {})] : [];
-  }, [config]);
+    const roles = config ? [...Object.keys(config.auth?.roles || {})] : [];
+    // the owner manages users but can never grant or manage the admin role
+    return isAdmin ? roles : roles.filter((role) => role !== "admin");
+  }, [config, isAdmin]);
 
   if (!config || !users) {
     return (
@@ -485,32 +490,33 @@ export default function AuthenticationView({
                       <TableCell className="text-right">
                         <TooltipProvider>
                           <div className="flex items-center justify-end gap-2">
-                            {user.username !== "admin" && (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    className="h-8 px-2"
-                                    onClick={() => {
-                                      setSelectedUser(user.username);
-                                      setSelectedUserRole(
-                                        user.role || "viewer",
-                                      );
-                                      setShowRoleChange(true);
-                                    }}
-                                  >
-                                    <LuUserCog className="size-3.5" />
-                                    <span className="ml-1.5 hidden sm:inline-block">
-                                      {t("role.title", { ns: "common" })}
-                                    </span>
-                                  </Button>
-                                </TooltipTrigger>
-                                <TooltipContent>
-                                  <p>{t("users.table.changeRole")}</p>
-                                </TooltipContent>
-                              </Tooltip>
-                            )}
+                            {(isAdmin || user.role !== "admin") &&
+                              user.username !== "admin" && (
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      className="h-8 px-2"
+                                      onClick={() => {
+                                        setSelectedUser(user.username);
+                                        setSelectedUserRole(
+                                          user.role || "viewer",
+                                        );
+                                        setShowRoleChange(true);
+                                      }}
+                                    >
+                                      <LuUserCog className="size-3.5" />
+                                      <span className="ml-1.5 hidden sm:inline-block">
+                                        {t("role.title", { ns: "common" })}
+                                      </span>
+                                    </Button>
+                                  </TooltipTrigger>
+                                  <TooltipContent>
+                                    <p>{t("users.table.changeRole")}</p>
+                                  </TooltipContent>
+                                </Tooltip>
+                              )}
 
                             {config.auth?.enabled !== false && (
                               <Tooltip>
@@ -536,29 +542,30 @@ export default function AuthenticationView({
                               </Tooltip>
                             )}
 
-                            {user.username !== "admin" && (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <Button
-                                    size="sm"
-                                    variant="destructive"
-                                    className="h-8 px-2"
-                                    onClick={() => {
-                                      setShowDelete(true);
-                                      setSelectedUser(user.username);
-                                    }}
-                                  >
-                                    <HiTrash className="size-3.5" />
-                                    <span className="ml-1.5 hidden sm:inline-block">
-                                      {t("button.delete", { ns: "common" })}
-                                    </span>
-                                  </Button>
-                                </TooltipTrigger>
-                                <TooltipContent>
-                                  <p>{t("users.table.deleteUser")}</p>
-                                </TooltipContent>
-                              </Tooltip>
-                            )}
+                            {(isAdmin || user.role !== "admin") &&
+                              user.username !== "admin" && (
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <Button
+                                      size="sm"
+                                      variant="destructive"
+                                      className="h-8 px-2"
+                                      onClick={() => {
+                                        setShowDelete(true);
+                                        setSelectedUser(user.username);
+                                      }}
+                                    >
+                                      <HiTrash className="size-3.5" />
+                                      <span className="ml-1.5 hidden sm:inline-block">
+                                        {t("button.delete", { ns: "common" })}
+                                      </span>
+                                    </Button>
+                                  </TooltipTrigger>
+                                  <TooltipContent>
+                                    <p>{t("users.table.deleteUser")}</p>
+                                  </TooltipContent>
+                                </Tooltip>
+                              )}
                           </div>
                         </TooltipProvider>
                       </TableCell>

@@ -18,6 +18,7 @@ import useSWR from "swr";
 import { FrigateConfig } from "@/types/frigateConfig";
 import { useTranslation } from "react-i18next";
 import CameraWizardDialog from "@/components/settings/CameraWizardDialog";
+import { useIsAdmin } from "@/hooks/use-is-admin";
 import DeleteCameraDialog from "@/components/overlay/dialog/DeleteCameraDialog";
 import {
   LuCheck,
@@ -92,6 +93,7 @@ export default function CameraManagementView({
   profileState,
 }: CameraManagementViewProps) {
   const { t } = useTranslation(["views/settings", "common"]);
+  const isAdmin = useIsAdmin();
 
   const { data: config, mutate: updateConfig } =
     useSWR<FrigateConfig>("config");
@@ -257,16 +259,19 @@ export default function CameraManagementView({
                 <LuPlus className="h-4 w-4" />
                 {t("cameraManagement.addCamera")}
               </Button>
-              {enabledCameras.length + disabledCameras.length > 0 && (
-                <Button
-                  variant="destructive"
-                  onClick={() => setShowDeleteDialog(true)}
-                  className="mb-2 flex max-w-48 items-center gap-2"
-                >
-                  <LuTrash2 className="h-4 w-4" />
-                  {t("cameraManagement.deleteCamera")}
-                </Button>
-              )}
+              {/* removing a camera deletes its stored video, so it stays
+                  admin-only even though the owner manages cameras */}
+              {isAdmin &&
+                enabledCameras.length + disabledCameras.length > 0 && (
+                  <Button
+                    variant="destructive"
+                    onClick={() => setShowDeleteDialog(true)}
+                    className="mb-2 flex max-w-48 items-center gap-2"
+                  >
+                    <LuTrash2 className="h-4 w-4" />
+                    {t("cameraManagement.deleteCamera")}
+                  </Button>
+                )}
             </div>
 
             {enabledCameras.length + disabledCameras.length > 0 && (

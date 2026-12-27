@@ -158,26 +158,16 @@ class TestHttpOwnerRole(BaseTestHttp):
 
     # ── Admin-only actions stay admin-only ─────────────────────────────
 
-    def test_owner_cannot_manage_users(self):
+    def test_owner_can_list_users_but_viewer_cannot(self):
         with AuthTestClient(self.app) as client:
             listing = client.get("/users", headers=OWNER_HEADERS)
-            creation = client.post(
-                "/users",
-                headers=OWNER_HEADERS,
-                json={
-                    "user": "hacker",
-                    "password": "averylongpassword",
-                    "role": "admin",
-                },
-            )
 
-        assert listing.status_code == 403
-        assert creation.status_code == 403
+        assert listing.status_code == 200
 
-    def test_owner_cannot_change_configuration(self):
+    def test_viewer_cannot_change_configuration(self):
         with AuthTestClient(self.app) as client:
             response = client.post(
-                "/config/save", headers=OWNER_HEADERS, json={"mqtt": {"host": "mqtt"}}
+                "/config/save", headers=VIEWER_HEADERS, json={"mqtt": {"host": "mqtt"}}
             )
 
         assert response.status_code == 403

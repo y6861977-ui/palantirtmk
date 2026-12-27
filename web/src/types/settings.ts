@@ -119,3 +119,43 @@ export const ALLOWED_VIEWS_FOR_VIEWER: SettingsType[] = [
   "uiSettings",
   "notifications",
 ];
+
+/**
+ * Sections the owner may open. The owner manages cameras, users and settings,
+ * but not video deletion, enrichment integrations, the raw config editor or
+ * system internals. Retention, recording on/off and storage paths are
+ * rejected by the backend even inside the allowed sections.
+ */
+export const ALLOWED_VIEWS_FOR_OWNER: SettingsType[] = [
+  ...ALLOWED_VIEWS_FOR_VIEWER,
+  "cameraManagement",
+  "users",
+  "roles",
+  "globalDetect",
+  "globalObjects",
+  "globalMotion",
+  "globalFfmpeg",
+  "globalRecording",
+  "globalSnapshots",
+  "globalReview",
+  "globalAudioEvents",
+  "globalLivePlayback",
+  "globalTimestampStyle",
+  "cameraDetect",
+  "cameraObjects",
+  "cameraMotion",
+  "motionTuner",
+  "cameraFfmpeg",
+  "cameraRecording",
+  "cameraSnapshots",
+  "masksAndZones",
+  "cameraReview",
+  "cameraAudioEvents",
+  "cameraAudioTranscription",
+  "cameraBirdseye",
+  "cameraLivePlayback",
+  "cameraNotifications",
+  "cameraOnvif",
+  "cameraMqttConfig",
+  "cameraTimestampStyle",
+];

@@ -14,6 +14,7 @@ import { useForm } from "react-hook-form";
 import { z } from "zod";
 import ActivityIndicator from "../indicators/activity-indicator";
 import { useEffect, useState, useMemo } from "react";
+import { useIsAdmin } from "@/hooks/use-is-admin";
 import useSWR from "swr";
 import {
   Dialog,
@@ -65,10 +66,16 @@ export default function CreateUserDialog({
   const [showConfirmPassword, setShowConfirmPassword] =
     useState<boolean>(false);
 
+  const isAdmin = useIsAdmin();
+
   const roles = useMemo(() => {
     const existingRoles = config ? Object.keys(config.auth?.roles || {}) : [];
-    return Array.from(new Set(["admin", "viewer", ...(existingRoles || [])]));
-  }, [config]);
+    const allRoles = Array.from(
+      new Set(["admin", "viewer", ...(existingRoles || [])]),
+    );
+    // the owner manages users but can never create an admin account
+    return isAdmin ? allRoles : allRoles.filter((role) => role !== "admin");
+  }, [config, isAdmin]);
 
   const formSchema = z
     .object({
