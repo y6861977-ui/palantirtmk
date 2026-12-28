@@ -25,6 +25,17 @@ const OWNER_PROFILE = {
   full_camera_access: true,
 };
 
+// the settings form does not render without the raw paths route
+async function installRawPaths(
+  frigateApp: import("../../fixtures/frigate-test").FrigateApp,
+) {
+  await frigateApp.page.route("**/api/config/raw_paths", (route) =>
+    route.fulfill({
+      json: { cameras: {}, go2rtc: { streams: {} } },
+    }),
+  );
+}
+
 test.describe("Owner detect/motion switches @high", () => {
   test("owner detection switch is locked while detection is on", async ({
     frigateApp,
@@ -35,6 +46,7 @@ test.describe("Owner detect/motion switches @high", () => {
         cameras: { [CAMERA]: { detect: { enabled: true } } },
       }),
     });
+    await installRawPaths(frigateApp);
     await frigateApp.goto(CAMERA_DETECT_URL);
 
     const toggle = frigateApp.page.getByRole("switch", {
@@ -56,6 +68,7 @@ test.describe("Owner detect/motion switches @high", () => {
         cameras: { [CAMERA]: { detect: { enabled: false } } },
       }),
     });
+    await installRawPaths(frigateApp);
     await frigateApp.goto(CAMERA_DETECT_URL);
 
     const toggle = frigateApp.page.getByRole("switch", {
@@ -75,6 +88,7 @@ test.describe("Owner detect/motion switches @high", () => {
         cameras: { [CAMERA]: { motion: { enabled: true } } },
       }),
     });
+    await installRawPaths(frigateApp);
     await frigateApp.goto(`/settings?page=cameraMotion&camera=${CAMERA}`);
 
     const toggle = frigateApp.page.getByRole("switch", {
@@ -90,6 +104,7 @@ test.describe("Owner detect/motion switches @high", () => {
         cameras: { [CAMERA]: { detect: { enabled: true } } },
       }),
     });
+    await installRawPaths(frigateApp);
     await frigateApp.goto(CAMERA_DETECT_URL);
 
     const toggle = frigateApp.page.getByRole("switch", {
@@ -109,6 +124,7 @@ test.describe("Owner detect/motion switches @high", () => {
       profile: OWNER_PROFILE,
       config: configFactory({ detect: { enabled: true } }),
     });
+    await installRawPaths(frigateApp);
     await frigateApp.goto(GLOBAL_DETECT_URL);
 
     const reset = frigateApp.page.getByRole("button", {
@@ -122,6 +138,7 @@ test.describe("Owner detect/motion switches @high", () => {
     await frigateApp.installDefaults({
       config: configFactory({ detect: { enabled: true } }),
     });
+    await installRawPaths(frigateApp);
     await frigateApp.goto(GLOBAL_DETECT_URL);
 
     const reset = frigateApp.page.getByRole("button", {
@@ -141,6 +158,7 @@ test.describe("Owner detect/motion switches @high", () => {
         cameras: { [CAMERA]: { detect: { enabled: true } } },
       }),
     });
+    await installRawPaths(frigateApp);
     await frigateApp.goto(CAMERA_DETECT_URL);
 
     const reset = frigateApp.page.getByRole("button", {
