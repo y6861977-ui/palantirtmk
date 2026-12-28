@@ -39,8 +39,8 @@ from frigate.config.camera.updater import (
 from frigate.models import User
 from frigate.permissions import (
     PERMISSION_CAMERAS_MANAGE,
-    owner_camera_address_violation,
     owner_camera_source_and_address_violation,
+    owner_plain_host_violation,
 )
 from frigate.util.builtin import (
     clean_camera_user_pass,
@@ -625,7 +625,7 @@ def reolink_detect(
         )
 
     if request.headers.get("remote-role") != "admin":
-        violation = owner_camera_address_violation(f"http://{host}")
+        violation = owner_plain_host_violation(host)
         if violation is not None:
             return JSONResponse(
                 content={"success": False, "message": violation},
@@ -886,7 +886,7 @@ async def onvif_probe(
         )
 
     if request.headers.get("remote-role") != "admin":
-        violation = owner_camera_address_violation(f"http://{host}")
+        violation = owner_plain_host_violation(host)
         if violation is not None:
             return JSONResponse(
                 content={"success": False, "message": violation},

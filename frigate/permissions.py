@@ -196,19 +196,48 @@ _PLAIN_HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$")
 
 
 def owner_plain_host_violation(host: str) -> str | None:
-    """Address check for a plain host name or IP, with no scheme or path."""
+    """Address check for an ONVIF/Reolink host.
+
+    Accepts a plain host name or IP with an optional port, or the same with
+    an http:// or https:// prefix as the ONVIF field documents. No user
+    name, path, query or fragment; IPv6 literals are refused.
+    """
     candidate = host.strip()
+    rest = candidate
+    lowered = candidate.lower()
+    if lowered.startswith("http://"):
+        rest = candidate[len("http://") :]
+    elif lowered.startswith("https://"):
+        rest = candidate[len("https://") :]
+    elif "://" in candidate:
+        return f"ONVIF and Reolink hosts may only use http or https, got '{host[:64]}'"
+
     if (
-        "://" in candidate
-        or "/" in candidate
-        or any(c.isspace() for c in candidate)
-        or not _PLAIN_HOST_RE.match(candidate)
+        "/" in rest
+        or "?" in rest
+        or "#" in rest
+        or "@" in rest
+        or any(c.isspace() for c in rest)
+        or rest.startswith("[")
     ):
         return (
-            f"ONVIF and Reolink hosts must be a plain host name or address, "
+            "ONVIF and Reolink hosts must be a plain host name or address "
+            f"with an optional port, got '{host[:64]}'"
+        )
+
+    host_part = rest
+    if ":" in rest:
+        name, _, port = rest.rpartition(":")
+        if not port.isdigit():
+            return f"ONVIF and Reolink host port is not numeric in '{host[:64]}'"
+        host_part = name
+
+    if not _PLAIN_HOST_RE.match(host_part):
+        return (
+            "ONVIF and Reolink hosts must be a plain host name or address, "
             f"got '{host[:64]}'"
         )
-    return owner_camera_address_violation(f"http://{candidate}")
+    return owner_camera_address_violation(f"http://{rest}")
 
 
 @cache
@@ -480,6 +509,11 @@ def _owner_path_violation(
         if parts[0] == "notifications" and len(parts) >= 2
         else parts[3]
         if parts[0] == "cameras" and len(parts) >= 4 and parts[2] == "notifications"
+        else parts[5]
+        if parts[0] == "cameras"
+        and len(parts) >= 6
+        and parts[2] == "profiles"
+        and parts[4] == "notifications"
         else None
     )
     if email_field == "email":

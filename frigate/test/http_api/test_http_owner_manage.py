@@ -1312,10 +1312,38 @@ class TestHttpOwnerReviewFindings(BaseTestHttp):
             }
         )
 
-    def test_c_onvif_host_with_scheme_is_refused(self):
+    def test_c_onvif_host_with_scheme(self):
+        # loopback stays refused with a scheme, with and without a port
         self._assert_set_refused(
             {"cameras": {"front_door": {"onvif": {"host": "http://127.0.0.1"}}}}
         )
+        self._assert_set_refused(
+            {"cameras": {"front_door": {"onvif": {"host": "https://127.0.0.1:8443"}}}}
+        )
+        # no user name, path, query or fragment, and no other schemes
+        self._assert_set_refused(
+            {"cameras": {"front_door": {"onvif": {"host": "http://user@10.0.0.5"}}}}
+        )
+        self._assert_set_refused(
+            {"cameras": {"front_door": {"onvif": {"host": "ftp://10.0.0.5"}}}}
+        )
+        # the documented http and https schemes work for ordinary cameras
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                for scheme in ("http", "https"):
+                    with self.subTest(scheme=scheme):
+                        response = self._put_set(
+                            client,
+                            {
+                                "cameras": {
+                                    "front_door": {
+                                        "onvif": {"host": f"{scheme}://10.0.0.5"}
+                                    }
+                                }
+                            },
+                        )
+                        assert response.status_code == 200, response.text[:200]
 
     def test_c_onvif_host_in_config_is_checked(self):
         self._assert_set_refused(
@@ -1421,6 +1449,49 @@ class TestHttpOwnerReviewFindings(BaseTestHttp):
 
         self._save_mutated(blank)
 
+    # 1. clearing admin-only values in memory is judged, not skipped
+    def _assert_in_memory_clear_refused(self, config_data):
+        with AuthTestClient(self.app) as client:
+            response = client.put(
+                "/config/set",
+                headers=OWNER_HEADERS,
+                json={
+                    "config_data": config_data,
+                    "requires_restart": 0,
+                    "skip_save": True,
+                    "update_topic": "config/cameras/front_door/ffmpeg",
+                },
+            )
+        assert response.status_code == 403, response.text[:200]
+
+    def test_1_in_memory_clearing_output_args_record_is_refused(self):
+        self._assert_in_memory_clear_refused(
+            {"cameras": {"front_door": {"ffmpeg": {"output_args": {"record": ""}}}}}
+        )
+
+    def test_1_in_memory_clearing_admin_only_fields(self):
+        for config_data in (
+            {"cameras": {"front_door": {"ffmpeg": {"path": ""}}}},
+            {"cameras": {"front_door": {"record": {"export": {"hwaccel_args": ""}}}}},
+            {"cameras": {"front_door": {"notifications": {"email": ""}}}},
+        ):
+            with self.subTest(config_data=config_data):
+                self._assert_in_memory_clear_refused(config_data)
+
+    # 3. notification email inside a camera profile is admin-only
+    def test_3_profile_notification_email_is_refused(self):
+        self._assert_set_refused(
+            {
+                "cameras": {
+                    "front_door": {
+                        "profiles": {
+                            "night": {"notifications": {"email": "a@example.com"}}
+                        }
+                    }
+                }
+            }
+        )
+
     # F. merge keys and anchors are judged through the saved text
     def test_f_merge_keys_cannot_reach_record(self):
         merge_yaml = (
@@ -1439,6 +1510,44 @@ class TestHttpOwnerReviewFindings(BaseTestHttp):
                     {"cameras": {"front_door": {"detect": {"enabled": False}}}},
                 )
         assert response.status_code == 403, response.text[:200]
+
+    def test_f_merge_keys_allowed_change_keeps_record(self):
+        # the writer and the guard must agree on the saved text: an allowed
+        # change through a merge must not reach the record section
+        merge_yaml = """
+            mqtt:
+              host: mqtt
+            go2rtc:
+              anchors: &d
+                enabled: true
+            record:
+              <<: *d
+              continuous:
+                days: 3
+            cameras:
+              front_door:
+                ffmpeg:
+                  inputs:
+                    - path: rtsp://10.0.0.1:554/video
+                      roles: [detect]
+                detect:
+                  height: 1080
+                  width: 1920
+                  fps: 5
+            """
+        config_path = self._write_config_file_from(merge_yaml)
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = self._put_set(
+                    client,
+                    {"cameras": {"front_door": {"detect": {"fps": 10}}}},
+                )
+        assert response.status_code == 200, response.text[:200]
+        with open(config_path) as f:
+            import ruamel.yaml
+
+            saved = ruamel.yaml.YAML(typ="safe").load(f)
+        assert saved["record"]["enabled"] is True
 
     # extras: per-camera notification email, in-memory behaviors
     def test_extra_camera_notification_email_is_admin_only(self):
@@ -1497,12 +1606,43 @@ class TestHttpOwnerReviewFindings(BaseTestHttp):
         assert response.status_code == 403, response.text[:200]
 
     def test_extra_onvif_returned_addresses_are_filtered(self):
-        from frigate.api.camera import _is_valid_host  # noqa: F401
-        from frigate.permissions import owner_camera_source_and_address_violation
+        """The real /onvif/probe route with a mocked device that returns a
+        loopback address: the owner gets no candidate and nothing is probed."""
+        from unittest.mock import AsyncMock
 
-        # the filter rule used for ONVIF candidates returned by a device
-        returned = "rtsp://127.0.0.1:554/secret"
-        self.assertIsNotNone(owner_camera_source_and_address_violation(returned))
+        device_mgmt = SimpleNamespace(
+            GetDeviceInformation=AsyncMock(
+                return_value={"Manufacturer": "Mock", "Model": "M1"}
+            ),
+            zeep_client=SimpleNamespace(transport=None),
+        )
+        media_service = SimpleNamespace(
+            GetProfiles=AsyncMock(return_value=[{"token": "t1"}]),
+            GetStreamUri=AsyncMock(return_value={"Uri": "rtsp://127.0.0.1:554/secret"}),
+            zeep_client=SimpleNamespace(transport=None),
+        )
+        onvif_camera = SimpleNamespace(
+            create_devicemgmt_service=AsyncMock(return_value=device_mgmt),
+            create_media_service=AsyncMock(return_value=media_service),
+            close=AsyncMock(),
+        )
+
+        with (
+            patch(
+                "frigate.api.camera._connect_onvif_camera",
+                AsyncMock(return_value=onvif_camera),
+            ),
+            patch("frigate.api.camera.ffprobe_stream") as mock_ffprobe,
+        ):
+            with AuthTestClient(self.app) as client:
+                response = client.get(
+                    "/onvif/probe?host=192.168.1.50&test=true",
+                    headers=OWNER_HEADERS,
+                )
+
+        assert response.status_code == 200, response.text[:200]
+        assert mock_ffprobe.call_count == 0
+        assert "127.0.0.1" not in response.text
 
     def test_small_version_change_is_refused(self):
         current = {"mqtt": {"host": "mqtt"}, "version": "1"}

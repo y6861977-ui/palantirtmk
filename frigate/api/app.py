@@ -1043,9 +1043,22 @@ def _config_set_in_memory(request: Request, body: AppConfigSetBody) -> JSONRespo
                     candidate_config = update_yaml(candidate_config, key_path, value)
                 except (KeyError, IndexError, TypeError):
                     if value == "":
-                        # clearing a value that is not set is a no-op
-                        continue
-                    raise
+                        # the applying code writes the empty value into the
+                        # running config, so the guard must judge that same
+                        # result instead of skipping it
+                        node = candidate_config
+                        try:
+                            for part in key_path[:-1]:
+                                if isinstance(part, tuple):
+                                    raise KeyError(part)
+                                if not isinstance(node, dict):
+                                    raise TypeError(part)
+                                node = node.setdefault(part, {})
+                            node[key_path[-1]] = ""
+                        except (KeyError, TypeError, AttributeError):
+                            continue
+                    else:
+                        raise
 
             violation = owner_config_change_violation(in_memory_base, candidate_config)
             if violation is None:
