@@ -199,6 +199,21 @@ class TestUpdateYaml(unittest.TestCase):
         assert data["cameras"] == {}
         assert data["version"] == "0.18-0"
 
+    def test_clearing_key_that_is_not_set_is_a_noop(self):
+        """A delete for a missing key must not raise and must not change the
+        file; it is how /config/set answers a clear of an absent value."""
+        self._write("cameras:\n  cam1:\n    detect:\n      fps: 4\n")
+        update_yaml_file_bulk(self.config_path, {"cameras.cam1.detect.enabled": ""})
+        data = self._load()
+        assert data["cameras"]["cam1"]["detect"] == {"fps": 4}
+
+    def test_value_through_a_scalar_path_still_raises(self):
+        """A real value whose path crosses a non-dict node is a caller error
+        and must still raise instead of being swallowed."""
+        self._write("cameras:\n  cam1:\n    detect:\n      fps: 4\n")
+        with self.assertRaises(TypeError):
+            update_yaml_file_bulk(self.config_path, {"cameras.cam1.detect.fps.more": 5})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

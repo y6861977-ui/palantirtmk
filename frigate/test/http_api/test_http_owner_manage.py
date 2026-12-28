@@ -2329,3 +2329,41 @@ class TestHttpOwnerLiveToggleGuard(BaseTestHttp):
         assert response.status_code == 200, response.text[:200]
         assert app.frigate_config.cameras["front_door"].detect.enabled is False
         assert self._stored_detect(dispatcher) is None
+
+    # clearing or replacing the parent section instead of the enabled key:
+    # clear_runtime_state_for_yaml_keys only matches the exact tracked key,
+    # so the stored live switch survives and detection must stay on
+    def test_owner_clearing_detect_section_keeps_live_detect(self):
+        self.minimal_config["detect"] = {"height": 1080, "width": 1920, "fps": 5}
+        self.minimal_config["cameras"]["front_door"]["detect"]["enabled"] = False
+        config_path = self._write_config_file()
+        app, dispatcher, response = self._run(
+            config_path,
+            {
+                "config_data": {"cameras": {"front_door": {"detect": None}}},
+                "requires_restart": 0,
+                "update_topic": "config/cameras/front_door/detect",
+            },
+            live=self._live_detect_on,
+        )
+        assert response.status_code == 200, response.text[:200]
+        assert self._stored_detect(dispatcher) is True
+        assert app.frigate_config.cameras["front_door"].detect.enabled is True
+
+    def test_owner_replace_paths_on_detect_section_keeps_live_detect(self):
+        self.minimal_config["detect"] = {"height": 1080, "width": 1920, "fps": 5}
+        self.minimal_config["cameras"]["front_door"]["detect"]["enabled"] = False
+        config_path = self._write_config_file()
+        app, dispatcher, response = self._run(
+            config_path,
+            {
+                "config_data": {"cameras": {"front_door": {"detect": {"fps": 7}}}},
+                "requires_restart": 0,
+                "update_topic": "config/cameras/front_door/detect",
+                "replace_paths": ["cameras.front_door.detect"],
+            },
+            live=self._live_detect_on,
+        )
+        assert response.status_code == 200, response.text[:200]
+        assert self._stored_detect(dispatcher) is True
+        assert app.frigate_config.cameras["front_door"].detect.enabled is True
