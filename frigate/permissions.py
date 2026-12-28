@@ -412,6 +412,69 @@ def _contains_retained_field(parts: list[str]) -> bool:
     return False
 
 
+def _value_is_off(value: object) -> bool:
+    """Whether a config value means a feature is turned off."""
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, (int, float)):
+        return value == 0
+    if isinstance(value, str):
+        return value.strip().lower() in ("off", "false", "no", "0")
+    return False
+
+
+def _detect_motion_enabled_violation(
+    parts: list[str], old: object, new: object, new_raw: dict
+) -> str | None:
+    """Turning detection or motion off is admin-only (owner answer «нет»).
+
+    Covers the global sections, per camera and inside profiles. Removing the
+    value counts when the final setting becomes off through the global
+    section or a default; turning it on stays allowed.
+    """
+    section: str | None = None
+    is_camera = False
+    if len(parts) == 2 and parts[0] in ("detect", "motion") and parts[1] == "enabled":
+        section = parts[0]
+    elif (
+        len(parts) == 4
+        and parts[0] == "cameras"
+        and parts[2] in ("detect", "motion")
+        and parts[3] == "enabled"
+    ):
+        section = parts[2]
+        is_camera = True
+    elif (
+        len(parts) == 6
+        and parts[0] == "cameras"
+        and parts[2] == "profiles"
+        and parts[4] in ("detect", "motion")
+        and parts[5] == "enabled"
+    ):
+        section = parts[4]
+        is_camera = True
+
+    if section is None:
+        return None
+
+    if new is None:
+        # removal: the final value falls back to the global section, then
+        # to the default, which is on
+        if is_camera:
+            effective = (new_raw.get(section) or {}).get("enabled", True)
+            if _value_is_off(effective):
+                return (
+                    f"Turning {section} off requires the admin role ({'.'.join(parts)})"
+                )
+        return None
+
+    if _value_is_off(new) and not _value_is_off(old):
+        return f"Turning {section} off requires the admin role ({'.'.join(parts)})"
+    return None
+
+
 def owner_camera_value_violation(
     parts: list[str], value: object, current_value: object = None
 ) -> str | None:
@@ -612,6 +675,11 @@ def owner_config_change_violation(
                 if result:
                     return result
             return None
+
+        # leaf difference; turning detection or motion off is admin-only
+        switch_violation = _detect_motion_enabled_violation(parts, old, new, new_raw)
+        if switch_violation is not None:
+            return switch_violation
 
         # leaf difference; classify the camera context
         if len(parts) >= 2 and parts[0] == "cameras":

@@ -1802,6 +1802,7 @@
       "none": "None (deny access)",
       "site_owner": "Installation owner"
     },
+    "ownerLockedSwitch": "Turning detection or motion off is admin-only. This switch is set by an admin.",
     "audioTranscriptionModel": {
       "placeholder": "Select model…",
       "builtIn": "Built-in Models",

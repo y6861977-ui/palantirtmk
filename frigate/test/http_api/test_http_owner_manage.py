@@ -1647,8 +1647,7 @@ class TestHttpOwnerReviewFindings(BaseTestHttp):
     def test_f_merge_anchor_section_reaches_record(self):
         # the owner-editable section IS the anchor that record merges:
         # judging a plain copy would miss the change the writer makes
-        merge_yaml = (
-            """
+        merge_yaml = """
             mqtt: {host: mqtt}
             detect: &d
               enabled: true
@@ -1660,28 +1659,26 @@ class TestHttpOwnerReviewFindings(BaseTestHttp):
                 ffmpeg: {inputs: [{path: 'rtsp://10.0.0.1/v', roles: [detect, record]}]}
                 detect: {height: 720, width: 1280}
             """
-        )
         config_path = self._write_config_file_from(merge_yaml)
-        with patch('frigate.api.app.find_config_file', return_value=config_path):
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
             with AuthTestClient(self.app) as client:
                 response = client.put(
-                    '/config/set',
+                    "/config/set",
                     headers=OWNER_HEADERS,
                     json={
-                        'requires_restart': 1,
-                        'config_data': {'detect': {'enabled': False}},
+                        "requires_restart": 1,
+                        "config_data": {"detect": {"enabled": False}},
                     },
                 )
         assert response.status_code == 403, response.text[:200]
         with open(config_path) as f:
             import ruamel.yaml
 
-            saved = ruamel.yaml.YAML(typ='safe').load(f)
-        assert saved['record']['enabled'] is True
+            saved = ruamel.yaml.YAML(typ="safe").load(f)
+        assert saved["record"]["enabled"] is True
 
     def test_f_camera_motion_anchor_reaches_camera_record(self):
-        merge_yaml = (
-            """
+        merge_yaml = """
             mqtt: {host: mqtt}
             record: {enabled: true}
             cameras:
@@ -1693,20 +1690,89 @@ class TestHttpOwnerReviewFindings(BaseTestHttp):
                 record:
                   <<: *m
             """
-        )
         config_path = self._write_config_file_from(merge_yaml)
-        with patch('frigate.api.app.find_config_file', return_value=config_path):
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
             with AuthTestClient(self.app) as client:
                 response = self._put_set(
-                    client,
-                    {'cameras': {'front_door': {'motion': {'enabled': False}}}}
+                    client, {"cameras": {"front_door": {"motion": {"enabled": False}}}}
                 )
         assert response.status_code == 403, response.text[:200]
         with open(config_path) as f:
             import ruamel.yaml
 
-            saved = ruamel.yaml.YAML(typ='safe').load(f)
-        assert saved['cameras']['front_door']['record']['enabled'] is True
+            saved = ruamel.yaml.YAML(typ="safe").load(f)
+        assert saved["cameras"]["front_door"]["record"]["enabled"] is True
+
+    # owner answer: turning detect or motion off is admin-only
+
+    def test_owner_cannot_turn_global_detect_or_motion_off(self):
+        for section in ("detect", "motion"):
+            with self.subTest(section=section):
+                self._assert_set_refused({section: {"enabled": False}})
+
+    def test_owner_cannot_turn_camera_detect_or_motion_off(self):
+        for section in ("detect", "motion"):
+            with self.subTest(section=section):
+                self._assert_set_refused(
+                    {"cameras": {"front_door": {section: {"enabled": False}}}}
+                )
+
+    def test_owner_cannot_turn_profile_detect_or_motion_off(self):
+        for section in ("detect", "motion"):
+            with self.subTest(section=section):
+                self._assert_set_refused(
+                    {
+                        "cameras": {
+                            "front_door": {
+                                "profiles": {"night": {section: {"enabled": False}}}
+                            }
+                        }
+                    }
+                )
+
+    def test_owner_may_turn_camera_detect_on(self):
+        config_path = self._write_config_file()
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = self._put_set(
+                    client, {"cameras": {"front_door": {"detect": {"enabled": True}}}}
+                )
+        assert response.status_code == 200, response.text[:200]
+
+    def test_owner_cannot_clear_camera_detect_when_global_off(self):
+        yaml_text = """
+            mqtt: {host: mqtt}
+            detect: {enabled: false}
+            cameras:
+              front_door:
+                ffmpeg:
+                  inputs:
+                    - path: rtsp://10.0.0.1:554/video
+                      roles: [detect]
+                detect: {enabled: true, height: 1080, width: 1920, fps: 5}
+            """
+        config_path = self._write_config_file_from(yaml_text)
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = self._put_set(
+                    client, {"cameras": {"front_door": {"detect": {"enabled": None}}}}
+                )
+        assert response.status_code == 403, response.text[:200]
+
+    def test_owner_cannot_turn_motion_off_in_memory(self):
+        with AuthTestClient(self.app) as client:
+            response = client.put(
+                "/config/set",
+                headers=OWNER_HEADERS,
+                json={
+                    "config_data": {
+                        "cameras": {"front_door": {"motion": {"enabled": False}}}
+                    },
+                    "requires_restart": 0,
+                    "skip_save": True,
+                },
+            )
+        assert response.status_code == 403, response.text[:200]
 
     def test_small_version_change_is_refused(self):
         current = {"mqtt": {"host": "mqtt"}, "version": "1"}
