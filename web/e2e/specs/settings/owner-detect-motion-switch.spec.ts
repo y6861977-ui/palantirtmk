@@ -8,8 +8,19 @@
  * are never locked.
  */
 
+import { readFileSync } from "node:fs";
+import { resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test, expect } from "../../fixtures/frigate-test";
 import { configFactory } from "../../fixtures/mock-data/config";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const CONFIG_SCHEMA = JSON.parse(
+  readFileSync(
+    resolve(__dirname, "../../fixtures/mock-data/config-schema.json"),
+    "utf-8",
+  ),
+);
 
 const CAMERA = "front_door";
 const CAMERA_DETECT_URL = `/settings?page=cameraDetect&camera=${CAMERA}`;
@@ -42,7 +53,9 @@ test.describe("Owner detect/motion switches @high", () => {
   }) => {
     await frigateApp.installDefaults({
       profile: OWNER_PROFILE,
+      configSchema: CONFIG_SCHEMA,
       config: configFactory({
+        auth: { roles: { site_owner: [] } },
         cameras: { [CAMERA]: { detect: { enabled: true } } },
       }),
     });
@@ -55,7 +68,7 @@ test.describe("Owner detect/motion switches @high", () => {
     await expect(toggle).toBeVisible({ timeout: 15_000 });
     await expect(toggle).toBeDisabled();
     await expect(
-      frigateApp.page.getByText(LOCKED_EXPLANATION).first(),
+      frigateApp.page.getByText(LOCKED_EXPLANATION).filter({ visible: true }),
     ).toBeVisible();
   });
 
@@ -64,7 +77,9 @@ test.describe("Owner detect/motion switches @high", () => {
   }) => {
     await frigateApp.installDefaults({
       profile: OWNER_PROFILE,
+      configSchema: CONFIG_SCHEMA,
       config: configFactory({
+        auth: { roles: { site_owner: [] } },
         cameras: { [CAMERA]: { detect: { enabled: false } } },
       }),
     });
@@ -84,7 +99,9 @@ test.describe("Owner detect/motion switches @high", () => {
   }) => {
     await frigateApp.installDefaults({
       profile: OWNER_PROFILE,
+      configSchema: CONFIG_SCHEMA,
       config: configFactory({
+        auth: { roles: { site_owner: [] } },
         cameras: { [CAMERA]: { motion: { enabled: true } } },
       }),
     });
@@ -100,7 +117,9 @@ test.describe("Owner detect/motion switches @high", () => {
 
   test("admin detection switch is always usable", async ({ frigateApp }) => {
     await frigateApp.installDefaults({
+      configSchema: CONFIG_SCHEMA,
       config: configFactory({
+        auth: { roles: { site_owner: [] } },
         cameras: { [CAMERA]: { detect: { enabled: true } } },
       }),
     });
@@ -122,7 +141,11 @@ test.describe("Owner detect/motion switches @high", () => {
     // button is offered; for the owner it would turn detection off
     await frigateApp.installDefaults({
       profile: OWNER_PROFILE,
-      config: configFactory({ detect: { enabled: true } }),
+      configSchema: CONFIG_SCHEMA,
+      config: configFactory({
+        auth: { roles: { site_owner: [] } },
+        detect: { enabled: true },
+      }),
     });
     await installRawPaths(frigateApp);
     await frigateApp.goto(GLOBAL_DETECT_URL);
@@ -136,7 +159,11 @@ test.describe("Owner detect/motion switches @high", () => {
 
   test("admin reset to default stays enabled", async ({ frigateApp }) => {
     await frigateApp.installDefaults({
-      config: configFactory({ detect: { enabled: true } }),
+      configSchema: CONFIG_SCHEMA,
+      config: configFactory({
+        auth: { roles: { site_owner: [] } },
+        detect: { enabled: true },
+      }),
     });
     await installRawPaths(frigateApp);
     await frigateApp.goto(GLOBAL_DETECT_URL);
@@ -153,7 +180,9 @@ test.describe("Owner detect/motion switches @high", () => {
   }) => {
     await frigateApp.installDefaults({
       profile: OWNER_PROFILE,
+      configSchema: CONFIG_SCHEMA,
       config: configFactory({
+        auth: { roles: { site_owner: [] } },
         detect: { enabled: false },
         cameras: { [CAMERA]: { detect: { enabled: true } } },
       }),
