@@ -401,6 +401,23 @@ def clear_orphaned_comments(collection, parent, parent_key) -> None:
 
 
 def update_yaml(data, key_path, new_value):
+    if new_value == "":
+        # a delete never creates parents: when any segment of the path is
+        # missing there is nothing to remove and the document stays untouched
+        node = data
+        for key in key_path:
+            if isinstance(key, tuple):
+                if not isinstance(node, dict) or key[0] not in node:
+                    return data
+                sequence = node[key[0]]
+                if not isinstance(sequence, list) or len(sequence) <= key[1]:
+                    return data
+                node = sequence[key[1]]
+            else:
+                if not isinstance(node, dict) or key not in node:
+                    return data
+                node = node[key]
+
     temp = data
     parent = None
     parent_key = None
@@ -421,10 +438,9 @@ def update_yaml(data, key_path, new_value):
     last_key = key_path[-1]
     if new_value == "":
         if isinstance(last_key, tuple):
-            if last_key[0] in temp and len(temp[last_key[0]]) > last_key[1]:
-                del temp[last_key[0]][last_key[1]]
-                clear_orphaned_comments(temp[last_key[0]], temp, last_key[0])
-        elif last_key in temp:
+            del temp[last_key[0]][last_key[1]]
+            clear_orphaned_comments(temp[last_key[0]], temp, last_key[0])
+        else:
             del temp[last_key]
             clear_orphaned_comments(temp, parent, parent_key)
     else:

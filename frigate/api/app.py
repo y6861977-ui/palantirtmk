@@ -1022,23 +1022,23 @@ def _find_masked_update(updates: dict[str, Any]) -> str | None:
     return None
 
 
-def _preserve_owner_live_toggles(
+def _restore_owner_live_motion(
     old_config: FrigateConfig, new_config: FrigateConfig
 ) -> None:
-    """Keep a live-on detect or motion value when an owner save swaps the config.
+    """Keep a live-on motion value after an owner save swapped the config.
 
-    An owner may not turn detection or motion off, so a save that passed the
-    guard must not drop a value an admin turned on with the live switch while
-    the file still has it off. Only ever forces values on: every on-to-off
-    change was already refused before the write.
+    Motion live switches are not persisted, so swap_runtime_config cannot
+    re-apply them the way it does for detect through the stored switch. This
+    runs after the swap, when the profile manager has already taken its
+    snapshot from the file values, so forcing motion back on here cannot
+    change what profile deactivation restores. It only ever forces values
+    on: every on-to-off change itself was already refused before the write.
     """
     for name, old_camera in old_config.cameras.items():
-        new_camera = new_config.cameras.get(name)
-        if new_camera is None:
+        if not old_camera.motion.enabled:
             continue
-        if old_camera.detect.enabled and not new_camera.detect.enabled:
-            new_camera.detect.enabled = True
-        if old_camera.motion.enabled and not new_camera.motion.enabled:
+        new_camera = new_config.cameras.get(name)
+        if new_camera is not None and not new_camera.motion.enabled:
             new_camera.motion.enabled = True
 
 
@@ -1380,9 +1380,9 @@ def config_set(request: Request, body: AppConfigSetBody):
                             old_parsed, new_parsed
                         )
                     if violation is None:
-                        # judge against what is really in effect: the running
+                        # judge what this save itself turns off: the running
                         # values (live toggles included) and the stored live
-                        # switches that survive this save, not just the file
+                        # switches for the enabled keys it rewrites
                         dispatcher = request.app.dispatcher
                         stored_state = (
                             dispatcher.stored_runtime_overrides()
@@ -1394,9 +1394,6 @@ def config_set(request: Request, body: AppConfigSetBody):
                             new_parsed,
                             effective_updates.keys(),
                             stored_state,
-                            swap_applies_now=(
-                                body.requires_restart == 0 or bool(body.update_topic)
-                            ),
                         )
                     if violation is None:
                         added_cameras = frozenset(
@@ -1510,9 +1507,10 @@ def config_set(request: Request, body: AppConfigSetBody):
 
             if body.requires_restart == 0 or body.update_topic:
                 old_config: FrigateConfig = request.app.frigate_config
-                if request.headers.get("remote-role") != ROLE_ADMIN:
-                    _preserve_owner_live_toggles(old_config, config)
+                restore_motion = request.headers.get("remote-role") != ROLE_ADMIN
                 swap_runtime_config(request.app, config)
+                if restore_motion:
+                    _restore_owner_live_motion(old_config, config)
                 go2rtc_synced = sync_transcode_streams(
                     generated_transcode_streams(old_config),
                     generated_transcode_streams(config),

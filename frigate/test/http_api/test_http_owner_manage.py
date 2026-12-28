@@ -17,6 +17,7 @@ import ruamel.yaml
 
 from frigate.api.auth import hash_password
 from frigate.config import FrigateConfig
+from frigate.config.profile_manager import ProfileManager
 from frigate.models import (
     Event,
     Export,
@@ -2089,7 +2090,9 @@ class TestHttpOwnerLiveToggleGuard(BaseTestHttp):
             mock_get_allowed_cameras_for_filter
         )
         dispatcher.config = app.frigate_config
-        return app, dispatcher
+        profile_manager = ProfileManager(app.frigate_config, publisher, dispatcher)
+        app.profile_manager = profile_manager
+        return app, dispatcher, profile_manager
 
     def _run(self, config_path, body, headers=None, live=None):
         """Send one /config/set with a real dispatcher and runtime state file.
@@ -2104,7 +2107,7 @@ class TestHttpOwnerLiveToggleGuard(BaseTestHttp):
                 return_value=config_path,
             ),
         ):
-            app, dispatcher = self._app_with_dispatcher()
+            app, dispatcher, profile_manager = self._app_with_dispatcher()
             if live is not None:
                 live(dispatcher)
             with AuthTestClient(app) as client:
@@ -2113,7 +2116,16 @@ class TestHttpOwnerLiveToggleGuard(BaseTestHttp):
                     headers=headers or OWNER_HEADERS,
                     json=body,
                 )
-        return app, dispatcher, response
+        return app, dispatcher, profile_manager, response
+
+    @staticmethod
+    def _activate_profile(profile_manager, name):
+        """Activate or deactivate through the real ProfileManager."""
+        with patch.object(
+            ProfileManager, "_persist_active_profile", lambda *args: None
+        ):
+            error = profile_manager.activate_profile(name)
+        assert error is None, error
 
     @staticmethod
     def _live_detect_on(dispatcher):
@@ -2134,7 +2146,7 @@ class TestHttpOwnerLiveToggleGuard(BaseTestHttp):
     def test_owner_cannot_cancel_live_detect_with_explicit_off(self):
         for name, config_path in self._config_variants().items():
             with self.subTest(file_state=name):
-                _, dispatcher, response = self._run(
+                _, dispatcher, _, response = self._run(
                     config_path,
                     {
                         "config_data": {
@@ -2157,7 +2169,7 @@ class TestHttpOwnerLiveToggleGuard(BaseTestHttp):
     def test_owner_cannot_cancel_live_detect_with_restart_only_save(self):
         for name, config_path in self._config_variants().items():
             with self.subTest(file_state=name):
-                _, dispatcher, response = self._run(
+                _, dispatcher, _, response = self._run(
                     config_path,
                     {
                         "config_data": {
@@ -2175,7 +2187,7 @@ class TestHttpOwnerLiveToggleGuard(BaseTestHttp):
     def test_owner_cannot_cancel_live_detect_by_clearing(self):
         for name, config_path in self._config_variants().items():
             with self.subTest(file_state=name):
-                _, dispatcher, response = self._run(
+                _, dispatcher, _, response = self._run(
                     config_path,
                     {
                         "config_data": {
@@ -2192,7 +2204,7 @@ class TestHttpOwnerLiveToggleGuard(BaseTestHttp):
     def test_owner_clearing_missing_detect_value_is_not_a_server_error(self):
         # no stored switch either: clearing a value the file does not have
         # must be a plain no-op, not the old 500
-        _, _, response = self._run(
+        _, _, _, response = self._run(
             self._config_variants()["no_value"],
             {
                 "config_data": {
@@ -2211,7 +2223,7 @@ class TestHttpOwnerLiveToggleGuard(BaseTestHttp):
     def test_owner_replace_paths_cannot_cancel_live_detect(self):
         self.minimal_config["cameras"]["front_door"]["detect"]["enabled"] = False
         config_path = self._write_config_file()
-        _, dispatcher, response = self._run(
+        _, dispatcher, _, response = self._run(
             config_path,
             {
                 "config_data": {"cameras": {"front_door": {"detect": {"fps": 7}}}},
@@ -2226,7 +2238,7 @@ class TestHttpOwnerLiveToggleGuard(BaseTestHttp):
 
     def test_owner_replace_paths_missing_value_keeps_live_detect(self):
         config_path = self._write_config_file()
-        app, dispatcher, response = self._run(
+        app, dispatcher, _, response = self._run(
             config_path,
             {
                 "config_data": {"cameras": {"front_door": {"detect": {"fps": 7}}}},
@@ -2246,7 +2258,7 @@ class TestHttpOwnerLiveToggleGuard(BaseTestHttp):
     def test_owner_fps_save_keeps_live_detect_on(self):
         for name, config_path in self._config_variants().items():
             with self.subTest(file_state=name):
-                app, dispatcher, response = self._run(
+                app, dispatcher, _, response = self._run(
                     config_path,
                     {
                         "config_data": {
@@ -2265,7 +2277,7 @@ class TestHttpOwnerLiveToggleGuard(BaseTestHttp):
         # the stored switch exists and detection is running; changing only
         # fps must keep it that way (this is the reviewer's row 5 run live)
         config_path = self._config_variants()["no_value"]
-        app, _, response = self._run(
+        app, _, _, response = self._run(
             config_path,
             {
                 "config_data": {"cameras": {"front_door": {"detect": {"fps": 7}}}},
@@ -2280,7 +2292,7 @@ class TestHttpOwnerLiveToggleGuard(BaseTestHttp):
     def test_owner_motion_threshold_save_keeps_live_motion_on(self):
         self.minimal_config["cameras"]["front_door"]["motion"] = {"enabled": False}
         config_path = self._write_config_file()
-        app, _, response = self._run(
+        app, _, _, response = self._run(
             config_path,
             {
                 "config_data": {
@@ -2298,7 +2310,7 @@ class TestHttpOwnerLiveToggleGuard(BaseTestHttp):
 
     def test_owner_may_turn_detect_on(self):
         config_path = self._config_variants()["no_value"]
-        app, _, response = self._run(
+        app, _, _, response = self._run(
             config_path,
             {
                 "config_data": {
@@ -2314,7 +2326,7 @@ class TestHttpOwnerLiveToggleGuard(BaseTestHttp):
     def test_admin_may_cancel_live_detect(self):
         self.minimal_config["cameras"]["front_door"]["detect"]["enabled"] = False
         config_path = self._write_config_file()
-        app, dispatcher, response = self._run(
+        app, dispatcher, _, response = self._run(
             config_path,
             {
                 "config_data": {
@@ -2337,7 +2349,7 @@ class TestHttpOwnerLiveToggleGuard(BaseTestHttp):
         self.minimal_config["detect"] = {"height": 1080, "width": 1920, "fps": 5}
         self.minimal_config["cameras"]["front_door"]["detect"]["enabled"] = False
         config_path = self._write_config_file()
-        app, dispatcher, response = self._run(
+        app, dispatcher, _, response = self._run(
             config_path,
             {
                 "config_data": {"cameras": {"front_door": {"detect": None}}},
@@ -2354,7 +2366,7 @@ class TestHttpOwnerLiveToggleGuard(BaseTestHttp):
         self.minimal_config["detect"] = {"height": 1080, "width": 1920, "fps": 5}
         self.minimal_config["cameras"]["front_door"]["detect"]["enabled"] = False
         config_path = self._write_config_file()
-        app, dispatcher, response = self._run(
+        app, dispatcher, _, response = self._run(
             config_path,
             {
                 "config_data": {"cameras": {"front_door": {"detect": {"fps": 7}}}},
@@ -2367,3 +2379,146 @@ class TestHttpOwnerLiveToggleGuard(BaseTestHttp):
         assert response.status_code == 200, response.text[:200]
         assert self._stored_detect(dispatcher) is True
         assert app.frigate_config.cameras["front_door"].detect.enabled is True
+
+    # an owner save while a profile is active must not corrupt what profile
+    # deactivation restores (review must-fix 1)
+    def _owner_save_with_profile(self, section):
+        """Active profile turns the section on; owner saves; deactivation
+        must return the file's value. Returns the value after deactivation."""
+        self.minimal_config["detect"] = {"height": 1080, "width": 1920, "fps": 5}
+        self.minimal_config["profiles"] = {"night": {"friendly_name": "Night"}}
+        camera = self.minimal_config["cameras"]["front_door"]
+        camera.setdefault(section, {})["enabled"] = False
+        camera["profiles"] = {"night": {section: {"enabled": True}}}
+        field = "fps" if section == "detect" else "threshold"
+        config_path = self._write_config_file()
+        with (
+            patch("frigate.api.app.find_config_file", return_value=config_path),
+            patch(
+                "frigate.comms.runtime_state.find_config_file",
+                return_value=config_path,
+            ),
+        ):
+            app, dispatcher, profile_manager = self._app_with_dispatcher()
+            self._activate_profile(profile_manager, "night")
+            assert (
+                getattr(app.frigate_config.cameras["front_door"], section).enabled
+                is True
+            )
+            with AuthTestClient(app) as client:
+                response = client.put(
+                    "/config/set",
+                    headers=OWNER_HEADERS,
+                    json={
+                        "config_data": {
+                            "cameras": {"front_door": {section: {field: 7}}}
+                        },
+                        "requires_restart": 0,
+                        "update_topic": f"config/cameras/front_door/{section}",
+                    },
+                )
+            assert response.status_code == 200, response.text[:200]
+            self._activate_profile(profile_manager, None)
+            return getattr(app.frigate_config.cameras["front_door"], section).enabled
+
+    def test_owner_save_during_active_profile_detect_returns_to_file_value(self):
+        assert self._owner_save_with_profile("detect") is False
+
+    def test_owner_save_during_active_profile_motion_returns_to_file_value(self):
+        assert self._owner_save_with_profile("motion") is False
+
+    # a save that does not touch the enabled key must not be refused while
+    # live values differ from the file (review must-fix 2)
+    def test_owner_camera_type_save_allowed_with_live_motion_on(self):
+        self.minimal_config["cameras"]["front_door"]["motion"] = {"enabled": False}
+        config_path = self._write_config_file()
+        app, _, _, response = self._run(
+            config_path,
+            {
+                "config_data": {"cameras": {"front_door": {"type": "lpr"}}},
+                "requires_restart": 1,
+            },
+            live=lambda d: d._on_motion_command("front_door", "ON"),
+        )
+        assert response.status_code == 200, response.text[:200]
+        assert app.frigate_config.cameras["front_door"].motion.enabled is True
+
+    def test_owner_other_camera_type_save_allowed_with_live_motion_on(self):
+        self.minimal_config["cameras"]["front_door"]["motion"] = {"enabled": False}
+        self.minimal_config["cameras"]["back_door"] = {
+            "ffmpeg": {
+                "inputs": [{"path": "rtsp://10.0.0.2:554/video", "roles": ["detect"]}]
+            },
+            "detect": {"height": 1080, "width": 1920, "fps": 5},
+        }
+        config_path = self._write_config_file()
+        app, _, _, response = self._run(
+            config_path,
+            {
+                "config_data": {"cameras": {"back_door": {"type": "lpr"}}},
+                "requires_restart": 1,
+            },
+            live=lambda d: d._on_motion_command("front_door", "ON"),
+        )
+        assert response.status_code == 200, response.text[:200]
+        assert app.frigate_config.cameras["front_door"].motion.enabled is True
+
+    def test_owner_camera_type_save_allowed_with_profile_detect_on(self):
+        self.minimal_config["detect"] = {"height": 1080, "width": 1920, "fps": 5}
+        self.minimal_config["profiles"] = {"night": {"friendly_name": "Night"}}
+        camera = self.minimal_config["cameras"]["front_door"]
+        camera["detect"]["enabled"] = False
+        camera["profiles"] = {"night": {"detect": {"enabled": True}}}
+        config_path = self._write_config_file()
+        with (
+            patch("frigate.api.app.find_config_file", return_value=config_path),
+            patch(
+                "frigate.comms.runtime_state.find_config_file",
+                return_value=config_path,
+            ),
+        ):
+            app, _, profile_manager = self._app_with_dispatcher()
+            self._activate_profile(profile_manager, "night")
+            with AuthTestClient(app) as client:
+                response = client.put(
+                    "/config/set",
+                    headers=OWNER_HEADERS,
+                    json={
+                        "config_data": {"cameras": {"front_door": {"type": "lpr"}}},
+                        "requires_restart": 1,
+                    },
+                )
+            assert response.status_code == 200, response.text[:200]
+            assert app.frigate_config.cameras["front_door"].detect.enabled is True
+
+    # a mistyped path with a real value is refused and changes nothing; a
+    # clear of a missing key is a plain no-op
+    def test_owner_mistyped_path_with_real_value_is_refused(self):
+        config_path = self._write_config_file()
+        _, _, _, response = self._run(
+            config_path,
+            {
+                "config_data": {"cameras": {"front_door": {"detectt": {"fps": 5}}}},
+                "requires_restart": 0,
+            },
+        )
+        assert response.status_code == 403, response.text[:200]
+        with open(config_path) as f:
+            saved = ruamel.yaml.YAML(typ="safe").load(f)
+        assert "detectt" not in saved["cameras"]["front_door"]
+
+    def test_owner_clearing_missing_key_is_noop(self):
+        config_path = self._write_config_file()
+        _, _, _, response = self._run(
+            config_path,
+            {
+                "config_data": {
+                    "cameras": {"front_door": {"snapshots": {"enabled": None}}}
+                },
+                "requires_restart": 0,
+            },
+        )
+        assert response.status_code == 200, response.text[:200]
+        with open(config_path) as f:
+            saved = ruamel.yaml.YAML(typ="safe").load(f)
+        assert "snapshots" not in saved["cameras"]["front_door"]
