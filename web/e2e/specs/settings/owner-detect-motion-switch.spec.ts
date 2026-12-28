@@ -2,14 +2,21 @@
  * Owner detection/motion switch tests -- HIGH tier.
  *
  * Turning detection or motion off is admin-only. For the installation owner
- * the enabled switches are locked while the saved value is on, stay
- * interactive while it is off (turning it on is allowed), and the reset
- * buttons are disabled when they would leave the section off. Admins are
- * never locked.
+ * the camera-level enabled switches are locked while the saved value is on,
+ * stay interactive while it is off (turning it on is allowed), and the
+ * reset buttons are disabled when they would leave the section off. Admins
+ * are never locked.
  */
 
 import { test, expect } from "../../fixtures/frigate-test";
 import { configFactory } from "../../fixtures/mock-data/config";
+
+const CAMERA = "front_door";
+const CAMERA_DETECT_URL = `/settings?page=cameraDetect&camera=${CAMERA}`;
+const GLOBAL_DETECT_URL = "/settings?page=globalDetect";
+const DETECT_SWITCH = /enable object detection/i;
+const MOTION_SWITCH = /enable motion detection/i;
+const LOCKED_EXPLANATION = /turning detection or motion off is admin-only/i;
 
 const OWNER_PROFILE = {
   username: "owner",
@@ -18,19 +25,17 @@ const OWNER_PROFILE = {
   full_camera_access: true,
 };
 
-const DETECT_SWITCH = /enable object detection/i;
-const MOTION_SWITCH = /enable motion detection/i;
-const LOCKED_EXPLANATION = /turning detection or motion off is admin-only/i;
-
 test.describe("Owner detect/motion switches @high", () => {
   test("owner detection switch is locked while detection is on", async ({
     frigateApp,
   }) => {
     await frigateApp.installDefaults({
       profile: OWNER_PROFILE,
-      config: configFactory({ detect: { enabled: true } }),
+      config: configFactory({
+        cameras: { [CAMERA]: { detect: { enabled: true } } },
+      }),
     });
-    await frigateApp.goto("/settings?page=globalDetect");
+    await frigateApp.goto(CAMERA_DETECT_URL);
 
     const toggle = frigateApp.page.getByRole("switch", {
       name: DETECT_SWITCH,
@@ -47,9 +52,11 @@ test.describe("Owner detect/motion switches @high", () => {
   }) => {
     await frigateApp.installDefaults({
       profile: OWNER_PROFILE,
-      config: configFactory({ detect: { enabled: false } }),
+      config: configFactory({
+        cameras: { [CAMERA]: { detect: { enabled: false } } },
+      }),
     });
-    await frigateApp.goto("/settings?page=globalDetect");
+    await frigateApp.goto(CAMERA_DETECT_URL);
 
     const toggle = frigateApp.page.getByRole("switch", {
       name: DETECT_SWITCH,
@@ -64,9 +71,11 @@ test.describe("Owner detect/motion switches @high", () => {
   }) => {
     await frigateApp.installDefaults({
       profile: OWNER_PROFILE,
-      config: configFactory({ motion: { enabled: true } }),
+      config: configFactory({
+        cameras: { [CAMERA]: { motion: { enabled: true } } },
+      }),
     });
-    await frigateApp.goto("/settings?page=globalMotion");
+    await frigateApp.goto(`/settings?page=cameraMotion&camera=${CAMERA}`);
 
     const toggle = frigateApp.page.getByRole("switch", {
       name: MOTION_SWITCH,
@@ -77,9 +86,11 @@ test.describe("Owner detect/motion switches @high", () => {
 
   test("admin detection switch is always usable", async ({ frigateApp }) => {
     await frigateApp.installDefaults({
-      config: configFactory({ detect: { enabled: true } }),
+      config: configFactory({
+        cameras: { [CAMERA]: { detect: { enabled: true } } },
+      }),
     });
-    await frigateApp.goto("/settings?page=globalDetect");
+    await frigateApp.goto(CAMERA_DETECT_URL);
 
     const toggle = frigateApp.page.getByRole("switch", {
       name: DETECT_SWITCH,
@@ -98,7 +109,7 @@ test.describe("Owner detect/motion switches @high", () => {
       profile: OWNER_PROFILE,
       config: configFactory({ detect: { enabled: true } }),
     });
-    await frigateApp.goto("/settings?page=globalDetect");
+    await frigateApp.goto(GLOBAL_DETECT_URL);
 
     const reset = frigateApp.page.getByRole("button", {
       name: /reset to default/i,
@@ -111,7 +122,7 @@ test.describe("Owner detect/motion switches @high", () => {
     await frigateApp.installDefaults({
       config: configFactory({ detect: { enabled: true } }),
     });
-    await frigateApp.goto("/settings?page=globalDetect");
+    await frigateApp.goto(GLOBAL_DETECT_URL);
 
     const reset = frigateApp.page.getByRole("button", {
       name: /reset to default/i,
@@ -127,12 +138,10 @@ test.describe("Owner detect/motion switches @high", () => {
       profile: OWNER_PROFILE,
       config: configFactory({
         detect: { enabled: false },
-        cameras: {
-          front_door: { detect: { enabled: true } },
-        },
+        cameras: { [CAMERA]: { detect: { enabled: true } } },
       }),
     });
-    await frigateApp.goto("/settings?page=cameraDetect&camera=front_door");
+    await frigateApp.goto(CAMERA_DETECT_URL);
 
     const reset = frigateApp.page.getByRole("button", {
       name: /reset to global/i,
