@@ -44,6 +44,7 @@ from frigate.const import (
 )
 from frigate.models import User
 from frigate.notices import raise_notice
+from frigate.permissions import may_read_action_log
 from frigate.util.live_streams import is_transcode_stream_name
 from frigate.util.origin import origin_allowed
 
@@ -902,7 +903,7 @@ def auth(request: Request):
     "/profile",
     dependencies=[Depends(allow_any_authenticated())],
     summary="Get user profile",
-    description="Returns the current authenticated user's profile including username, role, allowed cameras, and whether the user can access every enabled camera. This endpoint requires authentication and returns information about the user's permissions.",
+    description="Returns the current authenticated user's profile including username, role, allowed cameras, whether the user can access every enabled camera, and whether the user may read the action log. This endpoint requires authentication and returns information about the user's permissions.",
 )
 def profile(request: Request):
     username = request.headers.get("remote-user", "viewer")
@@ -930,6 +931,7 @@ def profile(request: Request):
             "role": role,
             "allowed_cameras": allowed_cameras,
             "full_camera_access": full_camera_access,
+            "may_read_action_log": may_read_action_log(role),
         }
     )
 
