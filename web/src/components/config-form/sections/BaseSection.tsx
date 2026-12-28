@@ -13,6 +13,7 @@ import useSWR, { mutate as swrMutate } from "swr";
 import axios from "axios";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
+import { AuthContext } from "@/context/auth-context";
 import sectionRenderers, {
   RendererComponent,
 } from "@/components/config-form/sectionExtras/registry";
@@ -363,6 +364,28 @@ export function ConfigSection({
     sectionPath,
     compareFields: sectionConfig.overrideFields,
   });
+
+  // Turning detection or motion off is admin-only. For the installation
+  // owner, disable the reset and remove-override buttons when they would
+  // leave the section off, with the same explanation as the switch.
+  const { auth } = useContext(AuthContext);
+  const sectionDefaultOn = effectiveSectionPath !== "detect";
+  const fallbackEnabled = (
+    value: { enabled?: boolean } | undefined,
+  ): boolean => {
+    if (typeof value?.enabled === "boolean") return value.enabled;
+    if (typeof (globalValue as { enabled?: boolean })?.enabled === "boolean")
+      return (globalValue as { enabled?: boolean }).enabled as boolean;
+    return sectionDefaultOn;
+  };
+  const ownerResetTurnsOff =
+    auth.user?.role === "site_owner" &&
+    (effectiveSectionPath === "detect" || effectiveSectionPath === "motion") &&
+    (profileName
+      ? !fallbackEnabled(cameraValue as { enabled?: boolean } | undefined)
+      : effectiveLevel === "camera"
+        ? !fallbackEnabled(globalValue as { enabled?: boolean } | undefined)
+        : !sectionDefaultOn);
 
   // Check if the active profile overrides the base config for this section
   const profileOverridesSection = useMemo(() => {
@@ -1166,7 +1189,19 @@ export function ConfigSection({
                   <Button
                     onClick={() => setIsResetDialogOpen(true)}
                     variant="outline"
-                    disabled={isSaving || isResettingToDefault || disabled}
+                    disabled={
+                      isSaving ||
+                      isResettingToDefault ||
+                      disabled ||
+                      ownerResetTurnsOff
+                    }
+                    title={
+                      ownerResetTurnsOff
+                        ? t("configForm.ownerLockedSwitch", {
+                            ns: "views/settings",
+                          })
+                        : undefined
+                    }
                     className="flex flex-1 gap-2"
                   >
                     {isResettingToDefault && (
@@ -1191,7 +1226,14 @@ export function ConfigSection({
                   <Button
                     onClick={() => setIsDeleteProfileDialogOpen(true)}
                     variant="outline"
-                    disabled={isSaving || disabled}
+                    disabled={isSaving || disabled || ownerResetTurnsOff}
+                    title={
+                      ownerResetTurnsOff
+                        ? t("configForm.ownerLockedSwitch", {
+                            ns: "views/settings",
+                          })
+                        : undefined
+                    }
                     className="flex flex-1 gap-2"
                   >
                     {t("profiles.removeOverride", {

@@ -1,0 +1,143 @@
+/**
+ * Owner detection/motion switch tests -- HIGH tier.
+ *
+ * Turning detection or motion off is admin-only. For the installation owner
+ * the enabled switches are locked while the saved value is on, stay
+ * interactive while it is off (turning it on is allowed), and the reset
+ * buttons are disabled when they would leave the section off. Admins are
+ * never locked.
+ */
+
+import { test, expect } from "../../fixtures/frigate-test";
+import { configFactory } from "../../fixtures/mock-data/config";
+
+const OWNER_PROFILE = {
+  username: "owner",
+  role: "site_owner",
+  allowed_cameras: null,
+  full_camera_access: true,
+};
+
+const DETECT_SWITCH = /enable object detection/i;
+const MOTION_SWITCH = /enable motion detection/i;
+const LOCKED_EXPLANATION = /turning detection or motion off is admin-only/i;
+
+test.describe("Owner detect/motion switches @high", () => {
+  test("owner detection switch is locked while detection is on", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.installDefaults({
+      profile: OWNER_PROFILE,
+      config: configFactory({ detect: { enabled: true } }),
+    });
+    await frigateApp.goto("/settings?page=globalDetect");
+
+    const toggle = frigateApp.page.getByRole("switch", {
+      name: DETECT_SWITCH,
+    });
+    await expect(toggle).toBeVisible({ timeout: 15_000 });
+    await expect(toggle).toBeDisabled();
+    await expect(
+      frigateApp.page.getByText(LOCKED_EXPLANATION).first(),
+    ).toBeVisible();
+  });
+
+  test("owner detection switch stays usable while detection is off", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.installDefaults({
+      profile: OWNER_PROFILE,
+      config: configFactory({ detect: { enabled: false } }),
+    });
+    await frigateApp.goto("/settings?page=globalDetect");
+
+    const toggle = frigateApp.page.getByRole("switch", {
+      name: DETECT_SWITCH,
+    });
+    await expect(toggle).toBeVisible({ timeout: 15_000 });
+    await expect(toggle).toBeEnabled();
+    await expect(frigateApp.page.getByText(LOCKED_EXPLANATION)).toBeHidden();
+  });
+
+  test("owner motion switch is locked while motion is on", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.installDefaults({
+      profile: OWNER_PROFILE,
+      config: configFactory({ motion: { enabled: true } }),
+    });
+    await frigateApp.goto("/settings?page=globalMotion");
+
+    const toggle = frigateApp.page.getByRole("switch", {
+      name: MOTION_SWITCH,
+    });
+    await expect(toggle).toBeVisible({ timeout: 15_000 });
+    await expect(toggle).toBeDisabled();
+  });
+
+  test("admin detection switch is always usable", async ({ frigateApp }) => {
+    await frigateApp.installDefaults({
+      config: configFactory({ detect: { enabled: true } }),
+    });
+    await frigateApp.goto("/settings?page=globalDetect");
+
+    const toggle = frigateApp.page.getByRole("switch", {
+      name: DETECT_SWITCH,
+    });
+    await expect(toggle).toBeVisible({ timeout: 15_000 });
+    await expect(toggle).toBeEnabled();
+    await expect(frigateApp.page.getByText(LOCKED_EXPLANATION)).toBeHidden();
+  });
+
+  test("owner reset to default is disabled when detection is on", async ({
+    frigateApp,
+  }) => {
+    // global detection on differs from the (off) default, so the reset
+    // button is offered; for the owner it would turn detection off
+    await frigateApp.installDefaults({
+      profile: OWNER_PROFILE,
+      config: configFactory({ detect: { enabled: true } }),
+    });
+    await frigateApp.goto("/settings?page=globalDetect");
+
+    const reset = frigateApp.page.getByRole("button", {
+      name: /reset to default/i,
+    });
+    await expect(reset).toBeVisible({ timeout: 15_000 });
+    await expect(reset).toBeDisabled();
+  });
+
+  test("admin reset to default stays enabled", async ({ frigateApp }) => {
+    await frigateApp.installDefaults({
+      config: configFactory({ detect: { enabled: true } }),
+    });
+    await frigateApp.goto("/settings?page=globalDetect");
+
+    const reset = frigateApp.page.getByRole("button", {
+      name: /reset to default/i,
+    });
+    await expect(reset).toBeVisible({ timeout: 15_000 });
+    await expect(reset).toBeEnabled();
+  });
+
+  test("owner reset to global is disabled when the global value is off", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.installDefaults({
+      profile: OWNER_PROFILE,
+      config: configFactory({
+        detect: { enabled: false },
+        cameras: {
+          front_door: { detect: { enabled: true } },
+        },
+      }),
+    });
+    await frigateApp.goto("/settings?page=cameraDetect&camera=front_door");
+
+    const reset = frigateApp.page.getByRole("button", {
+      name: /reset to global/i,
+    });
+    await expect(reset).toBeVisible({ timeout: 15_000 });
+    await expect(reset).toBeDisabled();
+  });
+});

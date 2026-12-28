@@ -1706,16 +1706,55 @@ class TestHttpOwnerReviewFindings(BaseTestHttp):
     # owner answer: turning detect or motion off is admin-only
 
     def test_owner_cannot_turn_global_detect_or_motion_off(self):
-        for section in ("detect", "motion"):
-            with self.subTest(section=section):
-                self._assert_set_refused({section: {"enabled": False}})
+        # motion defaults to on, so the plain config works for motion; the
+        # global detect default is off, so detection needs a config that
+        # turns it on first
+        self._assert_set_refused({"motion": {"enabled": False}})
+
+        yaml_on = """
+            mqtt: {host: mqtt}
+            detect: {enabled: true}
+            cameras:
+              front_door:
+                ffmpeg:
+                  inputs:
+                    - path: rtsp://10.0.0.1:554/video
+                      roles: [detect]
+                detect: {height: 1080, width: 1920, fps: 5}
+            """
+        config_path = self._write_config_file_from(yaml_on)
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = self._put_set(client, {"detect": {"enabled": False}})
+        assert response.status_code == 403, response.text[:200]
 
     def test_owner_cannot_turn_camera_detect_or_motion_off(self):
-        for section in ("detect", "motion"):
-            with self.subTest(section=section):
-                self._assert_set_refused(
-                    {"cameras": {"front_door": {section: {"enabled": False}}}}
+        # motion defaults to on: turning the camera motion off is a real
+        # transition with the plain config
+        self._assert_set_refused(
+            {"cameras": {"front_door": {"motion": {"enabled": False}}}}
+        )
+
+        # global detection not set: detection is off by default, so the
+        # camera must be explicitly on first; turning it off is refused
+        yaml_on = """
+            mqtt: {host: mqtt}
+            cameras:
+              front_door:
+                ffmpeg:
+                  inputs:
+                    - path: rtsp://10.0.0.1:554/video
+                      roles: [detect]
+                detect: {enabled: true, height: 1080, width: 1920, fps: 5}
+            """
+        config_path = self._write_config_file_from(yaml_on)
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = self._put_set(
+                    client,
+                    {"cameras": {"front_door": {"detect": {"enabled": False}}}},
                 )
+        assert response.status_code == 403, response.text[:200]
 
     def test_owner_cannot_turn_profile_detect_or_motion_off(self):
         for section in ("detect", "motion"):
@@ -1767,6 +1806,186 @@ class TestHttpOwnerReviewFindings(BaseTestHttp):
                 json={
                     "config_data": {
                         "cameras": {"front_door": {"motion": {"enabled": False}}}
+                    },
+                    "requires_restart": 0,
+                    "skip_save": True,
+                },
+            )
+        assert response.status_code == 403, response.text[:200]
+
+    def test_transition_camera_detect_removal_without_global(self):
+        yaml_text = """
+            mqtt: {host: mqtt}
+            cameras:
+              front_door:
+                ffmpeg:
+                  inputs:
+                    - path: rtsp://10.0.0.1:554/video
+                      roles: [detect]
+                detect: {enabled: true, height: 1080, width: 1920, fps: 5}
+            """
+        config_path = self._write_config_file_from(yaml_text)
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                removal = self._put_set(
+                    client,
+                    {"cameras": {"front_door": {"detect": {"enabled": None}}}},
+                )
+                whole_section = self._put_set(
+                    client, {"cameras": {"front_door": {"detect": None}}}
+                )
+        assert removal.status_code == 403, removal.text[:200]
+        assert whole_section.status_code == 403, whole_section.text[:200]
+
+    def test_transition_global_detect_removal_inherited(self):
+        yaml_text = """
+            mqtt: {host: mqtt}
+            detect: {enabled: true}
+            cameras:
+              front_door:
+                ffmpeg:
+                  inputs:
+                    - path: rtsp://10.0.0.1:554/video
+                      roles: [detect]
+                detect: {height: 1080, width: 1920, fps: 5}
+            """
+        config_path = self._write_config_file_from(yaml_text)
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                removal = self._put_set(client, {"detect": {"enabled": None}})
+                whole_section = self._put_set(client, {"detect": None})
+        assert removal.status_code == 403, removal.text[:200]
+        assert whole_section.status_code == 403, whole_section.text[:200]
+
+    def test_transition_empty_detect_section_via_save(self):
+        yaml_text = """
+            mqtt: {host: mqtt}
+            detect: {enabled: true}
+            cameras:
+              front_door:
+                ffmpeg:
+                  inputs:
+                    - path: rtsp://10.0.0.1:554/video
+                      roles: [detect]
+                detect: {height: 1080, width: 1920, fps: 5}
+            """
+        config_path = self._write_config_file_from(yaml_text)
+
+        def empty_detect(config):
+            config["detect"] = {}
+
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = client.post(
+                    "/config/save?save_option=none",
+                    headers=OWNER_HEADERS,
+                    content=_mutated_yaml(yaml_text, empty_detect),
+                )
+        assert response.status_code == 403, response.text[:200]
+
+    def test_transition_profile_override_removal_with_camera_off(self):
+        yaml_text = """
+            mqtt: {host: mqtt}
+            cameras:
+              front_door:
+                ffmpeg:
+                  inputs:
+                    - path: rtsp://10.0.0.1:554/video
+                      roles: [detect]
+                detect: {enabled: false, height: 1080, width: 1920, fps: 5}
+                profiles:
+                  night:
+                    detect: {enabled: true}
+            """
+        config_path = self._write_config_file_from(yaml_text)
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = self._put_set(
+                    client,
+                    {
+                        "cameras": {
+                            "front_door": {
+                                "profiles": {"night": {"detect": None}},
+                            }
+                        }
+                    },
+                )
+        assert response.status_code == 403, response.text[:200]
+
+    def test_transition_parser_false_spellings_refused(self):
+        for spelling in ("n", "f"):
+            with self.subTest(spelling=spelling):
+                self._assert_set_refused({"motion": {"enabled": spelling}})
+        yaml_on = """
+            mqtt: {host: mqtt}
+            detect: {enabled: true}
+            cameras:
+              front_door:
+                ffmpeg:
+                  inputs:
+                    - path: rtsp://10.0.0.1:554/video
+                      roles: [detect]
+                detect: {height: 1080, width: 1920, fps: 5}
+            """
+        config_path = self._write_config_file_from(yaml_on)
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = self._put_set(client, {"detect": {"enabled": "n"}})
+        assert response.status_code == 403, response.text[:200]
+
+    def test_transition_explicit_off_while_already_off_allowed(self):
+        yaml_off = """
+            mqtt: {host: mqtt}
+            detect: {enabled: false}
+            cameras:
+              front_door:
+                ffmpeg:
+                  inputs:
+                    - path: rtsp://10.0.0.1:554/video
+                      roles: [detect]
+                detect: {height: 1080, width: 1920, fps: 5}
+            """
+        config_path = self._write_config_file_from(yaml_off)
+        with patch("frigate.api.app.find_config_file", return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = self._put_set(client, {"detect": {"enabled": False}})
+        assert response.status_code == 200, response.text[:200]
+
+    def test_genai_under_objects_and_review_refused(self):
+        genai_value = {"test": {"provider": "openai"}}
+        payloads = (
+            {"objects": {"genai": genai_value}},
+            {"review": {"genai": genai_value}},
+            {"cameras": {"front_door": {"objects": {"genai": genai_value}}}},
+            {"cameras": {"front_door": {"review": {"genai": genai_value}}}},
+            {
+                "cameras": {
+                    "front_door": {
+                        "profiles": {
+                            "night": {"objects": {"genai": genai_value}},
+                        },
+                    },
+                },
+            },
+        )
+        for payload in payloads:
+            with self.subTest(payload=payload):
+                self._assert_set_refused(payload)
+
+    def test_genai_in_memory_refused(self):
+        with AuthTestClient(self.app) as client:
+            response = client.put(
+                "/config/set",
+                headers=OWNER_HEADERS,
+                json={
+                    "config_data": {
+                        "cameras": {
+                            "front_door": {
+                                "objects": {
+                                    "genai": {"test": {"provider": "openai"}},
+                                },
+                            },
+                        },
                     },
                     "requires_restart": 0,
                     "skip_save": True,

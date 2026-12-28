@@ -17,11 +17,14 @@ export function SwitchWidget(props: WidgetProps) {
   // Turning detection or motion off is admin-only, so the owner sees these
   // switches as unavailable; the value is left untouched so saving other
   // settings on the same page keeps working.
+  // locked only while the saved value is on: turning detection or motion
+  // off is admin-only, but an owner may turn it on again
   const ownerLocked =
     auth.user?.role === "site_owner" &&
     (formContext?.sectionPath === "detect" ||
       formContext?.sectionPath === "motion") &&
-    id.endsWith("_enabled");
+    id.endsWith("_enabled") &&
+    value === true;
 
   if (ownerLocked) {
     return (

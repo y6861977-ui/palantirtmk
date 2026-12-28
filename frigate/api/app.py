@@ -62,6 +62,7 @@ from frigate.permissions import (
     PERMISSION_SETTINGS_MANAGE,
     ROLE_ADMIN,
     owner_config_change_violation,
+    owner_detect_motion_transition_violation,
     owner_update_topic_violation,
 )
 from frigate.plus import PlusKeyStatus, PlusRateLimitError, load_plus_model_info
@@ -803,6 +804,14 @@ def config_save(
             ) from None
 
         violation = owner_config_change_violation(old_config_dict, full_config)
+        if violation is None:
+            try:
+                old_parsed = FrigateConfig.parse_object(old_config_dict)
+                new_parsed = FrigateConfig.parse_object(full_config)
+            except Exception:
+                old_parsed = None
+                new_parsed = None
+            violation = owner_detect_motion_transition_violation(old_parsed, new_parsed)
         if violation is not None:
             raise HTTPException(status_code=403, detail=violation)
 
@@ -1062,6 +1071,19 @@ def _config_set_in_memory(request: Request, body: AppConfigSetBody) -> JSONRespo
 
             violation = owner_config_change_violation(in_memory_base, candidate_config)
             if violation is None:
+                try:
+                    new_parsed = FrigateConfig.parse_object(
+                        {
+                            "mqtt": request.app.frigate_config.mqtt.model_dump(),
+                            "cameras": candidate_config.get("cameras", {}),
+                        }
+                    )
+                except Exception:
+                    new_parsed = None
+                violation = owner_detect_motion_transition_violation(
+                    request.app.frigate_config, new_parsed
+                )
+            if violation is None:
                 added_cameras = frozenset(
                     set(candidate_config.get("cameras") or {})
                     - set(in_memory_base.get("cameras") or {})
@@ -1301,6 +1323,16 @@ def config_set(request: Request, body: AppConfigSetBody):
                     violation = owner_config_change_violation(
                         old_yaml, candidate_config
                     )
+                    if violation is None:
+                        try:
+                            old_parsed = FrigateConfig.parse_object(old_yaml)
+                            new_parsed = FrigateConfig.parse_object(candidate_config)
+                        except Exception:
+                            old_parsed = None
+                            new_parsed = None
+                        violation = owner_detect_motion_transition_violation(
+                            old_parsed, new_parsed
+                        )
                     if violation is None:
                         added_cameras = frozenset(
                             set(candidate_config.get("cameras") or {})

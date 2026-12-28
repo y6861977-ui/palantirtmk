@@ -6,9 +6,7 @@ action log is read by the admin and the owner only, while no user, including
 admin and owner, may edit or delete its entries. The owner may add and edit
 cameras, manage users and change settings, but may not delete video, may not
 remove cameras (retention cleanup deletes the recordings of removed
-cameras), may not touch the built-in admin account, and may not shorten
-retention, turn recording off or change storage paths until the product
-owner decides otherwise. This module is the single place that decides which
+cameras), may not touch the built-in admin account, and may not shorten retention, turn recording off, turn motion or object detection off, or change storage paths. This module is the single place that decides which
 roles hold which product permissions, so endpoints and tests check the same
 thing.
 """
@@ -20,8 +18,12 @@ import re
 import socket
 import urllib.parse
 from functools import cache
+from typing import TYPE_CHECKING
 
 from frigate.util.builtin import split_config_key_path
+
+if TYPE_CHECKING:
+    from frigate.config import CameraConfig, FrigateConfig
 
 __all__ = [
     "PERMISSION_ACTION_LOG_READ",
@@ -412,66 +414,73 @@ def _contains_retained_field(parts: list[str]) -> bool:
     return False
 
 
-def _value_is_off(value: object) -> bool:
-    """Whether a config value means a feature is turned off."""
-    if value is None:
-        return False
-    if isinstance(value, bool):
-        return not value
-    if isinstance(value, (int, float)):
-        return value == 0
-    if isinstance(value, str):
-        return value.strip().lower() in ("off", "false", "no", "0")
-    return False
+def _profile_final_enabled(
+    camera: CameraConfig, profile_name: str, section: str
+) -> bool:
+    """Final enabled value for a camera under one of its profiles.
 
-
-def _detect_motion_enabled_violation(
-    parts: list[str], old: object, new: object, new_raw: dict
-) -> str | None:
-    """Turning detection or motion off is admin-only (owner answer «нет»).
-
-    Covers the global sections, per camera and inside profiles. Removing the
-    value counts when the final setting becomes off through the global
-    section or a default; turning it on stays allowed.
+    Mirrors the runtime profile merge: a profile value that is explicitly
+    set wins, everything else falls back to the camera's own final value
+    (which already merges the global section and the model default).
     """
-    section: str | None = None
-    is_camera = False
-    if len(parts) == 2 and parts[0] in ("detect", "motion") and parts[1] == "enabled":
-        section = parts[0]
-    elif (
-        len(parts) == 4
-        and parts[0] == "cameras"
-        and parts[2] in ("detect", "motion")
-        and parts[3] == "enabled"
-    ):
-        section = parts[2]
-        is_camera = True
-    elif (
-        len(parts) == 6
-        and parts[0] == "cameras"
-        and parts[2] == "profiles"
-        and parts[4] in ("detect", "motion")
-        and parts[5] == "enabled"
-    ):
-        section = parts[4]
-        is_camera = True
+    camera_value = bool(getattr(camera, section).enabled)
+    profile = camera.profiles.get(profile_name)
+    if profile is None:
+        return camera_value
+    section_config = getattr(profile, section, None)
+    if section_config is None:
+        return camera_value
+    if "enabled" in section_config.model_fields_set:
+        return bool(section_config.enabled)
+    return bool(camera_value)
 
-    if section is None:
-        return None
 
-    if new is None:
-        # removal: the final value falls back to the global section, then
-        # to the default, which is on
-        if is_camera:
-            effective = (new_raw.get(section) or {}).get("enabled", True)
-            if _value_is_off(effective):
+def owner_detect_motion_transition_violation(
+    old_config: FrigateConfig | None, new_config: FrigateConfig | None
+) -> str | None:
+    """Refuse when the final detect or motion value goes from on to off.
+
+    The values come from parsed FrigateConfig objects, so the parser's own
+    merging, defaults and boolean conversion decide what "off" means. A
+    camera or profile that is new in this save has no earlier value and is
+    allowed. When a final value cannot be worked out, the change is
+    refused.
+    """
+    if old_config is None or new_config is None:
+        return (
+            "The resulting configuration could not be evaluated; "
+            "only admins may save this change"
+        )
+
+    for section in ("detect", "motion"):
+        old_global = getattr(old_config, section, None)
+        new_global = getattr(new_config, section, None)
+        old_value = old_global.enabled if old_global is not None else None
+        new_value = new_global.enabled if new_global is not None else None
+        if old_value and new_value is False:
+            return f"Turning {section} off requires the admin role"
+
+        for camera in set(old_config.cameras) & set(new_config.cameras):
+            old_camera = old_config.cameras[camera]
+            new_camera = new_config.cameras[camera]
+
+            old_value = getattr(old_camera, section).enabled
+            new_value = getattr(new_camera, section).enabled
+            if old_value and not new_value:
                 return (
-                    f"Turning {section} off requires the admin role ({'.'.join(parts)})"
+                    f"Turning {section} off for camera '{camera}' "
+                    "requires the admin role"
                 )
-        return None
 
-    if _value_is_off(new) and not _value_is_off(old):
-        return f"Turning {section} off requires the admin role ({'.'.join(parts)})"
+            for profile in set(old_camera.profiles) | set(new_camera.profiles):
+                old_value = _profile_final_enabled(old_camera, profile, section)
+                new_value = _profile_final_enabled(new_camera, profile, section)
+                if old_value and not new_value:
+                    return (
+                        f"Turning {section} off in profile '{profile}' of "
+                        f"camera '{camera}' requires the admin role"
+                    )
+
     return None
 
 
@@ -567,6 +576,12 @@ def _owner_path_violation(
     None. `new_camera` marks paths under a camera the current config does
     not have yet.
     """
+    for i, segment in enumerate(parts):
+        if segment == "genai" and i > 0 and parts[i - 1] in ("objects", "review"):
+            return (
+                f"Changing AI enrichment settings requires the admin role ({key_path})"
+            )
+
     email_field = (
         parts[1]
         if parts[0] == "notifications" and len(parts) >= 2
@@ -675,11 +690,6 @@ def owner_config_change_violation(
                 if result:
                     return result
             return None
-
-        # leaf difference; turning detection or motion off is admin-only
-        switch_violation = _detect_motion_enabled_violation(parts, old, new, new_raw)
-        if switch_violation is not None:
-            return switch_violation
 
         # leaf difference; classify the camera context
         if len(parts) >= 2 and parts[0] == "cameras":
