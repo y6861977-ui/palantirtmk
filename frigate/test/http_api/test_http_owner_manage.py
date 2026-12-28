@@ -1644,6 +1644,70 @@ class TestHttpOwnerReviewFindings(BaseTestHttp):
         assert mock_ffprobe.call_count == 0
         assert "127.0.0.1" not in response.text
 
+    def test_f_merge_anchor_section_reaches_record(self):
+        # the owner-editable section IS the anchor that record merges:
+        # judging a plain copy would miss the change the writer makes
+        merge_yaml = (
+            """
+            mqtt: {host: mqtt}
+            detect: &d
+              enabled: true
+            record:
+              <<: *d
+              continuous: {days: 7}
+            cameras:
+              front_door:
+                ffmpeg: {inputs: [{path: 'rtsp://10.0.0.1/v', roles: [detect, record]}]}
+                detect: {height: 720, width: 1280}
+            """
+        )
+        config_path = self._write_config_file_from(merge_yaml)
+        with patch('frigate.api.app.find_config_file', return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = client.put(
+                    '/config/set',
+                    headers=OWNER_HEADERS,
+                    json={
+                        'requires_restart': 1,
+                        'config_data': {'detect': {'enabled': False}},
+                    },
+                )
+        assert response.status_code == 403, response.text[:200]
+        with open(config_path) as f:
+            import ruamel.yaml
+
+            saved = ruamel.yaml.YAML(typ='safe').load(f)
+        assert saved['record']['enabled'] is True
+
+    def test_f_camera_motion_anchor_reaches_camera_record(self):
+        merge_yaml = (
+            """
+            mqtt: {host: mqtt}
+            record: {enabled: true}
+            cameras:
+              front_door:
+                ffmpeg: {inputs: [{path: 'rtsp://10.0.0.1/v', roles: [detect, record]}]}
+                detect: {height: 720, width: 1280}
+                motion: &m
+                  enabled: true
+                record:
+                  <<: *m
+            """
+        )
+        config_path = self._write_config_file_from(merge_yaml)
+        with patch('frigate.api.app.find_config_file', return_value=config_path):
+            with AuthTestClient(self.app) as client:
+                response = self._put_set(
+                    client,
+                    {'cameras': {'front_door': {'motion': {'enabled': False}}}}
+                )
+        assert response.status_code == 403, response.text[:200]
+        with open(config_path) as f:
+            import ruamel.yaml
+
+            saved = ruamel.yaml.YAML(typ='safe').load(f)
+        assert saved['cameras']['front_door']['record']['enabled'] is True
+
     def test_small_version_change_is_refused(self):
         current = {"mqtt": {"host": "mqtt"}, "version": "1"}
         new = {"mqtt": {"host": "mqtt"}, "version": "0.13"}
