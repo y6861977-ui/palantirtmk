@@ -63,6 +63,7 @@ from frigate.permissions import (
     ROLE_ADMIN,
     owner_config_change_violation,
     owner_detect_motion_transition_violation,
+    owner_runtime_detect_motion_violation,
     owner_update_topic_violation,
 )
 from frigate.plus import PlusKeyStatus, PlusRateLimitError, load_plus_model_info
@@ -1021,6 +1022,26 @@ def _find_masked_update(updates: dict[str, Any]) -> str | None:
     return None
 
 
+def _preserve_owner_live_toggles(
+    old_config: FrigateConfig, new_config: FrigateConfig
+) -> None:
+    """Keep a live-on detect or motion value when an owner save swaps the config.
+
+    An owner may not turn detection or motion off, so a save that passed the
+    guard must not drop a value an admin turned on with the live switch while
+    the file still has it off. Only ever forces values on: every on-to-off
+    change was already refused before the write.
+    """
+    for name, old_camera in old_config.cameras.items():
+        new_camera = new_config.cameras.get(name)
+        if new_camera is None:
+            continue
+        if old_camera.detect.enabled and not new_camera.detect.enabled:
+            new_camera.detect.enabled = True
+        if old_camera.motion.enabled and not new_camera.motion.enabled:
+            new_camera.motion.enabled = True
+
+
 def _config_set_in_memory(request: Request, body: AppConfigSetBody) -> JSONResponse:
     """Apply config changes in-memory only, without writing to YAML.
 
@@ -1048,25 +1069,26 @@ def _config_set_in_memory(request: Request, body: AppConfigSetBody) -> JSONRespo
             candidate_config = copy.deepcopy(in_memory_base)
             for key_path_str, value in updates.items():
                 key_path = index_aware_key_path(split_config_key_path(key_path_str))
+                if value == "" and not _key_path_exists(candidate_config, key_path):
+                    # the applying code writes the empty value into the
+                    # running config, so the guard must judge that same
+                    # result instead of skipping it
+                    node = candidate_config
+                    try:
+                        for part in key_path[:-1]:
+                            if isinstance(part, tuple):
+                                raise KeyError(part)
+                            if not isinstance(node, dict):
+                                raise TypeError(part)
+                            node = node.setdefault(part, {})
+                        node[key_path[-1]] = ""
+                    except (KeyError, TypeError, AttributeError):
+                        continue
+                    continue
                 try:
                     candidate_config = update_yaml(candidate_config, key_path, value)
                 except (KeyError, IndexError, TypeError):
-                    if value == "":
-                        # the applying code writes the empty value into the
-                        # running config, so the guard must judge that same
-                        # result instead of skipping it
-                        node = candidate_config
-                        try:
-                            for part in key_path[:-1]:
-                                if isinstance(part, tuple):
-                                    raise KeyError(part)
-                                if not isinstance(node, dict):
-                                    raise TypeError(part)
-                                node = node.setdefault(part, {})
-                            node[key_path[-1]] = ""
-                        except (KeyError, TypeError, AttributeError):
-                            continue
-                    else:
+                    if value != "":
                         raise
 
             violation = owner_config_change_violation(in_memory_base, candidate_config)
@@ -1231,6 +1253,24 @@ def _config_path_exists(data: Any, key_path: str) -> bool:
     return True
 
 
+def _key_path_exists(data: Any, key_path: list[Any]) -> bool:
+    """Index-aware variant of :func:`_config_path_exists` for update_yaml paths."""
+    for part in key_path:
+        if isinstance(part, tuple):
+            if not isinstance(data, dict) or part[0] not in data:
+                return False
+            sequence = data[part[0]]
+            if not isinstance(sequence, list) or len(sequence) <= part[1]:
+                return False
+            data = sequence[part[1]]
+        else:
+            if not isinstance(data, dict) or part not in data:
+                return False
+            data = data[part]
+
+    return True
+
+
 @router.put(
     "/config/set",
     dependencies=[Depends(require_permission(PERMISSION_SETTINGS_MANAGE))],
@@ -1311,7 +1351,13 @@ def config_set(request: Request, body: AppConfigSetBody):
                         key_path = index_aware_key_path(
                             split_config_key_path(key_path_str)
                         )
-                        candidate_doc = update_yaml(candidate_doc, key_path, value)
+                        try:
+                            candidate_doc = update_yaml(candidate_doc, key_path, value)
+                        except (KeyError, IndexError, TypeError):
+                            if value != "":
+                                raise
+                            # clearing a key the file does not have is a no-op;
+                            # the writer skips it the same way
 
                     candidate_stream = StringIO()
                     roundtrip_yaml.dump(candidate_doc, candidate_stream)
@@ -1332,6 +1378,25 @@ def config_set(request: Request, body: AppConfigSetBody):
                             new_parsed = None
                         violation = owner_detect_motion_transition_violation(
                             old_parsed, new_parsed
+                        )
+                    if violation is None:
+                        # judge against what is really in effect: the running
+                        # values (live toggles included) and the stored live
+                        # switches that survive this save, not just the file
+                        dispatcher = request.app.dispatcher
+                        stored_state = (
+                            dispatcher.stored_runtime_overrides()
+                            if dispatcher is not None
+                            else {}
+                        )
+                        violation = owner_runtime_detect_motion_violation(
+                            request.app.frigate_config,
+                            new_parsed,
+                            effective_updates.keys(),
+                            stored_state,
+                            swap_applies_now=(
+                                body.requires_restart == 0 or bool(body.update_topic)
+                            ),
                         )
                     if violation is None:
                         added_cameras = frozenset(
@@ -1445,6 +1510,8 @@ def config_set(request: Request, body: AppConfigSetBody):
 
             if body.requires_restart == 0 or body.update_topic:
                 old_config: FrigateConfig = request.app.frigate_config
+                if request.headers.get("remote-role") != ROLE_ADMIN:
+                    _preserve_owner_live_toggles(old_config, config)
                 swap_runtime_config(request.app, config)
                 go2rtc_synced = sync_transcode_streams(
                     generated_transcode_streams(old_config),

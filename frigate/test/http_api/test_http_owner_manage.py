@@ -11,11 +11,12 @@ import tempfile
 import unittest
 from datetime import datetime
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import ruamel.yaml
 
 from frigate.api.auth import hash_password
+from frigate.config import FrigateConfig
 from frigate.models import (
     Event,
     Export,
@@ -2010,3 +2011,321 @@ class TestHttpOwnerReviewFindings(BaseTestHttp):
         # no config file exists at the (unpatched) path in tests; the owner
         # must be refused instead of comparing against an empty config
         assert response.status_code == 403, response.text[:200]
+
+
+class TestHttpOwnerLiveToggleGuard(BaseTestHttp):
+    """An owner save must not undo a live detect or motion switch.
+
+    The guard used to compare only the config file, so an owner could remove
+    a stored live "detect on" with one settings request, and any owner save
+    that swapped the running config dropped a live "motion on". These tests
+    run against a real Dispatcher and a real runtime state file, with the
+    admin's live switch applied through the dispatcher's own command handler.
+    """
+
+    def setUp(self):
+        super().setUp(models=[Event, Recordings, ReviewSegment])
+
+    def _write_config_file(self) -> str:
+        yaml = ruamel.yaml.YAML()
+        f = tempfile.NamedTemporaryFile(mode="w", suffix=".yml", delete=False)
+        yaml.dump(self.minimal_config, f)
+        f.close()
+        self.addCleanup(os.unlink, f.name)
+        runtime_state = os.path.join(os.path.dirname(f.name), ".runtime_state.json")
+        self.addCleanup(
+            lambda: os.path.exists(runtime_state) and os.unlink(runtime_state)
+        )
+        return f.name
+
+    def _app_with_dispatcher(self):
+        from fastapi import Request
+
+        from frigate.api.auth import get_allowed_cameras_for_filter, get_current_user
+        from frigate.api.fastapi_app import create_fastapi_app
+        from frigate.comms.dispatcher import Dispatcher
+        from frigate.config.camera.updater import CameraConfigUpdatePublisher
+
+        publisher = Mock(spec=CameraConfigUpdatePublisher)
+        publisher.publisher = MagicMock()
+        config_updater = Mock(spec=CameraConfigUpdatePublisher)
+        config_updater.publisher = MagicMock()
+        # the activity trackers open zmq subscribers that are never stopped;
+        # leak enough of them and a garbage collection blocks on a context
+        # (same approach as test_dispatcher_runtime_state._build_dispatcher)
+        with (
+            patch("frigate.comms.dispatcher.CameraActivityManager"),
+            patch("frigate.comms.dispatcher.AudioActivityManager"),
+        ):
+            dispatcher = Dispatcher(
+                FrigateConfig(**self.minimal_config), config_updater, None, {}, []
+            )
+        app = create_fastapi_app(
+            FrigateConfig(**self.minimal_config),
+            self.db,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            publisher,
+            None,
+            dispatcher=dispatcher,
+            enforce_default_admin=False,
+        )
+
+        async def mock_get_current_user(request: Request):
+            return {
+                "username": request.headers.get("remote-user"),
+                "role": request.headers.get("remote-role"),
+            }
+
+        async def mock_get_allowed_cameras_for_filter(request: Request):
+            return list(self.minimal_config.get("cameras", {}).keys())
+
+        app.dependency_overrides[get_current_user] = mock_get_current_user
+        app.dependency_overrides[get_allowed_cameras_for_filter] = (
+            mock_get_allowed_cameras_for_filter
+        )
+        dispatcher.config = app.frigate_config
+        return app, dispatcher
+
+    def _run(self, config_path, body, headers=None, live=None):
+        """Send one /config/set with a real dispatcher and runtime state file.
+
+        `live` optionally simulates an admin's live switch before the request
+        through the dispatcher's own command handler.
+        """
+        with (
+            patch("frigate.api.app.find_config_file", return_value=config_path),
+            patch(
+                "frigate.comms.runtime_state.find_config_file",
+                return_value=config_path,
+            ),
+        ):
+            app, dispatcher = self._app_with_dispatcher()
+            if live is not None:
+                live(dispatcher)
+            with AuthTestClient(app) as client:
+                response = client.put(
+                    "/config/set",
+                    headers=headers or OWNER_HEADERS,
+                    json=body,
+                )
+        return app, dispatcher, response
+
+    @staticmethod
+    def _live_detect_on(dispatcher):
+        dispatcher._on_detect_command("front_door", "ON")
+
+    def _stored_detect(self, dispatcher) -> bool | None:
+        return dispatcher.stored_runtime_overrides().get("front_door", {}).get("detect")
+
+    def _config_variants(self):
+        """The report's two columns: the file says off, or has no value."""
+        variants = {"no_value": self._write_config_file()}
+        self.minimal_config["cameras"]["front_door"]["detect"]["enabled"] = False
+        variants["explicit_off"] = self._write_config_file()
+        return variants
+
+    # report row 1: PUT cameras.<cam>.detect.enabled false
+
+    def test_owner_cannot_cancel_live_detect_with_explicit_off(self):
+        for name, config_path in self._config_variants().items():
+            with self.subTest(file_state=name):
+                _, dispatcher, response = self._run(
+                    config_path,
+                    {
+                        "config_data": {
+                            "cameras": {"front_door": {"detect": {"enabled": False}}}
+                        },
+                        "requires_restart": 0,
+                        "update_topic": "config/cameras/front_door/detect",
+                    },
+                    live=self._live_detect_on,
+                )
+                assert response.status_code == 403, response.text[:200]
+                # refused before anything was written: the stored switch and
+                # the running value are untouched
+                assert self._stored_detect(dispatcher) is True
+                assert dispatcher.config.cameras["front_door"].detect.enabled is True
+
+    # report row 2: same, with requires_restart 1 and no topic; an owner may
+    # restart, so the stored switch must survive this too
+
+    def test_owner_cannot_cancel_live_detect_with_restart_only_save(self):
+        for name, config_path in self._config_variants().items():
+            with self.subTest(file_state=name):
+                _, dispatcher, response = self._run(
+                    config_path,
+                    {
+                        "config_data": {
+                            "cameras": {"front_door": {"detect": {"enabled": False}}}
+                        },
+                        "requires_restart": 1,
+                    },
+                    live=self._live_detect_on,
+                )
+                assert response.status_code == 403, response.text[:200]
+                assert self._stored_detect(dispatcher) is True
+
+    # report row 3: clearing the value; the no-value column used to give 500
+
+    def test_owner_cannot_cancel_live_detect_by_clearing(self):
+        for name, config_path in self._config_variants().items():
+            with self.subTest(file_state=name):
+                _, dispatcher, response = self._run(
+                    config_path,
+                    {
+                        "config_data": {
+                            "cameras": {"front_door": {"detect": {"enabled": None}}}
+                        },
+                        "requires_restart": 0,
+                        "update_topic": "config/cameras/front_door/detect",
+                    },
+                    live=self._live_detect_on,
+                )
+                assert response.status_code == 403, response.text[:200]
+                assert self._stored_detect(dispatcher) is True
+
+    def test_owner_clearing_missing_detect_value_is_not_a_server_error(self):
+        # no stored switch either: clearing a value the file does not have
+        # must be a plain no-op, not the old 500
+        _, _, response = self._run(
+            self._config_variants()["no_value"],
+            {
+                "config_data": {
+                    "cameras": {"front_door": {"detect": {"enabled": None}}}
+                },
+                "requires_restart": 0,
+                "update_topic": "config/cameras/front_door/detect",
+            },
+        )
+        assert response.status_code == 200, response.text[:200]
+
+    # report row 4: replace_paths naming detect.enabled; with no value in the
+    # file the path does not exist, the replace is skipped and the stored
+    # switch must survive
+
+    def test_owner_replace_paths_cannot_cancel_live_detect(self):
+        self.minimal_config["cameras"]["front_door"]["detect"]["enabled"] = False
+        config_path = self._write_config_file()
+        _, dispatcher, response = self._run(
+            config_path,
+            {
+                "config_data": {"cameras": {"front_door": {"detect": {"fps": 7}}}},
+                "requires_restart": 0,
+                "update_topic": "config/cameras/front_door/detect",
+                "replace_paths": ["cameras.front_door.detect.enabled"],
+            },
+            live=self._live_detect_on,
+        )
+        assert response.status_code == 403, response.text[:200]
+        assert self._stored_detect(dispatcher) is True
+
+    def test_owner_replace_paths_missing_value_keeps_live_detect(self):
+        config_path = self._write_config_file()
+        app, dispatcher, response = self._run(
+            config_path,
+            {
+                "config_data": {"cameras": {"front_door": {"detect": {"fps": 7}}}},
+                "requires_restart": 0,
+                "update_topic": "config/cameras/front_door/detect",
+                "replace_paths": ["cameras.front_door.detect.enabled"],
+            },
+            live=self._live_detect_on,
+        )
+        assert response.status_code == 200, response.text[:200]
+        assert self._stored_detect(dispatcher) is True
+        assert app.frigate_config.cameras["front_door"].detect.enabled is True
+
+    # report row 5 and the motion case: an ordinary owner save must succeed
+    # and keep the live-on value
+
+    def test_owner_fps_save_keeps_live_detect_on(self):
+        for name, config_path in self._config_variants().items():
+            with self.subTest(file_state=name):
+                app, dispatcher, response = self._run(
+                    config_path,
+                    {
+                        "config_data": {
+                            "cameras": {"front_door": {"detect": {"fps": 7}}}
+                        },
+                        "requires_restart": 0,
+                        "update_topic": "config/cameras/front_door/detect",
+                    },
+                    live=self._live_detect_on,
+                )
+                assert response.status_code == 200, response.text[:200]
+                assert self._stored_detect(dispatcher) is True
+                assert app.frigate_config.cameras["front_door"].detect.enabled is True
+
+    def test_owner_fps_save_while_live_detect_on_stays_on(self):
+        # the stored switch exists and detection is running; changing only
+        # fps must keep it that way (this is the reviewer's row 5 run live)
+        config_path = self._config_variants()["no_value"]
+        app, _, response = self._run(
+            config_path,
+            {
+                "config_data": {"cameras": {"front_door": {"detect": {"fps": 7}}}},
+                "requires_restart": 0,
+                "update_topic": "config/cameras/front_door/detect",
+            },
+            live=self._live_detect_on,
+        )
+        assert response.status_code == 200, response.text[:200]
+        assert app.frigate_config.cameras["front_door"].detect.enabled is True
+
+    def test_owner_motion_threshold_save_keeps_live_motion_on(self):
+        self.minimal_config["cameras"]["front_door"]["motion"] = {"enabled": False}
+        config_path = self._write_config_file()
+        app, _, response = self._run(
+            config_path,
+            {
+                "config_data": {
+                    "cameras": {"front_door": {"motion": {"threshold": 30}}}
+                },
+                "requires_restart": 0,
+                "update_topic": "config/cameras/front_door/motion",
+            },
+            live=lambda d: d._on_motion_command("front_door", "ON"),
+        )
+        assert response.status_code == 200, response.text[:200]
+        assert app.frigate_config.cameras["front_door"].motion.enabled is True
+
+    # behaviour that must not change
+
+    def test_owner_may_turn_detect_on(self):
+        config_path = self._config_variants()["no_value"]
+        app, _, response = self._run(
+            config_path,
+            {
+                "config_data": {
+                    "cameras": {"front_door": {"detect": {"enabled": True}}}
+                },
+                "requires_restart": 0,
+                "update_topic": "config/cameras/front_door/detect",
+            },
+        )
+        assert response.status_code == 200, response.text[:200]
+        assert app.frigate_config.cameras["front_door"].detect.enabled is True
+
+    def test_admin_may_cancel_live_detect(self):
+        self.minimal_config["cameras"]["front_door"]["detect"]["enabled"] = False
+        config_path = self._write_config_file()
+        app, dispatcher, response = self._run(
+            config_path,
+            {
+                "config_data": {
+                    "cameras": {"front_door": {"detect": {"enabled": False}}}
+                },
+                "requires_restart": 0,
+                "update_topic": "config/cameras/front_door/detect",
+            },
+            headers={"remote-user": "admin", "remote-role": "admin"},
+            live=self._live_detect_on,
+        )
+        assert response.status_code == 200, response.text[:200]
+        assert app.frigate_config.cameras["front_door"].detect.enabled is False
+        assert self._stored_detect(dispatcher) is None

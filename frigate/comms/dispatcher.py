@@ -594,6 +594,14 @@ class Dispatcher:
         """
         self._runtime_state.clear_for_yaml_keys(dotted_keys)
 
+    def stored_runtime_overrides(self) -> dict[str, dict[str, bool]]:
+        """The persisted toggle overrides, for permission checks before a write.
+
+        Used by the owner config guard to judge a save against the switches
+        that would be replayed after a restart, not just the YAML file.
+        """
+        return self._runtime_state.load()
+
     def clear_runtime_state(self) -> None:
         """Wipe every stored runtime override.
 

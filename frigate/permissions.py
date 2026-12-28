@@ -17,6 +17,7 @@ import ipaddress
 import re
 import socket
 import urllib.parse
+from collections.abc import Iterable, Mapping
 from functools import cache
 from typing import TYPE_CHECKING
 
@@ -476,6 +477,95 @@ def owner_detect_motion_transition_violation(
                 old_value = _profile_final_enabled(old_camera, profile, section)
                 new_value = _profile_final_enabled(new_camera, profile, section)
                 if old_value and not new_value:
+                    return (
+                        f"Turning {section} off in profile '{profile}' of "
+                        f"camera '{camera}' requires the admin role"
+                    )
+
+    return None
+
+
+def _profile_defers_to_camera(
+    camera: CameraConfig, profile_name: str, section: str
+) -> bool:
+    """Whether the profile leaves the section's enabled value to the camera."""
+    profile = camera.profiles.get(profile_name)
+    if profile is None:
+        return True
+    section_config = getattr(profile, section, None)
+    if section_config is None:
+        return True
+    return "enabled" not in section_config.model_fields_set
+
+
+def owner_runtime_detect_motion_violation(
+    running_config: FrigateConfig | None,
+    new_config: FrigateConfig | None,
+    rewritten_yaml_keys: Iterable[str],
+    stored_runtime_state: Mapping[str, Mapping[str, bool]],
+    swap_applies_now: bool,
+) -> str | None:
+    """Refuse when a save takes detect or motion from on to off in effect.
+
+    The file comparison alone is not enough: an admin can have turned
+    detection on with the live switch, which lives in the running config and,
+    for detect, in the persisted runtime state that is replayed after a
+    restart. The "before" side is therefore the running value, and the
+    "after" side is what will really be in effect:
+
+    - an explicit rewrite of the enabled key is judged by the new file value
+      alone (turning it off is refused here, turning it on applies);
+    - otherwise a stored detect switch survives the save and still applies,
+      and when the running config is swapped now a live-on value is kept, so
+      both count as still on.
+
+    Global sections and profiles are judged with the same adjustment; a
+    profile that does not set enabled itself follows the camera's effective
+    value. When a final value cannot be worked out, the change is refused.
+    """
+    if running_config is None or new_config is None:
+        return (
+            "The resulting configuration could not be evaluated; "
+            "only admins may save this change"
+        )
+
+    rewritten = set(rewritten_yaml_keys)
+
+    for section in ("detect", "motion"):
+        old_global = getattr(running_config, section, None)
+        new_global = getattr(new_config, section, None)
+        old_value = old_global.enabled if old_global is not None else None
+        new_value = new_global.enabled if new_global is not None else None
+        if old_value and new_value is False:
+            return f"Turning {section} off requires the admin role"
+
+        for camera in set(running_config.cameras) & set(new_config.cameras):
+            old_camera = running_config.cameras[camera]
+            new_camera = new_config.cameras[camera]
+
+            old_value = bool(getattr(old_camera, section).enabled)
+            new_value = bool(getattr(new_camera, section).enabled)
+            enabled_key = f"cameras.{camera}.{section}.enabled"
+            if enabled_key not in rewritten:
+                if section == "detect":
+                    stored = stored_runtime_state.get(camera, {}).get("detect")
+                    if stored is not None:
+                        new_value = bool(stored)
+                if swap_applies_now:
+                    # the swap keeps a live-on value, so judge that result
+                    new_value = new_value or old_value
+            if old_value and not new_value:
+                return (
+                    f"Turning {section} off for camera '{camera}' "
+                    "requires the admin role"
+                )
+
+            for profile in set(old_camera.profiles) | set(new_camera.profiles):
+                old_profile_value = _profile_final_enabled(old_camera, profile, section)
+                new_profile_value = _profile_final_enabled(new_camera, profile, section)
+                if _profile_defers_to_camera(new_camera, profile, section):
+                    new_profile_value = new_value
+                if old_profile_value and not new_profile_value:
                     return (
                         f"Turning {section} off in profile '{profile}' of "
                         f"camera '{camera}' requires the admin role"

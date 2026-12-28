@@ -367,7 +367,12 @@ def update_yaml_file_bulk(file_path: str, updates: dict[str, Any]):
     # Apply all updates
     for key_path_str, new_value in updates.items():
         key_path = index_aware_key_path(split_config_key_path(key_path_str))
-        data = update_yaml(data, key_path, new_value)
+        try:
+            data = update_yaml(data, key_path, new_value)
+        except (KeyError, IndexError, TypeError):
+            if new_value != "":
+                raise
+            # clearing a key the file does not have leaves it unset
 
     try:
         with open(file_path, "w") as f:
@@ -416,9 +421,10 @@ def update_yaml(data, key_path, new_value):
     last_key = key_path[-1]
     if new_value == "":
         if isinstance(last_key, tuple):
-            del temp[last_key[0]][last_key[1]]
-            clear_orphaned_comments(temp[last_key[0]], temp, last_key[0])
-        else:
+            if last_key[0] in temp and len(temp[last_key[0]]) > last_key[1]:
+                del temp[last_key[0]][last_key[1]]
+                clear_orphaned_comments(temp[last_key[0]], temp, last_key[0])
+        elif last_key in temp:
             del temp[last_key]
             clear_orphaned_comments(temp, parent, parent_key)
     else:
