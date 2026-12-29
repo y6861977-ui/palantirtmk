@@ -149,7 +149,7 @@
     },
     "value": {
       "label": "Täze baha",
-      "reset": "Arassalamak"
+      "reset": "Başdaky ýagdaý"
     }
   },
   "cameraSetting": {
@@ -691,10 +691,10 @@
       "toast": {
         "success": "Sazlamalar göçürildi: {{cameraName}}",
         "successWithRestart": "Sazlamalar göçürildi: {{cameraName}}. Üýtgeşmeleriň hemmesiniň güýje girmegi üçin Frigate-i täzeden işlediň.",
-        "successMulti_one": "Sazlamalar {{count}} kamera göçürildi",
-        "successMulti_other": "Sazlamalar {{count}} kamera göçürildi",
-        "successMultiWithRestart_one": "Sazlamalar {{count}} kamera göçürildi. Üýtgeşmeleriň hemmesiniň güýje girmegi üçin Frigate-i täzeden işlediň.",
-        "successMultiWithRestart_other": "Sazlamalar {{count}} kamera göçürildi. Üýtgeşmeleriň hemmesiniň güýje girmegi üçin Frigate-i täzeden işlediň.",
+        "successMulti_one": "Sazlamalar göçürildi: {{count}} kamera",
+        "successMulti_other": "Sazlamalar göçürildi: {{count}} kamera",
+        "successMultiWithRestart_one": "Sazlamalar göçürildi: {{count}} kamera. Üýtgeşmeleriň hemmesiniň güýje girmegi üçin Frigate-i täzeden işlediň.",
+        "successMultiWithRestart_other": "Sazlamalar göçürildi: {{count}} kamera. Üýtgeşmeleriň hemmesiniň güýje girmegi üçin Frigate-i täzeden işlediň.",
         "partialFailure": "Ulanylan bölüm: {{successCount}}. «{{failedSection}}» bölüminde ýalňyşlyk: {{errorMessage}}",
         "partialFailureMulti": "Göçürilen kamera: {{successCount}}. Göçürilmedik: {{failed}}: {{errorMessage}}",
         "newCameraPartialFailure": "{{cameraName}} kamerasy döredildi, ýöne käbir sazlamalar göçürilmedi: {{errorMessage}}",
@@ -1611,14 +1611,35 @@
       "auto": "Awtomatik",
       "autoDescription": "Frigate Nvidia ýa-da VAAPI enjamyny özi tapýar. Ýatda saklanandan soň bu ýerde tapylan sazlama görkezilýär, tapylmasa, «Öçük» ýazylýar. Beýleki enjamlar üçin taýýar sazlamany özüňiz saýlaň.",
       "disabled": "Öçük",
+      "sameAsFfmpeg": "FFmpeg-iň enjam tizleşdirmesi ýaly",
+      "sameAsRecord": "Ýazgynyň çykyş parametrleri ýaly",
       "useGlobalSetting": "Umumy sazlamadan almak",
       "selectPreset": "Taýýar sazlamany saýlaň",
-      "manualPlaceholder": "FFmpeg parametrlerini giriziň"
+      "manualPlaceholder": "FFmpeg parametrlerini giriziň",
+      "presetLabels": {
+        "preset-http-jpeg-generic": "HTTP JPEG (umumy)",
+        "preset-http-mjpeg-generic": "HTTP MJPEG (umumy)",
+        "preset-http-reolink": "HTTP, Reolink kameralary",
+        "preset-rtmp-generic": "RTMP (umumy)",
+        "preset-rtsp-generic": "RTSP (umumy)",
+        "preset-rtsp-restream": "RTSP, go2rtc gaýtadan ýaýlymy",
+        "preset-rtsp-restream-low-latency": "RTSP, go2rtc gaýtadan ýaýlymy (az gijikme)",
+        "preset-record-generic": "Ýazgy (umumy, sessiz)",
+        "preset-record-generic-audio-copy": "Ýazgy (umumy, ses üýtgedilmeýär)",
+        "preset-record-generic-audio-aac": "Ýazgy (umumy, ses AAC görnüşine öwrülýär)",
+        "preset-record-mjpeg": "Ýazgy, MJPEG kameralary",
+        "preset-record-jpeg": "Ýazgy, JPEG kameralary",
+        "preset-record-ubiquiti": "Ýazgy, Ubiquiti kameralary"
+      }
     },
     "cameraInputs": {
       "itemTitle": "Akym {{index}}",
       "sourceMode": {
+        "restream": "Gaýtadan ýaýlym (go2rtc)",
         "manual": "Akymyň salgysyny özüm girizmek",
+        "go2rtcStreamLabel": "go2rtc akymy",
+        "go2rtcStreamPlaceholder": "go2rtc akymyny saýlaň",
+        "noGo2rtcStreams": "Sazlanan go2rtc akymy ýok",
         "go2rtcStreamSearch": "Akym gözläň…",
         "availableStreams": "Elýeterli akymlar",
         "noMatchingStreams": "Gabat gelýän akym ýok"
@@ -1712,6 +1733,7 @@
     },
     "genaiRoles": {
       "options": {
+        "embeddings": "Embedding",
         "descriptions": "Beýanlar",
         "chat": "Söhbet",
         "transcribe": "Sesi tekste öwürmek"
@@ -1858,9 +1880,11 @@
   "go2rtcStreams": {
     "title": "go2rtc akymlary",
     "description": "Kamera akymlaryny paýlaýan go2rtc sazlamalaryny dolandyryň. Her akymyň ady we bir ýa-da birnäçe salgysy bolýar.",
+    "addStream": "Akym goşmak",
     "addStreamDesc": "Täze akymyň adyny giriziň. Kameranyň konfigurasiýasynda akym şu at bilen görkezilýär.",
     "addUrl": "Salgy goşmak",
     "sourceNumber": "Çeşme {{index}}",
+    "streamName": "Akymyň ady",
     "streamNamePlaceholder": "mysal üçin, front_door",
     "streamUrlPlaceholder": "mysal üçin, rtsp://user:pass@192.168.1.100/stream",
     "deleteStream": "Akymy pozmak",
@@ -1884,12 +1908,14 @@
       "videoH264": "H.264 görnüşine öwürmek",
       "videoH265": "H.265 görnüşine öwürmek",
       "videoExclude": "Aýyrmak",
+      "audioCopy": "Üýtgetmezden geçirmek",
       "audioAac": "AAC görnüşine öwürmek",
       "audioOpus": "Opus görnüşine öwürmek",
       "audioPcmu": "PCM μ-law görnüşine öwürmek",
       "audioPcma": "PCM A-law görnüşine öwürmek",
       "audioPcm": "PCM görnüşine öwürmek",
       "audioMp3": "MP3 görnüşine öwürmek",
+      "audioExclude": "Aýyrmak",
       "hardwareNone": "Enjam tizleşdirmesiz",
       "hardwareAuto": "Awtomatik (maslahat berilýär)",
       "addVideoCodec": "Wideo kodegini goşmak",
@@ -1972,8 +1998,8 @@
       "detectDisabled": "Obýekt anyklama öçük. Duýduryşlar we anyklamalar diňe obýekt anyklananda döreýär.",
       "detectRuntimeDisabled": "Obýekt anyklama konfigurasiýada açyk, ýöne häzir bu kamerada öçürilen. Duýduryşlar we anyklamalar diňe obýekt anyklananda döreýär. Ony kameranyň göni ýaýlym sahypasynda ýene açyň ýa-da işjeň profiliň öçürýändigini barlaň.",
       "allNonAlertDetections": "Duýduryş bolmadyk ähli hereketler anyklama hasaplanar.",
-      "genaiImageSourceRecordingsRecordDisabled": "Suratyň çeşmesi hökmünde «recordings» saýlanan, ýöne ýazgy öçük. Frigate deslapky görnüşiň suratlaryny ulanar.",
-      "genaiImageSourceRecordingsRecordRuntimeDisabled": "Suratyň çeşmesi hökmünde «recordings» saýlanan, ýöne ýazgy konfigurasiýada açyk bolsa-da, häzir bu kamerada öçürilen. Frigate deslapky görnüşiň suratlaryny ulanar."
+      "genaiImageSourceRecordingsRecordDisabled": "Suratyň çeşmesi hökmünde «recordings» saýlanan, ýöne ýazgy öçük. Frigate gysga wideolaryň kadrlaryny ulanar.",
+      "genaiImageSourceRecordingsRecordRuntimeDisabled": "Suratyň çeşmesi hökmünde «recordings» saýlanan, ýöne ýazgy konfigurasiýada açyk bolsa-da, häzir bu kamerada öçürilen. Frigate gysga wideolaryň kadrlaryny ulanar."
     },
     "live": {
       "noGo2rtcStream": "Bu kameranyň göni ýaýlymy ýönekeý pleýerde görkezilýär: kadr az we ses ýok. Bökdençsiz wideo we ses üçin bu kamera go2rtc akymyny goşuň."
