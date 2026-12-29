@@ -1126,6 +1126,13 @@ def create_user(
     if not re.match(r"^(?!\.+$)[A-Za-z0-9._]+$", body.username):
         return JSONResponse(content={"message": "Invalid username"}, status_code=400)
 
+    if len(body.username) > 100:
+        # usernames are display names in the action log, which cuts at 100
+        return JSONResponse(
+            content={"message": "Username must be at most 100 characters"},
+            status_code=400,
+        )
+
     if body.role not in config_roles:
         return JSONResponse(
             content={"message": f"Role must be one of: {', '.join(config_roles)}"},

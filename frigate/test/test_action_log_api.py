@@ -335,6 +335,32 @@ class TestAuthLogging(BaseTestHttp):
         self.assertIsNone(logouts[0]["actor"])
         self.assertEqual(logouts[0]["result"], "denied")
 
+    def test_user_name_length_is_limited(self) -> None:
+        # M4: without a limit, two names that differ after character 100
+        # become the same person in the log
+        self.app.config_publisher = Mock()
+
+        long_name = "a" * 101
+        response = self.client.post(
+            "/users",
+            json={
+                "username": long_name,
+                "password": "a very long passphrase",
+                "role": "viewer",
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+
+        ok = self.client.post(
+            "/users",
+            json={
+                "username": "a" * 100,
+                "password": "a very long passphrase",
+                "role": "viewer",
+            },
+        )
+        self.assertEqual(ok.status_code, 200)
+
     def test_passwords_and_unknown_names_are_not_in_the_log_file(self) -> None:
         self.login("admin", self.PASSWORD)
         self.login("admin", "wrong password")

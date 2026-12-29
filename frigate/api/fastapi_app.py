@@ -132,7 +132,7 @@ def create_fastapi_app(
             database.connect()
 
         response = await call_next(request)
-        action_log_middleware_hook(request, response.status_code)
+        await action_log_middleware_hook(request, response.status_code)
 
         # After request https://stackoverflow.com/a/75487519
         if not database.is_closed():

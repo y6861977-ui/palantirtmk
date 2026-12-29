@@ -288,9 +288,10 @@ def _get_grouping(request: Request) -> ViewGrouping:
     return grouping
 
 
-def _append_best_effort(request: Request, entry: NewActionLogEntry) -> None:
+async def _append_best_effort(request: Request, entry: NewActionLogEntry) -> None:
+    """Append without blocking the event loop; failures are logged."""
     try:
-        request.app.action_log.append(entry)
+        await request.app.action_log.append_async(entry)
     except ActionLogError as err:
         logger.error("Unable to write action log entry: %s", err)
 
@@ -325,7 +326,7 @@ async def action_log_dependency(request: Request) -> None:
         refusal = config_path_refusal(request, config_data)
         if refusal:
             # best effort: the attempt itself belongs in the log
-            _append_best_effort(
+            await _append_best_effort(
                 request,
                 _build_entry(request, spec, phase="single", result="denied"),
             )
@@ -339,7 +340,8 @@ async def action_log_dependency(request: Request) -> None:
     actor_kind, actor, role = actor_from_request(request)
 
     try:
-        request.app.action_log.append(
+        # append blocks on disk: never run it on the event loop
+        await request.app.action_log.append_async(
             _build_entry(
                 request,
                 spec,
@@ -356,7 +358,7 @@ async def action_log_dependency(request: Request) -> None:
                 list(request.query_params.keys()), config_data
             )
             for camera, fields in changed_cameras(paths).items():
-                _append_best_effort(
+                await _append_best_effort(
                     request,
                     NewActionLogEntry(
                         ts_ms=int(time.time() * 1000),
@@ -388,12 +390,13 @@ async def action_log_dependency(request: Request) -> None:
     setattr(request.state, PENDING_STATE_KEY, (spec, request_id))
 
 
-def action_log_middleware_hook(request: Request, status_code: int) -> None:
+async def action_log_middleware_hook(request: Request, status_code: int) -> None:
     """Write the action log entries for a finished request.
 
     Strict routes get their `finish` entry; mild catalogued routes get a
     grouped single entry; refused requests to routes with no entry get a
-    grouped access.denied entry.
+    grouped access.denied entry. Appends go through the thread pool: append
+    blocks on disk.
     """
     pending = getattr(request.state, PENDING_STATE_KEY, None)
 
@@ -404,7 +407,7 @@ def action_log_middleware_hook(request: Request, status_code: int) -> None:
         else:
             result = _result_for_status(spec.action, status_code)
         try:
-            request.app.action_log.append(
+            await request.app.action_log.append_async(
                 _build_entry(
                     request,
                     spec,
@@ -432,7 +435,7 @@ def action_log_middleware_hook(request: Request, status_code: int) -> None:
             action = "access.denied"
 
         try:
-            request.app.action_log.append(
+            await request.app.action_log.append_async(
                 _build_entry(
                     request, spec, phase="single", result=result, action=action
                 )
@@ -445,7 +448,7 @@ def action_log_middleware_hook(request: Request, status_code: int) -> None:
         spec = ActionSpec(action="access.denied", type=MILD)
         key = _group_key(request, spec.action, None)
         if _get_grouping(request).should_log(key):
-            _append_best_effort(
+            await _append_best_effort(
                 request,
                 _build_entry(request, spec, phase="single", result="denied"),
             )
