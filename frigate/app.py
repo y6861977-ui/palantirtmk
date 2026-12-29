@@ -282,7 +282,10 @@ class FrigateApp:
                     chown_to_runtime(db_file)
         except ActionLogError as err:
             logger.error("Unable to open the action log: %s", err)
-            self.action_log = ActionLogUnavailable()
+            self.action_log = ActionLogUnavailable(
+                reason=str(err),
+                db_path=default_action_log_db_path(),
+            )
 
     def _log_system_event(self, action: str) -> None:
         """Best-effort system start/stop entry (design section 1.3)."""
