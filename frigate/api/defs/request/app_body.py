@@ -46,6 +46,38 @@ class CameraSetBody(BaseModel):
     value: str = Field(..., description="The value to set for the feature")
 
 
+class FfprobeBody(BaseModel):
+    paths: str = Field(
+        default="",
+        description="Stream address, several separated by commas, or camera:<name>",
+    )
+    detailed: bool = False
+
+
+class FfprobeSnapshotBody(BaseModel):
+    url: str = Field(default="", description="Stream address")
+    timeout: int = 10
+
+
+class ReolinkDetectBody(BaseModel):
+    host: str = ""
+    username: str = ""
+    password: str = ""
+
+
+class OnvifProbeBody(BaseModel):
+    host: str | None = Field(default=None, description="Device host or IP address")
+    port: int = 80
+    username: str = ""
+    password: str = ""
+    test: bool = Field(default=False, description="Run ffprobe on the found streams")
+    auth_type: str = Field(default="basic", description="basic or digest")
+
+
+class Go2rtcStreamBody(BaseModel):
+    src: str = Field(default="", description="Stream source")
+
+
 class MediaSyncBody(BaseModel):
     dry_run: bool = Field(
         default=True, description="If True, only report orphans without deleting them"

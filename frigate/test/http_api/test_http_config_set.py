@@ -219,6 +219,60 @@ class TestConfigSetWildcardPropagation(BaseTestHttp):
         return f.name
 
     @patch("frigate.api.app.find_config_file")
+    def test_clearing_unset_value_succeeds_and_keeps_the_file(self, mock_find_config):
+        """Clearing a setting the file does not have changes nothing."""
+        config_path = self._write_config_file()
+        mock_find_config.return_value = config_path
+        with open(config_path) as f:
+            before = f.read()
+
+        try:
+            app, _ = self._create_app_with_publisher()
+            with AuthTestClient(app) as client:
+                for query in (
+                    "cameras.front_door.detect.max_disappeared=",
+                    "cameras.front_door.snapshots.quality=",
+                ):
+                    with self.subTest(query=query):
+                        resp = client.put(
+                            f"/config/set?{query}", json={"requires_restart": 0}
+                        )
+
+                        self.assertEqual(resp.status_code, 200)
+                        self.assertTrue(resp.json()["success"])
+                        with open(config_path) as f:
+                            self.assertEqual(f.read(), before)
+        finally:
+            os.unlink(config_path)
+
+    @patch("frigate.api.app.find_config_file")
+    def test_value_on_mistyped_path_is_refused(self, mock_find_config):
+        """A real value below a scalar or an unknown key is not saved."""
+        config_path = self._write_config_file()
+        mock_find_config.return_value = config_path
+        with open(config_path) as f:
+            before = f.read()
+
+        try:
+            app, _ = self._create_app_with_publisher()
+            with AuthTestClient(app) as client:
+                for query, status in (
+                    ("cameras.front_door.detect.fps.more=5", 500),
+                    ("cameras.front_door.detect.max_dissapeared=5", 400),
+                ):
+                    with self.subTest(query=query):
+                        resp = client.put(
+                            f"/config/set?{query}", json={"requires_restart": 0}
+                        )
+
+                        self.assertEqual(resp.status_code, status)
+                        self.assertFalse(resp.json()["success"])
+                        with open(config_path) as f:
+                            self.assertEqual(f.read(), before)
+        finally:
+            os.unlink(config_path)
+
+    @patch("frigate.api.app.find_config_file")
     def test_wildcard_detect_update_fans_out_to_all_cameras(self, mock_find_config):
         """config/cameras/*/detect fans out to all cameras."""
         config_path = self._write_config_file()
