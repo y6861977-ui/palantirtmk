@@ -9,6 +9,7 @@ import re
 import secrets
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -21,9 +22,11 @@ from peewee import DoesNotExist
 from slowapi import Limiter
 
 from frigate.action_log.api import (
-    get_failed_login_grouping,
     get_remote_addr,
     log_auth_event,
+    log_failed_login,
+    log_nameless_logout,
+    set_finish_details,
 )
 from frigate.api.defs.request.app_body import (
     AppPostLoginBody,
@@ -58,6 +61,39 @@ logger = logging.getLogger(__name__)
 # an expiration timestamp (float).
 FIRST_LOAD_TTL_SECONDS = 60 * 60 * 24 * 7  # 7 days
 _first_load_seen: dict[str, float] = {}
+
+
+# the checks made by the factories below, which need only the request
+_rights_checkers: set[Callable] = set()
+
+
+def _rights_checker(checker: Callable) -> Callable:
+    _rights_checkers.add(checker)
+    return checker
+
+
+async def check_route_rights(request: Request) -> None:
+    """Run the rights checks of the matched route before its handler.
+
+    The action log calls this ahead of everything else, so a caller without
+    rights is refused as such even while the log is unavailable. The route
+    runs the same checks again as its own dependencies.
+
+    Raises:
+        HTTPException: The caller may not use the route.
+    """
+    overrides = request.app.dependency_overrides
+
+    for dependency in request.scope["route"].dependencies:
+        check = dependency.dependency
+        if check in overrides:
+            continue
+        if check in _rights_checkers:
+            await check(request)
+        elif check is require_camera_access:
+            await require_camera_access(
+                request.path_params.get("camera_name"), request=request
+            )
 
 
 def require_admin_by_default():
@@ -194,6 +230,7 @@ def allow_public():
         @router.get("/public-endpoint", dependencies=[Depends(allow_public())])
     """
 
+    @_rights_checker
     async def public_checker(request: Request):
         return  # Always allow
 
@@ -217,6 +254,7 @@ def allow_any_authenticated():
         @router.get("/authenticated-endpoint", dependencies=[Depends(allow_any_authenticated())])
     """
 
+    @_rights_checker
     async def auth_checker(request: Request):
         # Ensure a remote-user has been set by the /auth endpoint
         username = request.headers.get("remote-user")
@@ -490,6 +528,7 @@ async def get_current_user(request: Request):
 
 
 def require_role(required_roles: list[str]):
+    @_rights_checker
     async def role_checker(request: Request):
         proxy_config: ProxyConfig = request.app.frigate_config.proxy
         config_roles = list(request.app.frigate_config.auth.roles.keys())
@@ -933,23 +972,7 @@ def logout(request: Request):
             username = None
 
     if username is None:
-        # no session: group these so a scanner cannot grow the log, the
-        # way failed logins are grouped
-        from frigate.action_log.api import get_view_grouping
-
-        ip = get_remote_addr(request)
-        key = ("logout", ip)
-        grouping = get_view_grouping(request)
-        if grouping.peek(key):
-            log_auth_event(
-                request.app.action_log,
-                action="auth.logout",
-                username=None,
-                role=None,
-                ip=ip,
-                result="denied",
-            )
-            grouping.commit(key)
+        log_nameless_logout(request.app, get_remote_addr(request))
     else:
         log_auth_event(
             request.app.action_log,
@@ -987,25 +1010,6 @@ def login(request: Request, body: AppPostLoginBody):
 
     remote_addr = get_remote_addr(request)
 
-    def log_failed_login(known: bool, reason: str, user: str | None = None) -> None:
-        # first failures are logged individually, then one summary with the
-        # count per address (design section 1.3); an unknown name is never
-        # stored, people sometimes type their password into the name field
-        grouping = get_failed_login_grouping(request)
-        for kind, count in grouping.record(remote_addr):
-            details = {"reason": reason}
-            if kind == "summary":
-                details["attempts"] = count
-            log_auth_event(
-                request.app.action_log,
-                action="auth.login_failed",
-                username=user if known else None,
-                role=None,
-                ip=remote_addr,
-                result="denied",
-                details=details,
-            )
-
     try:
         db_user: User = User.get_by_id(user)
     except DoesNotExist:
@@ -1015,7 +1019,7 @@ def login(request: Request, body: AppPostLoginBody):
         )
         logger.warning(f"Login failed for unknown user '{user}' from {remote_addr}")
         failed_logins.record(user, time.time())
-        log_failed_login(known=False, reason="unknown_user")
+        log_failed_login(request.app, remote_addr, None, "unknown_user")
         return JSONResponse(content={"message": "Login failed"}, status_code=401)
 
     password_hash = db_user.password_hash
@@ -1028,7 +1032,7 @@ def login(request: Request, body: AppPostLoginBody):
                 role,
             )
             failed_logins.record(user, time.time(), known=True)
-            log_failed_login(known=True, reason="role_not_allowed", user=user)
+            log_failed_login(request.app, remote_addr, user, "role_not_allowed")
             return JSONResponse(content={"message": "Login failed"}, status_code=401)
 
         expiration = int(time.time()) + JWT_SESSION_LENGTH
@@ -1061,7 +1065,7 @@ def login(request: Request, body: AppPostLoginBody):
         f"Login failed for user '{user}' (invalid password) from {remote_addr}"
     )
     failed_logins.record(user, time.time(), known=True)
-    log_failed_login(known=True, reason="invalid_password", user=user)
+    log_failed_login(request.app, remote_addr, user, "invalid_password")
     return JSONResponse(content={"message": "Login failed"}, status_code=401)
 
 
@@ -1270,6 +1274,10 @@ async def update_role(
             content={"message": f"Role must be one of: {', '.join(config_roles)}"},
             status_code=400,
         )
+
+    target = User.get_or_none(User.username == username)
+    if target is not None:
+        set_finish_details(request, {"old_role": target.role, "role": body.role})
 
     User.set_by_id(username, {User.role: body.role})
     refresh_user_session(request, username)

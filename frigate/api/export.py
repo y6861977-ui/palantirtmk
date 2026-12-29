@@ -21,7 +21,7 @@ from pathvalidate import sanitize_filename
 from peewee import DatabaseError, DoesNotExist, IntegrityError, fn
 from playhouse.shortcuts import model_to_dict
 
-from frigate.action_log.api import FINISH_DETAILS_STATE_KEY
+from frigate.action_log.api import camera_details, set_finish_details
 from frigate.api.auth import (
     allow_any_authenticated,
     get_allowed_cameras_for_filter,
@@ -1283,10 +1283,12 @@ def bulk_delete_exports(request: Request, body: ExportBulkDeleteBody):
 
     Export.delete().where(Export.id << body.ids).execute()
 
-    setattr(
-        request.state,
-        FINISH_DETAILS_STATE_KEY,
-        {"deleted": len(exports), "cameras": sorted({e.camera for e in exports})[:20]},
+    set_finish_details(
+        request,
+        {
+            "deleted": len(exports),
+            "cameras": camera_details(export.camera for export in exports),
+        },
     )
 
     return JSONResponse(
