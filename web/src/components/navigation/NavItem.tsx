@@ -62,14 +62,7 @@ export default function NavItem({
       }
     >
       <Icon className="size-5 shrink-0" aria-hidden />
-      <span
-        className={cn(
-          !labelled && "sr-only",
-          labelled && item.variant != "secondary" && "sr-only lg:not-sr-only",
-        )}
-      >
-        {t(item.title)}
-      </span>
+      <span className={cn(!labelled && "sr-only")}>{t(item.title)}</span>
     </NavLink>
   );
 
@@ -79,9 +72,7 @@ export default function NavItem({
 
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <span className="shrink-0">{link}</span>
-      </TooltipTrigger>
+      <TooltipTrigger asChild>{link}</TooltipTrigger>
       <TooltipPortal>
         <TooltipContent side="bottom">
           <p>{t(item.title)}</p>

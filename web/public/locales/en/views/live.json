@@ -251,18 +251,19 @@
     "list": "One camera in a row"
   },
   "cameraStatus": {
-    "working": "Working",
+    "working": "Receiving frames",
     "offline": "Not responding",
     "off": "Turned off",
-    "unknown": "Connecting"
+    "unknown": "No status data",
+    "stale": "Status out of date"
   },
   "summary": {
     "title": "Cameras",
-    "all_one": "{{count}} camera is working",
-    "all_other": "All {{count}} cameras are working",
-    "some_one": "{{count}} of {{total}} cameras is working",
-    "some_other": "{{count}} of {{total}} cameras are working",
-    "none": "No cameras are working",
+    "all_one": "Receiving frames from {{count}} camera",
+    "all_other": "Receiving frames from all {{count}} cameras",
+    "some_one": "Receiving frames from {{count}} of {{total}} cameras",
+    "some_other": "Receiving frames from {{count}} of {{total}} cameras",
+    "none": "No cameras are sending frames",
     "quoted": "“{{name}}”",
     "offline_one": "{{names}} is not responding",
     "offline_other": "Not responding: {{names}}",
@@ -278,6 +279,7 @@
       "admin": "If this does not help, open the system health page.",
       "health": "System health",
       "callAdmin": "If this does not help, contact your administrator."
-    }
+    },
+    "source": "Status of video capture on the server. Previews may update periodically or on activity."
   }
 }

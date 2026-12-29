@@ -84,9 +84,13 @@ import { useUserPersistedOverlayState } from "@/hooks/use-overlay-state";
 
 type CameraGroupSelectorProps = {
   className?: string;
+  onSelect?: () => void;
 };
 
-export function CameraGroupSelector({ className }: CameraGroupSelectorProps) {
+export function CameraGroupSelector({
+  className,
+  onSelect,
+}: CameraGroupSelectorProps) {
   const { t } = useTranslation(["components/camera"]);
   const { data: config } = useSWR<FrigateConfig>("config");
   const allowedCameras = useAllowedCameras();
@@ -130,7 +134,7 @@ export function CameraGroupSelector({ className }: CameraGroupSelectorProps) {
     cn(
       "h-11 max-w-60 shrink-0 gap-1.5 px-3 text-sm md:h-10 md:gap-2 md:px-4 md:text-base",
       active
-        ? "bg-selected text-selected-foreground hover:bg-selected/90"
+        ? "bg-accent font-semibold text-foreground ring-2 ring-inset ring-ring hover:bg-accent"
         : "bg-background_alt text-foreground ring-1 ring-inset ring-input hover:bg-muted",
     );
 
@@ -146,8 +150,10 @@ export function CameraGroupSelector({ className }: CameraGroupSelectorProps) {
           aria-pressed={group == "default"}
           size="sm"
           onClick={() => {
-            if (group) {
+            if (group && group !== "default") {
               setGroup("default", true);
+            } else {
+              onSelect?.();
             }
           }}
         >
@@ -162,7 +168,11 @@ export function CameraGroupSelector({ className }: CameraGroupSelectorProps) {
             title={name}
             size="sm"
             onClick={() => {
-              setGroup(name, group != "default");
+              if (group === name) {
+                onSelect?.();
+              } else {
+                setGroup(name, group != "default");
+              }
             }}
           >
             <IconRenderer
@@ -181,20 +191,23 @@ export function CameraGroupSelector({ className }: CameraGroupSelectorProps) {
 
     if (isAdmin) {
       buttons.push(
-        <Button
-          key="edit-groups"
-          variant="ghost"
-          className="h-11 shrink-0 gap-2 px-3 text-base text-foreground md:h-10"
-          aria-label={t("group.editGroups")}
-          title={t("group.editGroups")}
-          size="sm"
-          onClick={() => {
-            setAddGroup(true);
-          }}
-        >
-          <LuPencil className="size-5 shrink-0" aria-hidden />
-          {groups.length == 0 && t("group.label")}
-        </Button>,
+        <Tooltip key="edit-groups">
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              className="h-11 shrink-0 gap-2 px-3 text-base text-foreground md:h-10"
+              aria-label={t("group.editGroups")}
+              size="sm"
+              onClick={() => {
+                setAddGroup(true);
+              }}
+            >
+              <LuPencil className="size-5 shrink-0" aria-hidden />
+              {groups.length == 0 && t("group.label")}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>{t("group.editGroups")}</TooltipContent>
+        </Tooltip>,
       );
     }
 

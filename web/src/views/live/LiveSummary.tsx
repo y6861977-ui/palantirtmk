@@ -38,7 +38,11 @@ export default function LiveSummary({ cameras, statuses }: LiveSummaryProps) {
   );
 
   const title = useMemo(() => {
-    if (total === 0 || statuses.every((status) => status === "unknown")) {
+    if (
+      total === 0 ||
+      (working === 0 &&
+        statuses.some((status) => status === "unknown" || status === "stale"))
+    ) {
       return t("summary.title");
     }
     if (working === total) {
@@ -77,6 +81,11 @@ export default function LiveSummary({ cameras, statuses }: LiveSummaryProps) {
             </span>
           </Link>
         </Button>
+      )}
+      {total > 0 && (
+        <p className="w-full text-sm text-muted-foreground">
+          {t("summary.source")}
+        </p>
       )}
       {offline.length > 0 && (
         <div

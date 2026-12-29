@@ -232,7 +232,15 @@
     "cameraIsOffline": "{{camera}} не в сети",
     "detectIsVerySlow": "{{detect}} идёт очень медленно ({{speed}} мс)",
     "detectIsSlow": "{{detect}} идёт медленно ({{speed}} мс)",
-    "debugReplayActive": "Активна сессия отладочного повтора"
+    "debugReplayActive": "Активна сессия отладочного повтора",
+    "systemNotices_one": "{{count}} системное уведомление",
+    "systemNotices_few": "{{count}} системных уведомления",
+    "systemNotices_many": "{{count}} системных уведомлений",
+    "systemNotices_other": "Системные уведомления: {{count}}",
+    "statusMessages_one": "{{count}} сообщение о состоянии",
+    "statusMessages_few": "{{count}} сообщения о состоянии",
+    "statusMessages_many": "{{count}} сообщений о состоянии",
+    "statusMessages_other": "Сообщения о состоянии: {{count}}"
   },
   "enrichments": {
     "title": "Обогащение данных",

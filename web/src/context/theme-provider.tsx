@@ -55,7 +55,10 @@ const ThemeProviderContext = createContext<ThemeProviderState>(initialState);
 function updateThemeMetaTags(theme: ActiveTheme): void {
   const isDark = theme === "dark";
   const metaDefinitions = [
-    { name: "theme-color", content: isDark ? "#080c0b" : "#eef2f1" },
+    {
+      name: "theme-color",
+      content: getComputedStyle(document.body).backgroundColor,
+    },
     {
       name: "apple-mobile-web-app-status-bar-style",
       content: isDark ? "black" : "default",
@@ -134,14 +137,10 @@ export function ThemeProvider({
 
     root.classList.add(theme, colorScheme);
 
-    updateThemeMetaTags(systemTheme ?? (theme === "system" ? "light" : theme));
-
     if (systemTheme) {
       root.classList.add(systemTheme);
-      return;
     }
-
-    root.classList.add(theme);
+    updateThemeMetaTags(systemTheme ?? (theme === "system" ? "light" : theme));
   }, [theme, colorScheme, systemTheme]);
 
   const value = {

@@ -417,6 +417,9 @@ export default function LivePlayer({
       aria-label={
         onClick ? t("openCamera", { cameraName: cameraName }) : undefined
       }
+      aria-describedby={
+        captioned ? `camera-caption-${cameraConfig.name}` : undefined
+      }
       onClick={onClick}
       onKeyDown={(e) => {
         if (
@@ -537,8 +540,8 @@ export default function LivePlayer({
 
       {offline && inDashboard && (
         <>
-          <div className="absolute inset-0 bg-black/60" />
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-3 text-center font-medium text-white">
+          <div className="absolute inset-0 bg-video-overlay/60" />
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-3 text-center font-medium text-video-foreground">
             <TbExclamationCircle
               className={isCompact ? "size-6" : "size-9"}
               aria-hidden

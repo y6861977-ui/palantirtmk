@@ -54,7 +54,6 @@ import {
 } from "@/types/live";
 import { FaCompress, FaExpand } from "react-icons/fa";
 import useCameraLiveMode from "@/hooks/use-camera-live-mode";
-import { useResizeObserver } from "@/hooks/resize-observer";
 import LiveContextMenu from "@/components/menu/LiveContextMenu";
 import { useStreamingSettings } from "@/context/streaming-settings-provider";
 import { useTranslation } from "react-i18next";
@@ -86,9 +85,9 @@ function fitToScreen(
   const rows = tileCount > 2 ? 2 : 1;
   const columns = tileCount > 1 ? 2 : 1;
   // top bar, summary, camera groups and status bar
-  const reserved = fullscreen ? 2 : 17;
+  const reserved = fullscreen ? 5 : 17;
   return {
-    maxWidth: `max(${columns * 26}rem, calc((100dvh - ${reserved}rem - ${rows * 4}rem) / ${rows} * 16 / 9 * ${columns}))`,
+    maxWidth: `min(100%, calc((100dvh - ${reserved}rem - ${rows * 4}rem) / ${rows} * 16 / 9 * ${columns}))`,
   };
 }
 
@@ -204,16 +203,6 @@ export default function LiveDashboardView({
   }, [allEvents]);
 
   // camera live views
-
-  const [{ height: containerHeight }] = useResizeObserver(containerRef);
-
-  const hasScrollbar = useMemo(() => {
-    if (containerHeight && containerRef.current) {
-      return (
-        containerRef.current.offsetHeight < containerRef.current.scrollHeight
-      );
-    }
-  }, [containerRef, containerHeight]);
 
   const [windowVisible, setWindowVisible] = useState(true);
   const visibilityListener = useCallback(() => {
@@ -461,7 +450,6 @@ export default function LiveDashboardView({
       <div
         className={cn(
           fullscreen ? "p-2" : "flex flex-col gap-3 px-4 pb-6 pt-4 xl:px-8",
-          isDesktop && !fullscreen && "pb-14",
         )}
       >
         {!fullscreen && (
@@ -497,6 +485,34 @@ export default function LiveDashboardView({
                   </Button>
                 </div>
               )}
+              {isDesktop && plainGrid && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      size="icon"
+                      variant="outline"
+                      className="size-11 shrink-0"
+                      aria-label={
+                        fullscreen
+                          ? t("button.exitFullscreen", { ns: "common" })
+                          : t("button.fullscreen", { ns: "common" })
+                      }
+                      onClick={toggleFullscreen}
+                    >
+                      {fullscreen ? (
+                        <FaCompress className="size-5" aria-hidden />
+                      ) : (
+                        <FaExpand className="size-5" aria-hidden />
+                      )}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {fullscreen
+                      ? t("button.exitFullscreen", { ns: "common" })
+                      : t("button.fullscreen", { ns: "common" })}
+                  </TooltipContent>
+                </Tooltip>
+              )}
               {!plainGrid && isTablet && (
                 <Button
                   className={cn(
@@ -522,6 +538,39 @@ export default function LiveDashboardView({
               )}
             </div>
           </>
+        )}
+
+        {fullscreen && (
+          <div className="mb-2 flex justify-end">
+            {isDesktop && plainGrid && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="icon"
+                    variant="outline"
+                    className="size-11 shrink-0"
+                    aria-label={
+                      fullscreen
+                        ? t("button.exitFullscreen", { ns: "common" })
+                        : t("button.fullscreen", { ns: "common" })
+                    }
+                    onClick={toggleFullscreen}
+                  >
+                    {fullscreen ? (
+                      <FaCompress className="size-5" aria-hidden />
+                    ) : (
+                      <FaExpand className="size-5" aria-hidden />
+                    )}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {fullscreen
+                    ? t("button.exitFullscreen", { ns: "common" })
+                    : t("button.fullscreen", { ns: "common" })}
+                </TooltipContent>
+              </Tooltip>
+            )}
+          </div>
         )}
 
         {cameras.length == 0 && !includeBirdseye ? (
@@ -554,7 +603,7 @@ export default function LiveDashboardView({
                   className={cn(
                     "mt-1 grid grid-cols-1 gap-x-3 gap-y-5 md:gap-x-6",
                     isGrid && gridColumns(tileCount),
-                    fullscreen && "mx-auto",
+                    "mx-auto w-full",
                   )}
                   style={
                     isDesktop ? fitToScreen(tileCount, fullscreen) : undefined
@@ -701,43 +750,6 @@ export default function LiveDashboardView({
                     );
                   })}
                 </div>
-                {isDesktop && (
-                  <div
-                    className={cn(
-                      "fixed",
-                      isDesktop && "bottom-12 lg:bottom-9",
-                      isMobile && "bottom-12 lg:bottom-16",
-                      hasScrollbar && isDesktop ? "right-6" : "right-3",
-                      "z-50 flex flex-row gap-2",
-                    )}
-                  >
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <button
-                          type="button"
-                          aria-label={
-                            fullscreen
-                              ? t("button.exitFullscreen", { ns: "common" })
-                              : t("button.fullscreen", { ns: "common" })
-                          }
-                          className="cursor-pointer rounded-lg bg-secondary text-secondary-foreground opacity-80 transition-all duration-300 hover:bg-muted hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                          onClick={toggleFullscreen}
-                        >
-                          {fullscreen ? (
-                            <FaCompress className="size-5 md:m-[6px]" />
-                          ) : (
-                            <FaExpand className="size-5 md:m-[6px]" />
-                          )}
-                        </button>
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        {fullscreen
-                          ? t("button.exitFullscreen", { ns: "common" })
-                          : t("button.fullscreen", { ns: "common" })}
-                      </TooltipContent>
-                    </Tooltip>
-                  </div>
-                )}
               </>
             ) : (
               <DraggableGridLayout

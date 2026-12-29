@@ -1,5 +1,7 @@
 @layer base {
   :root {
+    --video-overlay: 0 0% 0%;
+    --video-foreground: 0 0% 100%;
     --background: hsl(165, 13%, 94%);
     --background: 165 13% 94%;
 

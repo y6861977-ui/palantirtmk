@@ -87,6 +87,9 @@ export const BASE_STATS = {
 export function statsFactory(
   overrides?: DeepPartial<typeof BASE_STATS>,
 ): typeof BASE_STATS {
-  if (!overrides) return BASE_STATS;
-  return deepMerge(BASE_STATS, overrides) as typeof BASE_STATS;
+  const current = {
+    ...BASE_STATS,
+    service: { ...BASE_STATS.service, last_updated: Date.now() / 1000 },
+  };
+  return deepMerge(current, overrides ?? {}) as typeof BASE_STATS;
 }

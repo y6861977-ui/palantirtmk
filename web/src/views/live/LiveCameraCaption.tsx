@@ -5,7 +5,7 @@ import { CameraConfig } from "@/types/frigateConfig";
 import { useTranslation } from "react-i18next";
 import {
   LuCircleCheck,
-  LuLoaderCircle,
+  LuCircleHelp,
   LuTriangleAlert,
   LuVideoOff,
 } from "react-icons/lu";
@@ -14,7 +14,8 @@ const STATUS = {
   working: { Icon: LuCircleCheck, className: "text-success" },
   offline: { Icon: LuTriangleAlert, className: "font-medium text-danger" },
   off: { Icon: LuVideoOff, className: "text-muted-foreground" },
-  unknown: { Icon: LuLoaderCircle, className: "text-muted-foreground" },
+  unknown: { Icon: LuCircleHelp, className: "text-muted-foreground" },
+  stale: { Icon: LuCircleHelp, className: "text-muted-foreground" },
 } as const;
 
 type LiveCameraCaptionProps = {
@@ -40,11 +41,12 @@ export default function LiveCameraCaption({
   // a click here only makes the pointer target bigger.
   return (
     <div
+      id={`camera-caption-${camera.name}`}
       data-testid={`camera-caption-${camera.name}`}
       data-status={status}
       className={cn(
         "flex cursor-pointer justify-between px-0.5",
-        compact ? "flex-col gap-0.5" : "items-start gap-3",
+        compact ? "flex-col gap-0.5" : "flex-wrap items-start gap-x-3 gap-y-1",
       )}
       onClick={onClick}
     >

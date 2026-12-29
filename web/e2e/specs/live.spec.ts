@@ -324,12 +324,12 @@ test.describe("Live summary and captions @high @mobile", () => {
     await frigateApp.goto("/");
     await expect(
       frigateApp.page.getByRole("heading", {
-        name: "All 3 cameras are working",
+        name: "Receiving frames from all 3 cameras",
       }),
     ).toBeVisible({ timeout: 10_000 });
     await expect(
       frigateApp.page.getByTestId("camera-caption-front_door"),
-    ).toHaveText("Front DoorWorking");
+    ).toHaveText("Front DoorReceiving frames");
     await expect(
       frigateApp.page.getByRole("button", { name: "What to check" }),
     ).toHaveCount(0);
@@ -342,7 +342,7 @@ test.describe("Live summary and captions @high @mobile", () => {
     await frigateApp.goto("/");
     const summary = frigateApp.page.getByTestId("live-summary");
     await expect(summary.getByRole("heading")).toHaveText(
-      "2 of 3 cameras are working",
+      "Receiving frames from 2 of 3 cameras",
       { timeout: 10_000 },
     );
     await expect(summary).toContainText("“Garage” is not responding");
@@ -368,7 +368,7 @@ test.describe("Live summary and captions @high @mobile", () => {
     await expect(caption).toHaveText("GarageTurned off");
     const summary = frigateApp.page.getByTestId("live-summary");
     await expect(summary.getByRole("heading")).toHaveText(
-      "2 of 3 cameras are working",
+      "Receiving frames from 2 of 3 cameras",
     );
     await expect(summary).not.toContainText("not responding");
   });
@@ -408,7 +408,7 @@ test.describe("Live summary and captions @high @mobile", () => {
     await frigateApp.goto("/");
     const summary = frigateApp.page.getByTestId("live-summary");
     await expect(summary.getByRole("heading")).toHaveText(
-      "1 camera is working",
+      "Receiving frames from 1 camera",
       { timeout: 10_000 },
     );
     await expect(summary).not.toContainText("Garage");
