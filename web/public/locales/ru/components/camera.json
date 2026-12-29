@@ -38,7 +38,7 @@
           }
         },
         "streamMethod": {
-          "label": "Метод стриминга",
+          "label": "Способ потоковой передачи",
           "method": {
             "noStreaming": {
               "label": "Нет потока",
