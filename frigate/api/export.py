@@ -21,8 +21,11 @@ from pathvalidate import sanitize_filename
 from peewee import DatabaseError, DoesNotExist, IntegrityError, fn
 from playhouse.shortcuts import model_to_dict
 
-from frigate.action_log.api import FINISH_DETAILS_STATE_KEY
-from frigate.action_log.media_auth import log_api_download
+from frigate.action_log.api import (
+    IDS_IN_DETAILS_LIMIT,
+    camera_details,
+    set_finish_details,
+)
 from frigate.api.auth import (
     allow_any_authenticated,
     get_allowed_cameras_for_filter,
@@ -565,7 +568,7 @@ def _content_disposition(filename: str, ascii_fallback: str) -> str:
     summary="Download export case as zip",
     description="Streams a zip archive containing every completed export's mp4 for the given case.",
 )
-async def download_export_case(
+def download_export_case(
     request: Request,
     case_id: str,
     allowed_cameras: list[str] = Depends(get_allowed_cameras_for_filter),
@@ -594,15 +597,18 @@ async def download_export_case(
             status_code=404,
         )
 
+    set_finish_details(
+        request,
+        {
+            "exports": [export.id for export in exports[:IDS_IN_DETAILS_LIMIT]],
+            "total": len(exports),
+            "cameras": camera_details(export.camera for export in exports),
+        },
+    )
+
     archive_base = sanitize_filename(case.name) if case.name else ""
     if not archive_base:
         archive_base = case_id
-
-    # the download leaves the system: record it before the first byte, and
-    # refuse when the entry cannot be stored
-    refused = await log_api_download(request, "download.case", object_id=case_id)
-    if refused is not None:
-        return refused
 
     return StreamingResponse(
         _stream_case_archive(exports, request.app.frigate_config.ui.timezone),
@@ -1290,10 +1296,12 @@ def bulk_delete_exports(request: Request, body: ExportBulkDeleteBody):
 
     Export.delete().where(Export.id << body.ids).execute()
 
-    setattr(
-        request.state,
-        FINISH_DETAILS_STATE_KEY,
-        {"deleted": len(exports), "cameras": sorted({e.camera for e in exports})[:20]},
+    set_finish_details(
+        request,
+        {
+            "deleted": len(exports),
+            "cameras": camera_details(export.camera for export in exports),
+        },
     )
 
     return JSONResponse(

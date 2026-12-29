@@ -19,25 +19,44 @@ STRICT = "strict"  # С: not logged, not executed
 MILD = "mild"  # М: executed, the entry follows
 
 # route is logged by a dedicated handler instead of the generic dependency:
-# "auth" (login/logout and the /auth download check live in frigate/api/auth.py),
-# "handler" (download clips and case ZIP, logged in their media handlers),
+# "auth" (login/logout live in frigate/api/auth.py),
+# "nginx" (files nginx serves, logged in frigate/action_log/media_auth.py),
 # "part5" (chat, VLM monitoring, WebSocket, MQTT)
 SPECIAL_AUTH = "auth"
-SPECIAL_HANDLER = "handler"
+SPECIAL_NGINX = "nginx"
 SPECIAL_PART5 = "part5"
+
+# records that know the camera of an id, see ActionSpec.camera_from
+FROM_EVENT = "event"
+FROM_REVIEW = "review"
+FROM_EXPORT = "export"
 
 
 @dataclass(frozen=True)
 class ActionSpec:
     """How one route is logged.
 
+    The log takes only what is listed here from a request. The body is read
+    only when `body_fields`, `body_ids`, or `body_items` is set, which must
+    never be the case for a file upload: its body can be read only once.
+    Never list a field that can hold a password, a stream address, or free
+    text (design section 1.5).
+
     Attributes:
         action: Event code from design section 1.2.
         type: STRICT or MILD.
         methods: HTTP methods the spec applies to.
-        camera_param: Path parameter holding the camera name, if any.
+        camera_param: Path or query parameter holding the camera name, if any.
+        camera_from: Record that knows the camera of `object_param`, when the
+            request itself does not name it.
         object_param: Path parameter for object_id (event, export, user...).
         range_params: Path parameters (start, end) of a video range.
+        path_details: Further path parameters for the details.
+        query_details: Query parameters for the details.
+        body_fields: Fields of the JSON body for the details.
+        body_ids: Field of the JSON body with a list of ids.
+        body_items: Field of the JSON body with a list of items that each
+            name a camera; the count and the cameras are stored.
         special: None, or where the entry is written instead.
     """
 
@@ -45,9 +64,20 @@ class ActionSpec:
     type: str = MILD
     methods: frozenset = field(default_factory=lambda: frozenset({"GET"}))
     camera_param: str | None = None
+    camera_from: str | None = None
     object_param: str | None = None
     range_params: tuple[str, str] | None = None
+    path_details: tuple[str, ...] = ()
+    query_details: tuple[str, ...] = ()
+    body_fields: tuple[str, ...] = ()
+    body_ids: str | None = None
+    body_items: str | None = None
     special: str | None = None
+
+    @property
+    def reads_body(self) -> bool:
+        """Whether the JSON body holds something for the log."""
+        return bool(self.body_fields or self.body_ids or self.body_items)
 
 
 def _specs(*entries: tuple[str, ActionSpec]) -> dict[tuple[str, str], ActionSpec]:
@@ -69,8 +99,7 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
     # sign-in and sign-out are written inside the auth handlers
     ("/login", ActionSpec("auth.login", methods=POST, special=SPECIAL_AUTH)),
     ("/logout", ActionSpec("auth.logout", methods=GET, special=SPECIAL_AUTH)),
-    # the nginx auth subrequest is logged with downloads in part 3
-    ("/auth", ActionSpec("access.check", methods=GET, special=SPECIAL_AUTH)),
+    ("/auth", ActionSpec("access.check", methods=GET, special=SPECIAL_NGINX)),
     # chat and VLM monitoring arrive with part 5
     ("/chat/tools", ActionSpec("chat.tools", methods=GET, special=SPECIAL_PART5)),
     (
@@ -108,23 +137,23 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
     ),
     (
         "/events/{event_id}/snapshot.jpg",
-        ActionSpec("view.images", object_param="event_id"),
+        ActionSpec("view.images", object_param="event_id", camera_from=FROM_EVENT),
     ),
     (
         "/events/{event_id}/snapshot-clean.webp",
-        ActionSpec("view.images", object_param="event_id"),
+        ActionSpec("view.images", object_param="event_id", camera_from=FROM_EVENT),
     ),
     (
         "/events/{event_id}/thumbnail.{extension}",
-        ActionSpec("view.images", object_param="event_id"),
+        ActionSpec("view.images", object_param="event_id", camera_from=FROM_EVENT),
     ),
     (
         "/events/{event_id}/preview.gif",
-        ActionSpec("view.images", object_param="event_id"),
+        ActionSpec("view.images", object_param="event_id", camera_from=FROM_EVENT),
     ),
     (
         "/review/{event_id}/preview",
-        ActionSpec("view.images", object_param="event_id"),
+        ActionSpec("view.images", object_param="event_id", camera_from=FROM_REVIEW),
     ),
     (
         "/preview/{camera_name}/start/{start_ts}/end/{end_ts}",
@@ -140,7 +169,10 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
         "/preview/{year_month}/{day}/{hour}/{camera_name}/{tz_name}",
         ActionSpec("view.images", camera_param="camera_name"),
     ),
-    ("/vod/event/{event_id}", ActionSpec("view.archive", object_param="event_id")),
+    (
+        "/vod/event/{event_id}",
+        ActionSpec("view.archive", object_param="event_id", camera_from=FROM_EVENT),
+    ),
     (
         "/vod/clip/{camera_name}/start/{start_ts}/end/{end_ts}",
         ActionSpec(
@@ -176,7 +208,7 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
     (
         "/review/{review_id}/clip.mp4",
         ActionSpec(
-            "download.clip", STRICT, object_param="review_id", special=SPECIAL_HANDLER
+            "download.clip", STRICT, object_param="review_id", camera_from=FROM_REVIEW
         ),
     ),
     (
@@ -213,7 +245,7 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
     (
         "/events/{event_id}/clip.mp4",
         ActionSpec(
-            "download.clip", STRICT, object_param="event_id", special=SPECIAL_HANDLER
+            "download.clip", STRICT, object_param="event_id", camera_from=FROM_EVENT
         ),
     ),
     (
@@ -223,24 +255,17 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
             STRICT,
             camera_param="camera_name",
             range_params=("start_ts", "end_ts"),
-            special=SPECIAL_HANDLER,
         ),
     ),
     (
         "/{camera_name}/{label}/clip.mp4",
         ActionSpec(
-            "download.clip",
-            STRICT,
-            camera_param="camera_name",
-            object_param="label",
-            special=SPECIAL_HANDLER,
+            "download.clip", STRICT, camera_param="camera_name", object_param="label"
         ),
     ),
     (
         "/cases/{case_id}/download",
-        ActionSpec(
-            "download.case", STRICT, object_param="case_id", special=SPECIAL_HANDLER
-        ),
+        ActionSpec("download.case", STRICT, object_param="case_id"),
     ),
     # exports and deletions
     (
@@ -263,16 +288,37 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
             range_params=("start_time", "end_time"),
         ),
     ),
-    ("/exports/batch", ActionSpec("export.create", STRICT, methods=POST)),
+    (
+        "/exports/batch",
+        ActionSpec("export.create", STRICT, methods=POST, body_items="items"),
+    ),
     (
         "/exports/delete",
-        ActionSpec("export.delete", STRICT, methods=POST),
+        ActionSpec("export.delete", STRICT, methods=POST, body_ids="ids"),
     ),
-    ("/exports/reassign", ActionSpec("other.change", STRICT, methods=POST)),
-    ("/events/", ActionSpec("event.delete", STRICT, methods=DELETE)),
+    (
+        "/exports/reassign",
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=POST,
+            body_fields=("export_case_id",),
+            body_ids="ids",
+        ),
+    ),
+    (
+        "/events/",
+        ActionSpec("event.delete", STRICT, methods=DELETE, body_ids="event_ids"),
+    ),
     (
         "/events/{event_id}",
-        ActionSpec("event.delete", STRICT, methods=DELETE, object_param="event_id"),
+        ActionSpec(
+            "event.delete",
+            STRICT,
+            methods=DELETE,
+            object_param="event_id",
+            camera_from=FROM_EVENT,
+        ),
     ),
     (
         "/cases/{case_id}",
@@ -281,11 +327,26 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
     (
         "/recordings/start/{start}/end/{end}",
         ActionSpec(
-            "video.delete", STRICT, methods=DELETE, range_params=("start", "end")
+            "video.delete",
+            STRICT,
+            methods=DELETE,
+            range_params=("start", "end"),
+            query_details=("cameras", "keep"),
         ),
     ),
-    ("/reviews/delete", ActionSpec("video.delete", STRICT, methods=POST)),
-    ("/media/sync", ActionSpec("media.sync", STRICT, methods=POST)),
+    (
+        "/reviews/delete",
+        ActionSpec("video.delete", STRICT, methods=POST, body_ids="ids"),
+    ),
+    (
+        "/media/sync",
+        ActionSpec(
+            "media.sync",
+            STRICT,
+            methods=POST,
+            body_fields=("dry_run", "force", "media_types"),
+        ),
+    ),
     # camera probes, GET on this branch and POST on PR 18
     ("/ffprobe", ActionSpec("camera.probe", methods=GET_POST)),
     ("/ffprobe/snapshot", ActionSpec("camera.probe", methods=POST)),
@@ -298,29 +359,65 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
     ("/config/raw", ActionSpec("config.read")),
     ("/config/raw_paths", ActionSpec("config.read")),
     ("/config/set", ActionSpec("config.change", STRICT, methods=PUT)),
-    ("/config/save", ActionSpec("config.change", STRICT, methods=POST)),
+    (
+        "/config/save",
+        ActionSpec(
+            "config.change", STRICT, methods=POST, query_details=("save_option",)
+        ),
+    ),
     # camera management
     (
         "/cameras/{camera_name}",
-        ActionSpec("camera.delete", STRICT, methods=DELETE, camera_param="camera_name"),
+        ActionSpec(
+            "camera.delete",
+            STRICT,
+            methods=DELETE,
+            camera_param="camera_name",
+            query_details=("delete_exports",),
+        ),
     ),
     (
         "/camera/{camera_name}/set/{feature}",
-        ActionSpec("camera.command", STRICT, methods=PUT, camera_param="camera_name"),
+        ActionSpec(
+            "camera.command",
+            STRICT,
+            methods=PUT,
+            camera_param="camera_name",
+            path_details=("feature",),
+            body_fields=("value",),
+        ),
     ),
     (
         "/camera/{camera_name}/set/{feature}/{sub_command}",
-        ActionSpec("camera.command", STRICT, methods=PUT, camera_param="camera_name"),
+        ActionSpec(
+            "camera.command",
+            STRICT,
+            methods=PUT,
+            camera_param="camera_name",
+            path_details=("feature", "sub_command"),
+            body_fields=("value",),
+        ),
     ),
     (
         "/{camera_name}/region_grid",
         ActionSpec("other.change", STRICT, methods=DELETE, camera_param="camera_name"),
     ),
     # user management; passwords are never logged
-    ("/users", ActionSpec("user.create", STRICT, methods=POST)),
+    (
+        "/users",
+        ActionSpec(
+            "user.create", STRICT, methods=POST, body_fields=("username", "role")
+        ),
+    ),
     (
         "/users/{username}/role",
-        ActionSpec("user.role", STRICT, methods=PUT, object_param="username"),
+        ActionSpec(
+            "user.role",
+            STRICT,
+            methods=PUT,
+            object_param="username",
+            body_fields=("role",),
+        ),
     ),
     (
         "/users/{username}/password",
@@ -331,16 +428,30 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
         ActionSpec("user.delete", STRICT, methods=DELETE, object_param="username"),
     ),
     # everything else that changes state, per the design default rule
-    ("/audio/transcribe", ActionSpec("other.change", STRICT, methods=PUT)),
-    ("/cases", ActionSpec("other.change", STRICT, methods=POST)),
-    ("/cases/{case_id}", ActionSpec("other.change", STRICT, methods=PATCH)),
+    (
+        "/audio/transcribe",
+        ActionSpec("other.change", STRICT, methods=PUT, body_fields=("event_id",)),
+    ),
+    ("/cases", ActionSpec("other.change", STRICT, methods=POST, body_fields=("name",))),
+    (
+        "/cases/{case_id}",
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=PATCH,
+            object_param="case_id",
+            body_fields=("name",),
+        ),
+    ),
     (
         "/classification/generate_examples/object",
-        ActionSpec("other.change", STRICT, methods=POST),
+        ActionSpec(
+            "other.change", STRICT, methods=POST, body_fields=("model_name", "label")
+        ),
     ),
     (
         "/classification/generate_examples/state",
-        ActionSpec("other.change", STRICT, methods=POST),
+        ActionSpec("other.change", STRICT, methods=POST, body_fields=("model_name",)),
     ),
     (
         "/classification/{name}",
@@ -348,23 +459,56 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
     ),
     (
         "/classification/{name}/dataset/categorize",
-        ActionSpec("other.change", STRICT, methods=POST, object_param="name"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=POST,
+            object_param="name",
+            body_fields=("category", "training_file"),
+        ),
     ),
     (
         "/classification/{name}/dataset/{category}/create",
-        ActionSpec("other.change", STRICT, methods=POST, object_param="name"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=POST,
+            object_param="name",
+            path_details=("category",),
+        ),
     ),
     (
         "/classification/{name}/dataset/{category}/delete",
-        ActionSpec("other.change", STRICT, methods=POST, object_param="name"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=POST,
+            object_param="name",
+            path_details=("category",),
+            body_ids="ids",
+        ),
     ),
     (
         "/classification/{name}/dataset/{category}/reclassify",
-        ActionSpec("other.change", STRICT, methods=POST, object_param="name"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=POST,
+            object_param="name",
+            path_details=("category",),
+            body_fields=("id", "new_category"),
+        ),
     ),
     (
         "/classification/{name}/dataset/{old_category}/rename",
-        ActionSpec("other.change", STRICT, methods=PUT, object_param="name"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=PUT,
+            object_param="name",
+            path_details=("old_category",),
+            body_fields=("new_category",),
+        ),
     ),
     (
         "/classification/{name}/train",
@@ -372,60 +516,142 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
     ),
     (
         "/classification/{name}/train/delete",
-        ActionSpec("other.change", STRICT, methods=POST, object_param="name"),
+        ActionSpec(
+            "other.change", STRICT, methods=POST, object_param="name", body_ids="ids"
+        ),
     ),
-    ("/debug_replay/start", ActionSpec("other.change", STRICT, methods=POST)),
+    (
+        "/debug_replay/start",
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=POST,
+            body_fields=("camera", "start_time", "end_time"),
+        ),
+    ),
     (
         "/debug_replay/start_from_export",
-        ActionSpec("other.change", STRICT, methods=POST),
+        ActionSpec("other.change", STRICT, methods=POST, body_fields=("export_id",)),
     ),
     ("/debug_replay/stop", ActionSpec("other.change", STRICT, methods=POST)),
     ("/description/generate", ActionSpec("other.change", STRICT, methods=POST)),
     (
         "/events/{camera_name}/{label}/create",
-        ActionSpec("other.change", STRICT, methods=POST, camera_param="camera_name"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=POST,
+            camera_param="camera_name",
+            path_details=("label",),
+        ),
     ),
     (
         "/events/{event_id}/attributes",
-        ActionSpec("other.change", STRICT, methods=POST, object_param="event_id"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=POST,
+            object_param="event_id",
+            camera_from=FROM_EVENT,
+        ),
     ),
     (
         "/events/{event_id}/description",
-        ActionSpec("other.change", STRICT, methods=POST, object_param="event_id"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=POST,
+            object_param="event_id",
+            camera_from=FROM_EVENT,
+        ),
     ),
     (
         "/events/{event_id}/description/regenerate",
-        ActionSpec("other.change", STRICT, methods=PUT, object_param="event_id"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=PUT,
+            object_param="event_id",
+            camera_from=FROM_EVENT,
+        ),
     ),
     (
         "/events/{event_id}/end",
-        ActionSpec("other.change", STRICT, methods=PUT, object_param="event_id"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=PUT,
+            object_param="event_id",
+            camera_from=FROM_EVENT,
+        ),
     ),
     (
         "/events/{event_id}/false_positive",
-        ActionSpec("other.change", STRICT, methods=PUT, object_param="event_id"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=PUT,
+            object_param="event_id",
+            camera_from=FROM_EVENT,
+        ),
     ),
     (
         "/events/{event_id}/plus",
-        ActionSpec("other.change", STRICT, methods=POST, object_param="event_id"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=POST,
+            object_param="event_id",
+            camera_from=FROM_EVENT,
+        ),
     ),
     (
         "/events/{event_id}/recognized_license_plate",
-        ActionSpec("other.change", STRICT, methods=POST, object_param="event_id"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=POST,
+            object_param="event_id",
+            camera_from=FROM_EVENT,
+        ),
     ),
     (
         "/events/{event_id}/sub_label",
-        ActionSpec("other.change", STRICT, methods=POST, object_param="event_id"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=POST,
+            object_param="event_id",
+            camera_from=FROM_EVENT,
+        ),
     ),
     (
         "/export/{event_id}/rename",
-        ActionSpec("other.change", STRICT, methods=PATCH, object_param="event_id"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=PATCH,
+            object_param="event_id",
+            camera_from=FROM_EXPORT,
+            body_fields=("name",),
+        ),
     ),
     ("/faces/recognize", ActionSpec("other.change", STRICT, methods=POST)),
-    ("/faces/reprocess", ActionSpec("other.change", STRICT, methods=POST)),
+    (
+        "/faces/reprocess",
+        ActionSpec(
+            "other.change", STRICT, methods=POST, body_fields=("training_file",)
+        ),
+    ),
     (
         "/faces/train/{name}/classify",
-        ActionSpec("other.change", STRICT, methods=POST, object_param="name"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=POST,
+            object_param="name",
+            body_fields=("training_file", "event_id"),
+        ),
     ),
     (
         "/faces/{name}/create",
@@ -433,11 +659,19 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
     ),
     (
         "/faces/{name}/delete",
-        ActionSpec("other.change", STRICT, methods=POST, object_param="name"),
+        ActionSpec(
+            "other.change", STRICT, methods=POST, object_param="name", body_ids="ids"
+        ),
     ),
     (
         "/faces/{name}/reclassify",
-        ActionSpec("other.change", STRICT, methods=POST, object_param="name"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=POST,
+            object_param="name",
+            body_fields=("id", "new_name"),
+        ),
     ),
     (
         "/faces/{name}/register",
@@ -445,9 +679,18 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
     ),
     (
         "/faces/{old_name}/rename",
-        ActionSpec("other.change", STRICT, methods=PUT, object_param="old_name"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=PUT,
+            object_param="old_name",
+            body_fields=("new_name",),
+        ),
     ),
-    ("/genai/probe", ActionSpec("other.change", STRICT, methods=POST)),
+    (
+        "/genai/probe",
+        ActionSpec("other.change", STRICT, methods=POST, body_fields=("provider",)),
+    ),
     (
         "/go2rtc/streams/{stream_name}",
         ActionSpec("other.change", STRICT, methods=PUT, object_param="stream_name"),
@@ -456,39 +699,101 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
         "/go2rtc/streams/{stream_name}",
         ActionSpec("other.change", STRICT, methods=DELETE, object_param="stream_name"),
     ),
-    ("/lpr/reprocess", ActionSpec("other.change", STRICT, methods=PUT)),
-    ("/notices/acknowledge", ActionSpec("other.change", STRICT, methods=POST)),
+    (
+        "/lpr/reprocess",
+        ActionSpec("other.change", STRICT, methods=PUT, query_details=("event_id",)),
+    ),
+    (
+        "/notices/acknowledge",
+        ActionSpec("other.change", STRICT, methods=POST, body_fields=("id",)),
+    ),
     ("/notices/hidden", ActionSpec("other.change", STRICT, methods=DELETE)),
-    ("/notices/mute", ActionSpec("other.change", STRICT, methods=POST)),
-    ("/notices/unhide", ActionSpec("other.change", STRICT, methods=POST)),
+    (
+        "/notices/mute",
+        ActionSpec("other.change", STRICT, methods=POST, body_fields=("id",)),
+    ),
+    (
+        "/notices/unhide",
+        ActionSpec("other.change", STRICT, methods=POST, body_fields=("id",)),
+    ),
     ("/notifications/register", ActionSpec("other.change", STRICT, methods=POST)),
     ("/plus/validate", ActionSpec("other.change", STRICT, methods=POST)),
     ("/reindex", ActionSpec("other.change", STRICT, methods=PUT)),
     (
         "/review/{review_id}/regenerate_description",
-        ActionSpec("other.change", STRICT, methods=PUT, object_param="review_id"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=PUT,
+            object_param="review_id",
+            camera_from=FROM_REVIEW,
+        ),
     ),
     (
         "/review/{review_id}/viewed",
-        ActionSpec("other.change", STRICT, methods=DELETE, object_param="review_id"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=DELETE,
+            object_param="review_id",
+            camera_from=FROM_REVIEW,
+        ),
     ),
     (
         "/review/summarize/start/{start_ts}/end/{end_ts}",
-        ActionSpec("other.change", STRICT, methods=POST),
-    ),
-    ("/reviews/viewed", ActionSpec("other.change", STRICT, methods=POST)),
-    ("/trigger/embedding", ActionSpec("other.change", STRICT, methods=POST)),
-    (
-        "/trigger/embedding/{camera_name}/{name}",
-        ActionSpec("other.change", STRICT, methods=PUT, camera_param="camera_name"),
+        ActionSpec(
+            "other.change", STRICT, methods=POST, range_params=("start_ts", "end_ts")
+        ),
     ),
     (
+        "/reviews/viewed",
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=POST,
+            body_fields=("reviewed",),
+            body_ids="ids",
+        ),
+    ),
+    (
+        "/trigger/embedding",
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=POST,
+            camera_param="camera_name",
+            query_details=("name",),
+        ),
+    ),
+    (
         "/trigger/embedding/{camera_name}/{name}",
-        ActionSpec("other.change", STRICT, methods=DELETE, camera_param="camera_name"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=PUT,
+            camera_param="camera_name",
+            object_param="name",
+        ),
+    ),
+    (
+        "/trigger/embedding/{camera_name}/{name}",
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=DELETE,
+            camera_param="camera_name",
+            object_param="name",
+        ),
     ),
     (
         "/{camera_name}/plus/{frame_time}",
-        ActionSpec("other.change", STRICT, methods=POST, camera_param="camera_name"),
+        ActionSpec(
+            "other.change",
+            STRICT,
+            methods=POST,
+            camera_param="camera_name",
+            path_details=("frame_time",),
+        ),
     ),
 )
 
