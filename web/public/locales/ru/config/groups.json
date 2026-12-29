@@ -1,73 +1,73 @@
 {
-    "audio": {
-        "global": {
-            "sensitivity": "Общая чувствительность",
-            "detection": "Общее обнаружение"
-        },
-        "cameras": {
-            "detection": "Обнаружение",
-            "sensitivity": "Чувствительность"
-        }
+  "audio": {
+    "global": {
+      "sensitivity": "Общая чувствительность",
+      "detection": "Общее обнаружение"
     },
-    "timestamp_style": {
-        "global": {
-            "appearance": "Глобальный вид"
-        },
-        "cameras": {
-            "appearance": "Вид"
-        }
-    },
-    "motion": {
-        "global": {
-            "sensitivity": "Глобальная чувствительность",
-            "algorithm": "Глобальный алгоритм"
-        },
-        "cameras": {
-            "sensitivity": "Чувствительность",
-            "algorithm": "Алгоритм"
-        }
-    },
-    "snapshots": {
-        "global": {
-            "display": "Глобальное отображение"
-        },
-        "cameras": {
-            "display": "Отображение"
-        }
-    },
-    "detect": {
-        "global": {
-            "resolution": "Глобальное разрешение",
-            "tracking": "Глобальное отслеживание"
-        },
-        "cameras": {
-            "resolution": "Разрешение",
-            "tracking": "Отслеживание"
-        }
-    },
-    "objects": {
-        "global": {
-            "tracking": "Глобальное отслеживание",
-            "filtering": "Глобальная фильтрация"
-        },
-        "cameras": {
-            "tracking": "Отслеживание",
-            "filtering": "Фильтрация"
-        }
-    },
-    "record": {
-        "global": {
-            "retention": "Глобальный срок хранения",
-            "events": "Глобальные события"
-        },
-        "cameras": {
-            "retention": "Срок хранения",
-            "events": "События"
-        }
-    },
-    "ffmpeg": {
-        "cameras": {
-            "cameraFfmpeg": "Аргументы FFmpeg для этой камеры"
-        }
+    "cameras": {
+      "detection": "Обнаружение",
+      "sensitivity": "Чувствительность"
     }
+  },
+  "timestamp_style": {
+    "global": {
+      "appearance": "Глобальный вид"
+    },
+    "cameras": {
+      "appearance": "Вид"
+    }
+  },
+  "motion": {
+    "global": {
+      "sensitivity": "Глобальная чувствительность",
+      "algorithm": "Глобальный алгоритм"
+    },
+    "cameras": {
+      "sensitivity": "Чувствительность",
+      "algorithm": "Алгоритм"
+    }
+  },
+  "snapshots": {
+    "global": {
+      "display": "Глобальное отображение"
+    },
+    "cameras": {
+      "display": "Отображение"
+    }
+  },
+  "detect": {
+    "global": {
+      "resolution": "Глобальное разрешение",
+      "tracking": "Глобальное отслеживание"
+    },
+    "cameras": {
+      "resolution": "Разрешение",
+      "tracking": "Отслеживание"
+    }
+  },
+  "objects": {
+    "global": {
+      "tracking": "Глобальное отслеживание",
+      "filtering": "Глобальная фильтрация"
+    },
+    "cameras": {
+      "tracking": "Отслеживание",
+      "filtering": "Фильтрация"
+    }
+  },
+  "record": {
+    "global": {
+      "retention": "Глобальный срок хранения",
+      "events": "Глобальные события"
+    },
+    "cameras": {
+      "retention": "Срок хранения",
+      "events": "События"
+    }
+  },
+  "ffmpeg": {
+    "cameras": {
+      "cameraFfmpeg": "Аргументы FFmpeg для этой камеры"
+    }
+  }
 }
