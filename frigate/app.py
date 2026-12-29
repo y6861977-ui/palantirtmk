@@ -16,6 +16,7 @@ import uvicorn
 from peewee import SqliteDatabase
 from peewee_migrate import Router
 
+from frigate.action_log import ActionLog
 from frigate.analytics.reporter import AnalyticsReporter
 from frigate.api.auth import hash_password
 from frigate.api.fastapi_app import create_fastapi_app
@@ -122,6 +123,7 @@ class FrigateApp:
         self.processes: dict[str, int] = {}
         self.embeddings: EmbeddingsContext | None = None
         self.config_holder = ConfigHolder(config)
+        self.action_log: ActionLog | None = None
 
     @property
     def config(self) -> FrigateConfig:
@@ -259,6 +261,11 @@ class FrigateApp:
         for db_file in db_files:
             if os.path.exists(db_file):
                 chown_to_runtime(db_file)
+
+    def init_action_log(self) -> None:
+        # created and opened here so the file exists with the right
+        # permissions from the first run; nothing appends to it yet
+        self.action_log = ActionLog.open()
 
     def init_go2rtc(self) -> None:
         for proc in psutil.process_iter(["pid", "name"]):
@@ -680,6 +687,7 @@ class FrigateApp:
         self.init_camera_metrics()
         self.init_queues()
         self.init_database()
+        self.init_action_log()
         self.init_onvif()
         self.init_recording_manager()
         self.init_review_segment_manager()
@@ -823,6 +831,9 @@ class FrigateApp:
         self.frigate_watchdog.join()
         self.camera_maintainer.join()
         self.db.stop()
+
+        if self.action_log:
+            self.action_log.close()
 
         # Save embeddings stats to disk
         if self.embeddings:
