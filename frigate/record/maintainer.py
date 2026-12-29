@@ -1204,6 +1204,16 @@ class RecordingMaintainer(threading.Thread):
             duration = datetime.datetime.now().timestamp() - run_start
             wait_time = max(0, 5 - duration)
 
+        # one last sweep of the cache so segments that were already complete
+        # when the stop was requested are stored instead of vanishing with
+        # the container; a graceful restart used to lose more video than a
+        # hard stop because this pass never ran
+        try:
+            asyncio.run(self.move_files())
+            logger.info("Final recording cache sweep finished.")
+        except Exception:
+            logger.exception("Error occurred during the final recording cache sweep")
+
         self.requestor.stop()
         self.config_subscriber.stop()
         self.detection_subscriber.stop()

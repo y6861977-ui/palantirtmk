@@ -756,3 +756,37 @@ class TestSegmentChainSeeding(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(calls[0].args[3].timestamp(), self.T0 + 10.75, places=3)
         # second segment chains off the first's in-memory end
         self.assertAlmostEqual(calls[1].args[2].timestamp(), self.T0 + 10.75, places=3)
+
+
+class TestShutdownCacheSweep(unittest.TestCase):
+    """A stop must not abandon complete segments still in the cache."""
+
+    def _maintainer(self) -> RecordingMaintainer:
+        maintainer = RecordingMaintainer.__new__(RecordingMaintainer)
+        maintainer.stop_event = MagicMock()
+        maintainer.stop_event.is_set.return_value = True
+        maintainer.requestor = MagicMock()
+        maintainer.config_subscriber = MagicMock()
+        maintainer.detection_subscriber = MagicMock()
+        maintainer.recordings_publisher = MagicMock()
+        return maintainer
+
+    def test_run_sweeps_the_cache_once_at_shutdown(self):
+        maintainer = self._maintainer()
+
+        with patch.object(
+            RecordingMaintainer, "move_files", new=AsyncMock()
+        ) as move_files:
+            maintainer.run()
+
+        move_files.assert_awaited_once()
+
+    def test_a_failed_final_sweep_still_exits(self):
+        maintainer = self._maintainer()
+
+        with patch.object(
+            RecordingMaintainer,
+            "move_files",
+            new=AsyncMock(side_effect=RuntimeError("disk gone")),
+        ):
+            maintainer.run()
