@@ -62,6 +62,12 @@ const PENDING = {
   ],
 };
 
+// Russian uses "_one" for 21, 31 and 101 too, so it needs {{count}} like the
+// other forms. These texts are only ever shown for exactly 1.
+const ONE_WITHOUT_NUMBER = {
+  "components/dialog.json": ["export.time.lastHour_one"],
+};
+
 function flatten(node, prefix = "", out = new Map()) {
   for (const [key, value] of Object.entries(node)) {
     if (value !== null && typeof value === "object") {
@@ -116,8 +122,7 @@ for (const file of files) {
         }
         continue;
       }
-      // "one" may leave the number out, as English does ("Last hour")
-      if (isPlural && ruKey.endsWith("_one")) continue;
+      if (ONE_WITHOUT_NUMBER[file]?.includes(ruKey)) continue;
       const expected = placeholders(text);
       const actual = placeholders(translated);
       if (expected !== actual) {
