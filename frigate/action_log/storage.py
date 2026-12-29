@@ -19,31 +19,47 @@ makes append raise: display names are cut to 100 characters with a marker,
 identifiers keep the full value or a cut value plus a hash of the full one,
 oversized details are shortened with counts, and text that looks like a
 credential is replaced with a `[removed]` marker (checked before any cut).
-Only programming errors (wrong enum, wrong type) raise
-ActionLogEntryError. A caller that gets ActionLogWriteError must treat the
-action as not logged: SQLite commit is atomic, so the entry is normally
-absent afterwards, but after a failed fsync it can be present (the safe
-direction), and a retry could log the action twice.
+The returned entry carries these cleaned values, as stored. Only programming
+errors (wrong enum, wrong type) raise ActionLogEntryError. A caller that gets
+ActionLogWriteError must treat the action as not logged: SQLite commit is
+atomic, so the entry is normally absent afterwards, but after a failed fsync
+it can be present (the safe direction), and a retry could log the action
+twice.
 
-`available` means only "opened successfully at startup"; it is not a health
-signal. Whether an entry can be written is decided by append, never by
-`available`. `reason` and `last_write_error` carry the details, and
-`reopen()` gives a way back from "not available" without a restart.
+A file proven damaged is never deleted or repaired: it is renamed together
+with its `-wal` and `-shm`, and a new log starts with a `log.integrity_failed`
+entry that names the kept files (design section 5). Any other problem (a
+locked file, missing rights, a full disk, an I/O error, a newer version, or a
+healthy file that is not this log) changes nothing and leaves the log
+unavailable, with the kind of problem in `cause`.
+
+`available` means only "a file is open"; it is not a health signal. Whether
+an entry can be written is decided by append, never by `available`. `cause`,
+`reason`, and `last_write_error` carry the details. One ActionLog object stays
+valid for the life of the process: `reopen()` works in place, so everyone who
+holds the object sees the recovered log.
 """
 
 import asyncio
+import errno
 import json
 import logging
+import math
 import os
 import re
+import shutil
 import sqlite3
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from enum import StrEnum
 from hashlib import sha256
 from typing import Any
+from urllib.parse import quote
 
-from frigate.const import CONFIG_DIR
+from filelock import FileLock, Timeout
+
+from frigate.const import CONFIG_DIR, REGEX_URL_USERINFO
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +81,17 @@ IDENTIFIER_MAX_CHARS = 1000
 
 # How long one call waits in total, lock and database together.
 BUSY_TIMEOUT_SECONDS = 5
+
+# How many damaged logs are kept beside the active one. At this limit nothing
+# is renamed any more and the log stays unavailable until someone moves the
+# kept files away, so a failing disk cannot cause a new file at every start.
+MAX_KEPT_DAMAGED = 5
+
+# With less free space than this, an unspecific I/O error means a full disk:
+# SQLite reports a -shm file it cannot create as "disk I/O error".
+MIN_FREE_BYTES = 256 * 1024
+
+INTEGRITY_ACTION = "log.integrity_failed"
 
 INT64_MIN = -(2**63)
 INT64_MAX = 2**63 - 1
@@ -145,6 +172,14 @@ _HASHED_COLUMNS = (
     "details",
 )
 
+_INSERT_ENTRY = (
+    "INSERT INTO action_log ("
+    + ", ".join(_HASHED_COLUMNS)
+    + ", prev_hash, hash) VALUES ("
+    + ", ".join("?" for _ in _HASHED_COLUMNS)
+    + ", ?, ?)"
+)
+
 _EXPECTED_COLUMNS = frozenset(_HASHED_COLUMNS + ("prev_hash", "hash"))
 _EXPECTED_TRIGGERS = frozenset((_UPDATE_TRIGGER, _DELETE_TRIGGER))
 
@@ -157,6 +192,8 @@ CUT_MARKER = "…"
 
 # userinfo in a URL, e.g. rtsp://admin:password@192.168.1.5
 _URL_WITH_CREDENTIALS = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/'\"]*@")
+# the same with "/" or a quote inside the password
+_URL_USERINFO = re.compile(REGEX_URL_USERINFO)
 # an authorization header or assignment with a real-looking credential value;
 # "Authorization: gate 4" and "Basic training hall" are normal text
 _AUTHORIZATION_VALUE = re.compile(
@@ -164,23 +201,55 @@ _AUTHORIZATION_VALUE = re.compile(
     r"[A-Za-z0-9._~+/=-]{12,}"
 )
 _BEARER_OR_BASIC = re.compile(r"\b(?:Basic|Bearer)\s+[A-Za-z0-9+/=_-]{12,}")
-# credential arguments in a URL or command line, with a non-trivial value;
+# in any letter case the value must not be a plain lower-case word
+_BEARER_OR_BASIC_ANY_CASE = re.compile(
+    r"\b(?i:basic|bearer)\s+(?=\S*[A-Z0-9+/=._])[A-Za-z0-9._~+/=-]{12,}"
+)
+# credential arguments in a URL or command line. Any password counts, but
 # "x?token=1" is just a name someone chose
+_PASSWORD_ARGUMENT = re.compile(r"(?i)[?&](?:password|passwd|pass|pwd|psw)=[^\s&]")
 _CREDENTIAL_ARGUMENT = re.compile(
-    r"(?i)[?&](?:password|passwd|pwd|token|secret|api[_-]?key|access[_-]?key|"
-    r"session)=[^\s&]{3,}"
+    r"(?i)[?&](?:token|secret|api[_-]?key|access[_-]?key|session)=[^\s&]{3,}"
 )
 
 _SECRET_PATTERNS = (
     _URL_WITH_CREDENTIALS,
+    _URL_USERINFO,
     _AUTHORIZATION_VALUE,
     _BEARER_OR_BASIC,
+    _BEARER_OR_BASIC_ANY_CASE,
+    _PASSWORD_ARGUMENT,
     _CREDENTIAL_ARGUMENT,
 )
 
 
+class ActionLogCause(StrEnum):
+    """Why the log could not be opened, read, or written."""
+
+    # the file is proven damaged; the only cause that lets it be replaced
+    DAMAGED = "damaged"
+    # a healthy file that is not an action log
+    FOREIGN = "foreign"
+    # an action log whose table, counter, or triggers were altered
+    ALTERED = "altered"
+    NEWER_VERSION = "newer_version"
+    NO_SPACE = "no_space"
+    NO_RIGHTS = "no_rights"
+    LOCKED = "locked"
+    IO_ERROR = "io_error"
+    # not opened yet, or closed
+    CLOSED = "closed"
+    UNKNOWN = "unknown"
+
+
 class ActionLogError(Exception):
-    """Base error for the action log."""
+    """Base error for the action log. `cause` tells the kind of problem."""
+
+    def __init__(
+        self, message: str = "", cause: ActionLogCause = ActionLogCause.UNKNOWN
+    ) -> None:
+        super().__init__(message)
+        self.cause = cause
 
 
 class ActionLogEntryError(ActionLogError, ValueError):
@@ -239,11 +308,34 @@ class NewActionLogEntry:
 
 @dataclass(frozen=True)
 class ActionLogEntry(NewActionLogEntry):
-    """An entry durably stored in the log."""
+    """An entry durably stored in the log, with the cleaned values."""
 
     seq: int = 0
     prev_hash: str = GENESIS_PREV_HASH
     hash: str = ""
+
+
+@dataclass(frozen=True)
+class RecordedLoss:
+    """A loss the program noticed and recorded as `log.integrity_failed`.
+
+    Attributes:
+        seq: Sequence number of the entry that records the loss.
+        ts_ms: When the loss was noticed.
+        reason: "tail_removed" (newest entries were gone), "damaged" (the
+            file was damaged and set aside), or "missing" (no log file, but
+            traces of an earlier one).
+        lost_from: First lost sequence number, for "tail_removed".
+        lost_to: Last lost sequence number, for "tail_removed".
+        kept_files: Names of the files that were kept, in the log folder.
+    """
+
+    seq: int
+    ts_ms: int
+    reason: str | None = None
+    lost_from: int | None = None
+    lost_to: int | None = None
+    kept_files: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -260,6 +352,9 @@ class VerificationResult:
         tail_truncated: True when sqlite_sequence remembers a higher
             sequence number than the last entry, which means the newest
             entries were removed.
+        recorded_losses: Losses the program itself recorded in this log. The
+            chain can be "intact" and still have them, so a screen must show
+            them and not only `status`.
     """
 
     valid: bool
@@ -269,6 +364,7 @@ class VerificationResult:
     broken_seq: int | None = None
     tail_truncated: bool = False
     status: str = "intact"
+    recorded_losses: tuple[RecordedLoss, ...] = ()
 
 
 def default_db_path() -> str:
@@ -276,7 +372,7 @@ def default_db_path() -> str:
     return os.path.join(CONFIG_DIR, DB_DIR_NAME, DB_FILE_NAME)
 
 
-def _canonical_json(payload: dict[str, Any]) -> str:
+def _canonical_json(payload: Any) -> str:
     return json.dumps(payload, sort_keys=True, separators=(",", ":"))
 
 
@@ -299,9 +395,9 @@ def _strip_surrogates(value: str) -> str:
 
 def _clean_display(attr: str, value: str) -> str:
     """Prepare a display name: secret check first, then a marked cut."""
+    value = _strip_surrogates(value)
     if _looks_like_secret(value):
         return REDACTED
-    value = _strip_surrogates(value)
     if len(value) > NAME_MAX_CHARS:
         return value[: NAME_MAX_CHARS - 1] + CUT_MARKER
     return value
@@ -313,20 +409,55 @@ def _clean_identifier(attr: str, value: str) -> str:
     Identifiers must stay distinguishable, so a cut one carries a hash of
     the full value and a marker.
     """
+    value = _strip_surrogates(value)
     if _looks_like_secret(value):
         return REDACTED
-    value = _strip_surrogates(value)
     if len(value) <= IDENTIFIER_MAX_CHARS:
         return value
     digest = sha256(value.encode("utf-8")).hexdigest()[:16]
     return f"{value[:NAME_MAX_CHARS]}{CUT_MARKER}#{digest}"
 
 
+def _plain_details(value: Any) -> Any:
+    """Return value as plain JSON data without lone surrogates."""
+    match value:
+        case str():
+            return _strip_surrogates(value)
+        case dict():
+            return {
+                _strip_surrogates(str(key)): _plain_details(item)
+                for key, item in value.items()
+            }
+        case list() | tuple():
+            return [_plain_details(item) for item in value]
+        case float() if not math.isfinite(value):
+            return str(value)
+        case _:
+            return value
+
+
+def _details_hold_secret(value: Any) -> bool:
+    """Check the raw strings, before JSON escaping can hide a pattern."""
+    match value:
+        case str():
+            return _looks_like_secret(value)
+        case dict():
+            return any(
+                _looks_like_secret(key) or _details_hold_secret(item)
+                for key, item in value.items()
+            )
+        case list():
+            return any(_details_hold_secret(item) for item in value)
+        case _:
+            return False
+
+
 def _fit_details(details: dict[str, Any]) -> str:
     """Serialize details to at most DETAILS_MAX_BYTES, keeping the event.
 
     Lists are shortened with their total counts, then long strings, and as a
-    last resort a minimal marker with the original keys is stored.
+    last resort a minimal marker is stored with the number of keys and as many
+    of their names as fit.
     """
     serialized = _canonical_json(details)
     if len(serialized.encode("utf-8")) <= DETAILS_MAX_BYTES:
@@ -355,9 +486,21 @@ def _fit_details(details: dict[str, Any]) -> str:
     if len(serialized.encode("utf-8")) <= DETAILS_MAX_BYTES:
         return serialized
 
-    return _canonical_json(
-        {"_truncated": True, "keys": sorted(str(k) for k in details.keys())}
-    )
+    marker: dict[str, Any] = {
+        "_truncated": True,
+        "key_count": len(details),
+        "keys": [],
+    }
+    size = len(_canonical_json(marker))
+    for key in sorted(details):
+        name = key if len(key) <= NAME_MAX_CHARS else key[:99] + CUT_MARKER
+        # one more byte for the separating comma
+        size += len(_canonical_json(name)) + 1
+        if size > DETAILS_MAX_BYTES:
+            break
+        marker["keys"].append(name)
+
+    return _canonical_json(marker)
 
 
 def _chmod_best_effort(path: str, mode: int) -> None:
@@ -368,6 +511,360 @@ def _chmod_best_effort(path: str, mode: int) -> None:
         pass
 
 
+def _cause_of(err: Exception, path: str) -> ActionLogCause:
+    """Classify an error. Only SQLite's own verdict counts as damage."""
+    if isinstance(err, ActionLogError):
+        return err.cause
+    if isinstance(err, Timeout):
+        return ActionLogCause.LOCKED
+
+    cause = ActionLogCause.UNKNOWN
+    if isinstance(err, OSError):
+        match err.errno:
+            case errno.ENOSPC | errno.EDQUOT:
+                return ActionLogCause.NO_SPACE
+            case errno.EACCES | errno.EPERM | errno.EROFS:
+                return ActionLogCause.NO_RIGHTS
+            case _:
+                cause = ActionLogCause.IO_ERROR
+    elif isinstance(err, sqlite3.Error):
+        # the low byte is the primary result code
+        match (getattr(err, "sqlite_errorcode", None) or 0) & 0xFF:
+            case sqlite3.SQLITE_CORRUPT | sqlite3.SQLITE_NOTADB:
+                return ActionLogCause.DAMAGED
+            case sqlite3.SQLITE_FULL:
+                return ActionLogCause.NO_SPACE
+            case sqlite3.SQLITE_BUSY | sqlite3.SQLITE_LOCKED:
+                return ActionLogCause.LOCKED
+            case sqlite3.SQLITE_READONLY | sqlite3.SQLITE_PERM:
+                return ActionLogCause.NO_RIGHTS
+            case sqlite3.SQLITE_IOERR | sqlite3.SQLITE_CANTOPEN:
+                cause = ActionLogCause.IO_ERROR
+
+    if cause is ActionLogCause.IO_ERROR:
+        folder = os.path.dirname(path) or "."
+        try:
+            if shutil.disk_usage(folder).free < MIN_FREE_BYTES:
+                return ActionLogCause.NO_SPACE
+        except OSError:
+            pass
+        if not os.access(folder, os.W_OK | os.X_OK) or (
+            os.path.exists(path) and not os.access(path, os.R_OK | os.W_OK)
+        ):
+            return ActionLogCause.NO_RIGHTS
+
+    return cause
+
+
+def _exists(path: str) -> bool:
+    """Tell whether a path exists; raise when that cannot be found out.
+
+    os.path.exists answers False for missing rights or an I/O error too, and
+    a new log must never be put over an old one that is only out of reach.
+    """
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _sync_folder(folder: str) -> None:
+    """Make renames in a folder durable, where the filesystem allows it."""
+    try:
+        fd = os.open(folder or ".", os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _uri(path: str, mode: str) -> str:
+    return f"file:{quote(path)}?mode={mode}"
+
+
+def _allocated_seq(conn: sqlite3.Connection) -> int:
+    """Return the highest sequence number AUTOINCREMENT handed out."""
+    row = conn.execute(
+        "SELECT seq FROM sqlite_sequence WHERE name=?", (_TABLE_NAME,)
+    ).fetchone()
+    if row is None:
+        return 0
+    if not isinstance(row[0], int):
+        raise ActionLogError(
+            "The sequence counter of the action log is not a number",
+            ActionLogCause.ALTERED,
+        )
+    return row[0]
+
+
+def _integrity_columns(details: dict[str, Any]) -> dict[str, Any]:
+    """Columns of an entry that keeps a loss visible in the log itself."""
+    return {
+        **dict.fromkeys(_HASHED_COLUMNS),
+        "ts_ms": int(time.time() * 1000),
+        "actor_kind": "system",
+        "via": "system",
+        "action": INTEGRITY_ACTION,
+        "phase": "single",
+        "result": "error",
+        "details": _canonical_json(details),
+    }
+
+
+def _insert_entry(
+    conn: sqlite3.Connection, columns: dict[str, Any], seq: int, prev_hash: str
+) -> str:
+    """Insert one entry into the open transaction and return its hash."""
+    columns = {**columns, "seq": seq}
+    entry_hash = _entry_hash(prev_hash, columns)
+    conn.execute(
+        _INSERT_ENTRY,
+        [columns[name] for name in _HASHED_COLUMNS] + [prev_hash, entry_hash],
+    )
+    return entry_hash
+
+
+class _LogFile:
+    """The file on disk: checks it, creates it, and sets a damaged one aside."""
+
+    # -wal and -journal can hold entries, -shm never does
+    _DATA_SIDECARS = ("-wal", "-journal")
+    _SIDECARS = (*_DATA_SIDECARS, "-shm")
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.folder, self.name = os.path.split(path)
+
+    def prepare(self, had_log: bool = False) -> None:
+        """Make sure a healthy log is at the path, or raise ActionLogError.
+
+        Args:
+            had_log: This process had the log open before, so a missing file
+                is a loss and not a first start.
+        """
+        if self.folder:
+            os.makedirs(self.folder, exist_ok=True)
+            _chmod_best_effort(self.folder, 0o700)
+
+        if self._find_problem() is None:
+            return
+
+        # a second process must not replace a log this one has just made. The
+        # check is repeated, so one bad read cannot condemn a healthy file
+        with FileLock(f"{self.path}.lock", timeout=BUSY_TIMEOUT_SECONDS, mode=0o600):
+            problem = self._find_problem()
+            if problem is not None:
+                self._start_new_log(problem, had_log)
+
+    def _find_problem(self) -> str | None:
+        """Return None for a healthy log, or why it has to be replaced.
+
+        Raises ActionLogError for every problem that must change nothing.
+        """
+        if not _exists(self.path):
+            return "missing"
+
+        # apply permissions even when the file already exists, e.g. after a
+        # copy that lost them
+        _chmod_best_effort(self.path, 0o600)
+        try:
+            self._inspect()
+        except Exception as err:
+            cause = _cause_of(err, self.path)
+            if isinstance(err, UnicodeDecodeError):
+                # a schema that is not text; SQLite itself always writes text
+                cause = ActionLogCause.DAMAGED
+            if cause is not ActionLogCause.DAMAGED:
+                raise ActionLogError(
+                    f"Unable to use action log at {self.path}: {err}", cause
+                ) from err
+            logger.error("Action log at %s is damaged: %s", self.path, err)
+            return "damaged"
+        return None
+
+    def _inspect(self) -> None:
+        """Validate the file through a read-only connection."""
+        if not os.path.isfile(self.path):
+            raise ActionLogError("not a regular file", ActionLogCause.FOREIGN)
+        # checked before SQLite sees the file, which could drop its -wal
+        if os.path.getsize(self.path) == 0:
+            raise ActionLogError("the file is empty", ActionLogCause.DAMAGED)
+
+        conn = sqlite3.connect(
+            _uri(self.path, "ro"), uri=True, timeout=BUSY_TIMEOUT_SECONDS
+        )
+        try:
+            conn.text_factory = lambda raw: raw.decode("utf-8")
+            schema = {
+                (kind, name): sql or ""
+                for kind, name, sql in conn.execute(
+                    "SELECT type, name, sql FROM sqlite_master"
+                )
+            }
+            if ("table", _TABLE_NAME) not in schema:
+                raise ActionLogError(
+                    f"the file has no {_TABLE_NAME} table", ActionLogCause.FOREIGN
+                )
+
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version > SCHEMA_VERSION:
+                raise ActionLogError(
+                    f"schema version {version} is newer than the supported "
+                    f"version {SCHEMA_VERSION}",
+                    ActionLogCause.NEWER_VERSION,
+                )
+
+            check = conn.execute("PRAGMA quick_check(1)").fetchone()
+            if check is None or check[0] != "ok":
+                raise ActionLogError(
+                    f"quick_check failed: {check}", ActionLogCause.DAMAGED
+                )
+
+            columns = {r[1] for r in conn.execute(f"PRAGMA table_info({_TABLE_NAME})")}
+            if columns != _EXPECTED_COLUMNS:
+                raise ActionLogError(
+                    f"unexpected columns: {sorted(columns)}", ActionLogCause.ALTERED
+                )
+
+            # a trigger that exists only by name does not protect anything
+            for name in sorted(_EXPECTED_TRIGGERS):
+                if "RAISE(ABORT" not in schema.get(("trigger", name), "").upper():
+                    raise ActionLogError(
+                        f"missing a working append-only trigger: {name}",
+                        ActionLogCause.ALTERED,
+                    )
+
+            _allocated_seq(conn)
+        finally:
+            conn.close()
+
+    def _start_new_log(self, problem: str, had_log: bool) -> None:
+        """Set aside what is left of the old log and put a new one in place.
+
+        The new log is complete, with its first entry, before the old file is
+        touched. A stop at any point therefore leaves either the old file, or
+        no file plus the kept ones, which the next start records.
+        """
+        leftovers = [suffix for suffix in self._SIDECARS if _exists(self.path + suffix)]
+        if problem == "damaged":
+            leftovers.insert(0, "")
+        elif not any(
+            os.path.getsize(self.path + suffix)
+            for suffix in leftovers
+            if suffix in self._DATA_SIDECARS
+        ):
+            leftovers = []
+
+        kept = self._kept_logs()
+        moves: list[tuple[str, str]] = []
+        if leftovers:
+            if len(kept) >= MAX_KEPT_DAMAGED:
+                raise ActionLogError(
+                    f"Action log at {self.path} is {problem}, and {len(kept)} "
+                    "damaged logs are already kept beside it. Move them to "
+                    "another place to start a new log",
+                    ActionLogCause.DAMAGED,
+                )
+            target = self._free_name(kept)
+            moves = [(self.name + suffix, target + suffix) for suffix in leftovers]
+
+        first_entry = None
+        if moves or kept or had_log:
+            first_entry = _integrity_columns(
+                {
+                    "reason": problem,
+                    "file": self.name,
+                    "kept_files": [new for _, new in moves] or sorted(kept),
+                }
+            )
+
+        new_path = self._build(first_entry)
+        try:
+            for old, new in moves:
+                os.rename(
+                    os.path.join(self.folder, old), os.path.join(self.folder, new)
+                )
+                logger.error("Kept the old action log file %s as %s", old, new)
+            _sync_folder(self.folder)
+            os.rename(new_path, self.path)
+            _sync_folder(self.folder)
+        except OSError:
+            self._remove_unfinished()
+            raise
+        logger.warning(
+            "Action log file %s was %s, started a new log", self.path, problem
+        )
+
+    def _kept_prefix(self) -> tuple[str, str]:
+        stem, extension = os.path.splitext(self.name)
+        return f"{stem}.damaged-", extension
+
+    def _kept_logs(self) -> set[str]:
+        """Names of the logs set aside earlier, without sidecar suffixes."""
+        prefix, _ = self._kept_prefix()
+        names = set()
+        for name in os.listdir(self.folder or "."):
+            if name.startswith(prefix):
+                for suffix in self._SIDECARS:
+                    name = name.removesuffix(suffix)
+                names.add(name)
+        return names
+
+    def _free_name(self, kept: set[str]) -> str:
+        prefix, extension = self._kept_prefix()
+        base = prefix + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        name = base + extension
+        number = 2
+        while name in kept:
+            name = f"{base}-{number}{extension}"
+            number += 1
+        return name
+
+    def _remove_unfinished(self) -> None:
+        """Remove a half-made new log. No caller ever had an entry in it."""
+        for suffix in ("", *self._SIDECARS):
+            try:
+                os.remove(f"{self.path}.new{suffix}")
+            except FileNotFoundError:
+                pass
+
+    def _build(self, first_entry: dict[str, Any] | None) -> str:
+        """Create a complete new log beside the final path."""
+        self._remove_unfinished()
+        new_path = f"{self.path}.new"
+        try:
+            # created by hand, so it is never readable for others
+            os.close(os.open(new_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            conn = sqlite3.connect(new_path, isolation_level=None)
+            try:
+                conn.execute("PRAGMA synchronous=FULL")
+                conn.executescript(
+                    "BEGIN;"
+                    + _CREATE_TABLE
+                    + _CREATE_INDEXES
+                    + _CREATE_TRIGGERS
+                    + f"PRAGMA user_version={SCHEMA_VERSION};"
+                )
+                if first_entry is not None:
+                    _insert_entry(conn, first_entry, 1, GENESIS_PREV_HASH)
+                conn.execute("COMMIT")
+                conn.execute("PRAGMA journal_mode=WAL")
+            finally:
+                conn.close()
+
+            with open(new_path, "rb+") as new_file:
+                os.fsync(new_file.fileno())
+        except Exception:
+            self._remove_unfinished()
+            raise
+        return new_path
+
+
 class ActionLog:
     """Append-only, hash-chained action log. One instance per process.
 
@@ -376,199 +873,143 @@ class ActionLog:
     after the entry is committed with synchronous=FULL, so a returned entry
     is durable; on failure it raises ActionLogWriteError after rolling back,
     and the caller must treat the action as not logged.
+
+    The object outlives its file: while the log is unavailable every append
+    raises, and a later `reopen()` recovers the same object in place.
+
+    Attributes:
+        cause: Why the log is unavailable, None while it is open.
+        reason: The same as text for the technical log.
+        last_write_error: Text of the last failed append, None after a
+            successful one.
     """
 
-    available = True
-
-    def __init__(self, db_path: str) -> None:
-        self._db_path = db_path
+    def __init__(self, db_path: str | None = None) -> None:
+        """Prepare an unopened log; use open() or open_or_unavailable()."""
+        self._db_path = db_path or default_db_path()
         self._lock = threading.Lock()
-        self.reason: str | None = None
+        self._conn: sqlite3.Connection | None = None
+        self._had_log = False
+        self.cause: ActionLogCause | None = ActionLogCause.CLOSED
+        self.reason: str | None = "the action log is not open"
         self.last_write_error: str | None = None
-        self._pending_tail_loss: tuple[int, int] | None = None
-        conn: sqlite3.Connection | None = None
-        try:
-            conn = self._open_connection()
-            self._conn = conn
-            self._init_schema()
-            self._detect_tail_loss()
-        except Exception:
-            if conn is not None:
-                conn.close()
-            raise
+
+    @property
+    def available(self) -> bool:
+        """True while a file is open. Not a health signal, see the module."""
+        return self._conn is not None
 
     @classmethod
     def open(cls, db_path: str | None = None) -> "ActionLog":
-        """Open the log, creating it only when no file exists.
+        """Open the log, creating it when no file exists.
 
-        An existing file is checked through a read-only connection first,
-        and used only when it is a healthy log with exactly the expected
-        columns and working append-only triggers; anything else is refused,
-        and a refused file is never modified. A missing file creates a new
-        log and logs a warning: a log that vanished is a loss the checkpoint
-        marker planned in a later step will surface.
+        An existing file is checked through a read-only connection first. A
+        healthy log is used, a damaged file is set aside and replaced by a new
+        log that says so, and any other file is refused without a change.
 
         Raises:
-            ActionLogError: The file cannot be used, e.g. damaged,
-                unreadable, an unexpected schema, or a newer version.
+            ActionLogError: The log cannot be used; `cause` tells why.
         """
-        path = db_path or default_db_path()
-        db_dir = os.path.dirname(path)
+        log = ActionLog(db_path)
+        log._attach()
+        return log
 
+    @classmethod
+    def open_or_unavailable(cls, db_path: str | None = None) -> "ActionLog":
+        """Open the log, or return it unavailable. Never raises.
+
+        The object can be given to every part of the program at startup: a
+        later reopen() makes the same object work.
+        """
+        log = ActionLog(db_path)
         try:
-            if db_dir:
-                os.makedirs(db_dir, exist_ok=True)
-                _chmod_best_effort(db_dir, 0o700)
+            log._attach()
+        except ActionLogError as err:
+            log._mark_unavailable(err)
+        return log
 
-            # apply permissions even when the file already exists, e.g.
-            # after a copy that lost them
-            if os.path.exists(path):
-                _chmod_best_effort(path, 0o600)
-                cls._inspect_existing(path)
-                return cls(path)
-
-            logger.warning("Action log file %s is missing, creating a new log", path)
-            return cls(path)
+    def _attach(self) -> None:
+        """Check or create the file and connect to it."""
+        try:
+            _LogFile(self._db_path).prepare(self._had_log)
+            self._conn = self._open_connection()
         except ActionLogError:
             raise
         except Exception as err:
-            raise ActionLogError(f"Unable to open action log at {path}: {err}") from err
-
-    @classmethod
-    def _inspect_existing(cls, path: str) -> None:
-        """Validate an existing file read-only; it is evidence, never repaired."""
-        try:
-            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-        except sqlite3.Error as err:
-            raise ActionLogError(f"Unable to read action log at {path}: {err}") from err
-
-        try:
-            try:
-                quick = conn.execute("PRAGMA quick_check").fetchone()
-                if not quick or quick[0] != "ok":
-                    raise ActionLogError(
-                        f"Action log at {path} failed quick_check: {quick}"
-                    )
-
-                user_version = conn.execute("PRAGMA user_version").fetchone()[0]
-                if user_version > SCHEMA_VERSION:
-                    raise ActionLogError(
-                        f"Action log schema version {user_version} is newer "
-                        f"than supported version {SCHEMA_VERSION}"
-                    )
-
-                cls._check_table_and_triggers(conn)
-            except ActionLogError:
-                raise
-            except Exception as err:
-                raise ActionLogError(
-                    f"Unable to read action log at {path}: {err}"
-                ) from err
-        finally:
-            conn.close()
-
-    @classmethod
-    def _check_table_and_triggers(cls, conn: sqlite3.Connection) -> None:
-        """Refuse an altered table or triggers that only exist by name."""
-        row = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
-            (_TABLE_NAME,),
-        ).fetchone()
-        if row is None:
-            raise ActionLogError(f"Action log file is missing the {_TABLE_NAME} table")
-
-        columns = {r[1] for r in conn.execute(f"PRAGMA table_info({_TABLE_NAME})")}
-        if columns != _EXPECTED_COLUMNS:
             raise ActionLogError(
-                f"Action log table has unexpected columns: {sorted(columns)}"
-            )
+                f"Unable to open action log at {self._db_path}: {err}",
+                _cause_of(err, self._db_path),
+            ) from err
+        self._had_log = True
+        self.cause = None
+        self.reason = None
+        self.last_write_error = None
 
-        triggers = {
-            r[0]: r[1]
-            for r in conn.execute(
-                "SELECT name, sql FROM sqlite_master "
-                "WHERE type='trigger' AND tbl_name=?",
-                (_TABLE_NAME,),
-            )
-        }
-        for name in _EXPECTED_TRIGGERS:
-            sql = triggers.get(name)
-            if sql is None or "RAISE(ABORT" not in sql.upper():
-                raise ActionLogError(
-                    f"Action log is missing a working append-only trigger: {name}"
-                )
+    def _mark_unavailable(self, err: ActionLogError) -> None:
+        self.cause = err.cause
+        self.reason = str(err)
+        self.last_write_error = str(err)
 
     def _open_connection(self) -> sqlite3.Connection:
+        """Connect to an existing, checked file; never creates one."""
         conn = sqlite3.connect(
-            self._db_path,
+            _uri(self._db_path, "rw"),
+            uri=True,
             timeout=BUSY_TIMEOUT_SECONDS,
             check_same_thread=False,
         )
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=FULL")
-        # without this, INSERT OR REPLACE fires no delete trigger and can
-        # rewrite an entry silently
-        conn.execute("PRAGMA recursive_triggers=ON")
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=FULL")
+            # without this, INSERT OR REPLACE fires no delete trigger and can
+            # rewrite an entry silently
+            conn.execute("PRAGMA recursive_triggers=ON")
+            conn.executescript(_CREATE_INDEXES)
+            # written only when it differs, so a full disk does not stop a
+            # healthy log from opening
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version != SCHEMA_VERSION:
+                conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        except Exception:
+            conn.close()
+            raise
         return conn
 
-    def _init_schema(self) -> None:
-        # existing files were validated read-only in open(); only a brand
-        # new file gets the full schema
-        with self._lock:
-            if self._has_table():
-                self._conn.executescript(_CREATE_INDEXES)
-            else:
-                self._conn.executescript(
-                    _CREATE_TABLE + _CREATE_INDEXES + _CREATE_TRIGGERS
-                )
-            self._conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
-
-        if not os.path.exists(self._db_path):
-            raise ActionLogError(f"Action log file was not created at {self._db_path}")
-
-        _chmod_best_effort(self._db_path, 0o600)
-
-    def _has_table(self) -> bool:
-        row = self._conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
-            (_TABLE_NAME,),
-        ).fetchone()
-        return row is not None
-
-    def _detect_tail_loss(self) -> None:
-        """Remember removed tail entries so the next append marks the loss."""
-        head = self._conn.execute(
-            "SELECT seq FROM action_log ORDER BY seq DESC LIMIT 1"
-        ).fetchone()
-        head_seq = head[0] if head else 0
-        allocated = self._allocated_seq()
-        if allocated > head_seq:
-            self._pending_tail_loss = (head_seq + 1, allocated)
-
-    def _allocated_seq(self) -> int:
-        """Return the highest sequence number AUTOINCREMENT handed out."""
-        row = self._conn.execute(
-            "SELECT seq FROM sqlite_sequence WHERE name=?", (_TABLE_NAME,)
-        ).fetchone()
-        return row[0] if row else 0
-
     def reopen(self) -> "ActionLog":
-        """Reconnect to the file; returns a working log or raises."""
-        with self._lock:
-            try:
-                self._conn.close()
-            except sqlite3.Error:
-                pass
-            self._conn = self._open_connection()
-            self._inspect_existing(self._db_path)
-            self._detect_tail_loss()
-        self.last_write_error = None
+        """Check the file again and reconnect, in place. Returns self.
+
+        Works from every state, also after close(). Does not raise: when the
+        log still cannot be used, `available` is False, `cause` and `reason`
+        tell why, and reopen() can be tried again. If another call holds the
+        log for the whole deadline, nothing changes.
+        """
+        if not self._lock.acquire(timeout=BUSY_TIMEOUT_SECONDS):
+            logger.warning("Action log is busy, it was not reopened")
+            return self
+        try:
+            self._disconnect()
+            self._attach()
+        except ActionLogError as err:
+            self._mark_unavailable(err)
+        finally:
+            self._lock.release()
         return self
+
+    def _disconnect(self) -> None:
+        conn, self._conn = self._conn, None
+        if conn is not None:
+            try:
+                conn.close()
+            except sqlite3.Error as err:
+                logger.warning("Unable to close the action log cleanly: %s", err)
 
     def close(self) -> None:
         """Close the log. Appends after this raise."""
         with self._lock:
-            self._conn.close()
+            if self._conn is not None:
+                self._disconnect()
+                self.cause = ActionLogCause.CLOSED
+                self.reason = "the action log is closed"
 
     def __enter__(self) -> "ActionLog":
         return self
@@ -580,10 +1021,14 @@ class ActionLog:
         """Take the write lock within the remaining deadline."""
         remaining = deadline - time.monotonic()
         if remaining <= 0 or not self._lock.acquire(timeout=remaining):
-            raise ActionLogWriteError("Timed out waiting for the action log")
+            raise ActionLogWriteError(
+                "Timed out waiting for the action log", ActionLogCause.LOCKED
+            )
 
     def head(self) -> tuple[int, str] | None:
-        """Return (seq, hash) of the last committed entry, None when empty.
+        """Return (seq, hash) of the last committed entry.
+
+        None when the log is empty or unavailable, see `available`.
 
         Takes the write lock, so the answer never comes from a transaction
         that has not committed yet. Raises ActionLogError on failure.
@@ -591,12 +1036,17 @@ class ActionLog:
         deadline = time.monotonic() + BUSY_TIMEOUT_SECONDS
         self._acquire(deadline)
         try:
+            if self._conn is None:
+                return None
             try:
                 row = self._conn.execute(
                     "SELECT seq, hash FROM action_log ORDER BY seq DESC LIMIT 1"
                 ).fetchone()
             except sqlite3.Error as err:
-                raise ActionLogError(f"Unable to read the log head: {err}") from err
+                raise ActionLogError(
+                    f"Unable to read the log head: {err}",
+                    _cause_of(err, self._db_path),
+                ) from err
             return (row[0], row[1]) if row else None
         finally:
             self._lock.release()
@@ -614,112 +1064,92 @@ class ActionLog:
         """Atomically append several entries as one committed transaction.
 
         Either every entry is durably stored or none is. Returns the stored
-        entries with their sequence numbers and hashes; the returned entries
-        carry the caller values, not the stored serialization, so details
-        stays a dict and identifiers stay full.
+        entries with their sequence numbers and hashes. They carry the cleaned
+        values that were stored, so they are as safe to show as the log.
+
+        When the newest entries are gone, which the sequence counter still
+        remembers, the transaction starts with an entry that records the loss.
         """
         prepared = [self._validate(entry) for entry in entries]
         deadline = time.monotonic() + BUSY_TIMEOUT_SECONDS
         self._acquire(deadline)
         try:
-            written: list[tuple[int, str, str]] = []
+            conn = self._conn
+            if conn is None:
+                raise ActionLogWriteError(
+                    "The action log is not available, the entry was not written: "
+                    f"{self.reason}",
+                    self.cause or ActionLogCause.UNKNOWN,
+                )
+
+            written: list[ActionLogEntry] = []
             try:
                 remaining_ms = int((deadline - time.monotonic()) * 1000)
-                self._conn.execute(f"PRAGMA busy_timeout={max(50, remaining_ms)}")
-                self._conn.execute("BEGIN IMMEDIATE")
+                conn.execute(f"PRAGMA busy_timeout={max(50, remaining_ms)}")
+                conn.execute("BEGIN IMMEDIATE")
 
-                row = self._conn.execute(
+                row = conn.execute(
                     "SELECT seq, hash FROM action_log ORDER BY seq DESC LIMIT 1"
                 ).fetchone()
-                prev_hash = row[1] if row else GENESIS_PREV_HASH
-                seq = max(row[0] if row else 0, self._allocated_seq()) + 1
+                head_seq, prev_hash = row if row else (0, GENESIS_PREV_HASH)
+                allocated = _allocated_seq(conn)
+                seq = max(head_seq, allocated) + 1
 
-                pending = list(prepared)
-                marker_count = 0
-                if self._pending_tail_loss is not None:
-                    lost_from, lost_to = self._pending_tail_loss
-                    pending = [self._tail_loss_columns(lost_from, lost_to)] + pending
-                    marker_count = 1
-                    self._pending_tail_loss = None
-
-                for columns in pending:
-                    columns = {**columns, "seq": seq}
-                    entry_hash = _entry_hash(prev_hash, columns)
-                    self._conn.execute(
-                        "INSERT INTO action_log ("
-                        + ", ".join(_HASHED_COLUMNS)
-                        + ", prev_hash, hash) VALUES ("
-                        + ", ".join("?" for _ in _HASHED_COLUMNS)
-                        + ", ?, ?)",
-                        [columns[col] for col in _HASHED_COLUMNS]
-                        + [prev_hash, entry_hash],
+                if allocated > head_seq:
+                    marker = _integrity_columns(
+                        {
+                            "reason": "tail_removed",
+                            "lost_from": head_seq + 1,
+                            "lost_to": allocated,
+                        }
                     )
-                    written.append((seq, prev_hash, entry_hash))
+                    prev_hash = _insert_entry(conn, marker, seq, prev_hash)
+                    seq += 1
+
+                for entry, columns in zip(entries, prepared):
+                    entry_hash = _insert_entry(conn, columns, seq, prev_hash)
+                    written.append(
+                        self._stored_entry(entry, columns, seq, prev_hash, entry_hash)
+                    )
                     seq += 1
                     prev_hash = entry_hash
 
-                self._conn.execute("COMMIT")
+                conn.execute("COMMIT")
                 self.last_write_error = None
             except Exception as err:
                 try:
-                    self._conn.execute("ROLLBACK")
+                    conn.execute("ROLLBACK")
                 except sqlite3.Error:
                     pass
                 self.last_write_error = str(err)
                 raise ActionLogWriteError(
-                    f"Action log entry was not durably written: {err}"
+                    f"Action log entry was not durably written: {err}",
+                    _cause_of(err, self._db_path),
                 ) from err
         finally:
             self._lock.release()
 
         self._secure_files()
-
-        return [
-            ActionLogEntry(
-                ts_ms=original.ts_ms,
-                actor_kind=original.actor_kind,
-                via=original.via,
-                action=original.action,
-                phase=original.phase,
-                result=original.result,
-                actor=original.actor,
-                role=original.role,
-                ip=original.ip,
-                camera=original.camera,
-                object_id=original.object_id,
-                range_start=original.range_start,
-                range_end=original.range_end,
-                request_id=original.request_id,
-                details=original.details,
-                seq=stored_seq,
-                prev_hash=stored_prev,
-                hash=stored_hash,
-            )
-            for original, (stored_seq, stored_prev, stored_hash) in zip(
-                entries, written[marker_count:]
-            )
-        ]
+        return written
 
     @staticmethod
-    def _tail_loss_columns(lost_from: int, lost_to: int) -> dict[str, Any]:
-        """Columns of the marker entry that keeps a removed tail visible."""
-        return {
-            "ts_ms": int(time.time() * 1000),
-            "actor_kind": "system",
-            "actor": None,
-            "role": None,
-            "ip": None,
-            "via": "system",
-            "action": "log.integrity_failed",
-            "phase": "single",
-            "result": "error",
-            "camera": None,
-            "object_id": None,
-            "range_start": None,
-            "range_end": None,
-            "request_id": None,
-            "details": _canonical_json({"lost_from": lost_from, "lost_to": lost_to}),
-        }
+    def _stored_entry(
+        entry: NewActionLogEntry,
+        columns: dict[str, Any],
+        seq: int,
+        prev_hash: str,
+        entry_hash: str,
+    ) -> ActionLogEntry:
+        details = columns["details"]
+        return ActionLogEntry(
+            **{
+                **columns,
+                "details": json.loads(details) if details is not None else None,
+                "seq": seq,
+            },
+            prev_hash=prev_hash,
+            hash=entry_hash,
+        )
 
     def _validate(self, entry: NewActionLogEntry) -> dict[str, Any]:
         """Validate types and enums and return the hashable column values.
@@ -735,10 +1165,13 @@ class ActionLog:
             ("result", RESULTS),
         ):
             value = getattr(entry, attr)
-            if value not in allowed:
+            if not isinstance(value, str) or value not in allowed:
                 raise ActionLogEntryError(
                     f"{attr} must be one of {sorted(allowed)}, got {value!r}"
                 )
+
+        if not isinstance(entry.action, str) or not entry.action:
+            raise ActionLogEntryError("action must be a non-empty string")
 
         return {
             "ts_ms": self._check_int("ts_ms", entry.ts_ms, required=True),
@@ -794,14 +1227,16 @@ class ActionLog:
         if not isinstance(details, dict):
             raise ActionLogEntryError("details must be a dict")
         try:
-            serialized = _fit_details(details)
-        except (TypeError, ValueError) as err:
+            plain = _plain_details(details)
+            serialized = _canonical_json(plain)
+            # also check the text, for a pattern that spans a key and its value
+            if _details_hold_secret(plain) or _looks_like_secret(serialized):
+                return json.dumps({"_redacted": True})
+            return _fit_details(plain)
+        except (TypeError, ValueError, RecursionError) as err:
             raise ActionLogEntryError(
                 f"details must be JSON-serializable: {err}"
             ) from err
-        if _looks_like_secret(serialized):
-            return json.dumps({"_redacted": True})
-        return serialized
 
     def _secure_files(self) -> None:
         """Restrict the database and its sidecar files to the owner."""
@@ -821,11 +1256,34 @@ class ActionLog:
         status "error". Removing the newest entries is flagged through
         sqlite_sequence; an editor can fix that counter too, so the
         checkpoint marker planned in a later step remains necessary.
+
+        Losses the program recorded itself do not break the chain. They are
+        listed in `recorded_losses`, whatever the status is.
         """
-        uri = f"file:{self._db_path}?mode=ro"
+        if not self.available:
+            return VerificationResult(
+                valid=False,
+                checked_entries=0,
+                head_seq=None,
+                head_hash=None,
+                status="unavailable",
+            )
+
         try:
-            conn = sqlite3.connect(uri, uri=True)
-        except sqlite3.Error:
+            conn = sqlite3.connect(
+                _uri(self._db_path, "ro"),
+                uri=True,
+                timeout=BUSY_TIMEOUT_SECONDS,
+                isolation_level=None,
+            )
+            try:
+                # ends with the connection
+                conn.execute("BEGIN DEFERRED")
+                return self._walk_chain(conn)
+            finally:
+                conn.close()
+        except Exception as err:
+            logger.error("Unable to verify the action log: %s", err)
             return VerificationResult(
                 valid=False,
                 checked_entries=0,
@@ -834,111 +1292,98 @@ class ActionLog:
                 status="error",
             )
 
-        try:
+    def _walk_chain(self, conn: sqlite3.Connection) -> VerificationResult:
+        intact = VerificationResult(
+            valid=True, checked_entries=0, head_seq=None, head_hash=None
+        )
+        prev_hash = GENESIS_PREV_HASH
+        prev_seq = 0
+        checked = 0
+        losses: list[RecordedLoss] = []
+
+        for row in conn.execute(
+            "SELECT "
+            + ", ".join(_HASHED_COLUMNS)
+            + ", prev_hash, hash FROM action_log ORDER BY seq"
+        ):
+            columns = dict(zip(_HASHED_COLUMNS, row))
+            stored_prev, stored_hash = row[-2:]
+            seq = columns["seq"]
+
             try:
-                conn.execute("BEGIN DEFERRED")
-                prev_hash = GENESIS_PREV_HASH
-                prev_seq = 0
-                checked = 0
-                head_seq: int | None = None
-                head_hash: str | None = None
+                hash_matches = stored_hash == _entry_hash(stored_prev, columns)
+            except (TypeError, ValueError):
+                hash_matches = False
 
-                rows = conn.execute(
-                    "SELECT "
-                    + ", ".join(_HASHED_COLUMNS)
-                    + ", prev_hash, hash FROM action_log ORDER BY seq"
-                )
+            loss = self._parse_loss(columns)
+            # a gap is legitimate only where the program recorded exactly
+            # these entries as removed; the hash chain still has to match
+            expected_seq = prev_seq + 1
+            if loss is not None and loss.lost_from == expected_seq:
+                expected_seq = (loss.lost_to or 0) + 1
 
-                tampered: int | None = None
-                for row in rows:
-                    columns = dict(zip(_HASHED_COLUMNS, row[: len(_HASHED_COLUMNS)]))
-                    stored_prev = row[len(_HASHED_COLUMNS)]
-                    stored_hash = row[len(_HASHED_COLUMNS) + 1]
-
-                    try:
-                        hash_matches = stored_hash == _entry_hash(stored_prev, columns)
-                    except (TypeError, ValueError):
-                        hash_matches = False
-
-                    # a gap is legitimate only where the program recorded
-                    # removed tail entries with the marker; the hash chain
-                    # still has to match
-                    is_loss_marker = (
-                        columns["action"] == "log.integrity_failed"
-                        and columns["seq"] > prev_seq
-                    )
-                    if (
-                        (columns["seq"] != prev_seq + 1 and not is_loss_marker)
-                        or stored_prev != prev_hash
-                        or not hash_matches
-                    ):
-                        tampered = columns["seq"]
-                        break
-
-                    checked += 1
-                    prev_seq = columns["seq"]
-                    prev_hash = stored_hash
-                    head_seq = columns["seq"]
-                    head_hash = stored_hash
-
-                if tampered is not None:
-                    return VerificationResult(
-                        valid=False,
-                        checked_entries=checked,
-                        head_seq=head_seq,
-                        head_hash=head_hash,
-                        broken_seq=tampered,
-                        status="tampered",
-                    )
-
-                allocated = self._highest_allocated_seq(conn)
-                conn.execute("COMMIT")
-
-                if allocated > (head_seq or 0):
-                    return VerificationResult(
-                        valid=False,
-                        checked_entries=checked,
-                        head_seq=head_seq,
-                        head_hash=head_hash,
-                        tail_truncated=True,
-                        status="tampered",
-                    )
-
-                return VerificationResult(
-                    valid=True,
-                    checked_entries=checked,
-                    head_seq=head_seq,
-                    head_hash=head_hash,
-                    status="intact",
-                )
-            except sqlite3.Error:
-                try:
-                    conn.execute("ROLLBACK")
-                except sqlite3.Error:
-                    pass
-                return VerificationResult(
+            if seq != expected_seq or stored_prev != prev_hash or not hash_matches:
+                return replace(
+                    intact,
                     valid=False,
-                    checked_entries=0,
-                    head_seq=None,
-                    head_hash=None,
-                    status="error",
+                    checked_entries=checked,
+                    head_seq=prev_seq or None,
+                    head_hash=prev_hash if checked else None,
+                    broken_seq=seq,
+                    status="tampered",
+                    recorded_losses=tuple(losses),
                 )
-        finally:
-            conn.close()
+
+            if loss is not None:
+                losses.append(loss)
+            checked += 1
+            prev_seq = seq
+            prev_hash = stored_hash
+
+        result = replace(
+            intact,
+            checked_entries=checked,
+            head_seq=prev_seq or None,
+            head_hash=prev_hash if checked else None,
+            recorded_losses=tuple(losses),
+        )
+
+        try:
+            allocated = _allocated_seq(conn)
+        except ActionLogError:
+            return replace(result, valid=False, status="tampered")
+        if allocated > prev_seq:
+            return replace(result, valid=False, tail_truncated=True, status="tampered")
+        return result
 
     @staticmethod
-    def _highest_allocated_seq(conn: sqlite3.Connection) -> int:
-        """Return the highest number AUTOINCREMENT handed out, if recorded."""
-        has_sequence = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
-            ("sqlite_sequence",),
-        ).fetchone()
-        if has_sequence is None:
-            return 0
-        row = conn.execute(
-            "SELECT seq FROM sqlite_sequence WHERE name=?", (_TABLE_NAME,)
-        ).fetchone()
-        return row[0] if row else 0
+    def _parse_loss(columns: dict[str, Any]) -> RecordedLoss | None:
+        """Read an entry that records a loss; None for every other entry."""
+        if columns["action"] != INTEGRITY_ACTION:
+            return None
+        try:
+            details = json.loads(columns["details"])
+        except (TypeError, ValueError):
+            details = None
+        if not isinstance(details, dict):
+            details = {}
+
+        def number(key: str) -> int | None:
+            value = details.get(key)
+            return value if isinstance(value, int) else None
+
+        kept = details.get("kept_files")
+        reason = details.get("reason")
+        return RecordedLoss(
+            seq=columns["seq"],
+            ts_ms=columns["ts_ms"],
+            reason=reason if isinstance(reason, str) else None,
+            lost_from=number("lost_from"),
+            lost_to=number("lost_to"),
+            kept_files=(
+                tuple(str(name) for name in kept) if isinstance(kept, list) else ()
+            ),
+        )
 
     async def append_async(self, entry: NewActionLogEntry) -> ActionLogEntry:
         """Append without blocking the event loop (async handlers use this)."""
@@ -951,63 +1396,21 @@ class ActionLog:
         return await asyncio.to_thread(self.append_batch, entries)
 
 
-class ActionLogUnavailable:
-    """Stand-in when the log could not be opened.
+class ActionLogUnavailable(ActionLog):
+    """A log that starts unavailable, without touching any file.
 
-    Every append raises ActionLogWriteError, so later parts automatically
-    block strict actions while the log is down. The system keeps running and
-    recording video; a damaged file is left untouched as evidence, and
-    `reopen()` gives a way back without a restart once the file is repaired.
+    Every append raises ActionLogWriteError, so strict actions are blocked
+    while the log is down. It is an ordinary ActionLog otherwise: reopen()
+    recovers this same object, and `available` becomes True.
     """
 
-    available = False
-
-    def __init__(self, reason: str | None = None, db_path: str | None = None) -> None:
-        self.reason = reason
-        self.last_write_error: str | None = reason
-        self._db_path = db_path
-
-    def append(self, entry: NewActionLogEntry) -> ActionLogEntry:
-        """Refuse every append: the log is not available."""
-        raise ActionLogWriteError(
-            "The action log is not available, the entry was not written"
-        )
-
-    def append_batch(self, entries: list[NewActionLogEntry]) -> list[ActionLogEntry]:
-        """Refuse the batch: the log is not available."""
-        raise ActionLogWriteError(
-            "The action log is not available, the entries were not written"
-        )
-
-    def verify(self) -> VerificationResult:
-        """Nothing to verify when the log is unavailable."""
-        return VerificationResult(
-            valid=False,
-            checked_entries=0,
-            head_seq=None,
-            head_hash=None,
-            status="unavailable",
-        )
-
-    def head(self) -> tuple[int, str] | None:
-        """No head when the log is unavailable."""
-        return None
-
-    def reopen(self, db_path: str | None = None) -> "ActionLog | ActionLogUnavailable":
-        """Try to open the log again; returns a working log or itself."""
-        path = db_path or self._db_path or default_db_path()
-        try:
-            return ActionLog.open(path)
-        except ActionLogError as err:
-            self.reason = str(err)
-            self.last_write_error = str(err)
-            return self
-
-    def close(self) -> None:
-        """Nothing to close."""
-
-    async def append_async(self, entry: NewActionLogEntry) -> ActionLogEntry:
-        """Refuse the append; see append."""
-        raise ActionLogWriteError(
-            "The action log is not available, the entry was not written"
+    def __init__(
+        self,
+        reason: str | None = None,
+        db_path: str | None = None,
+        cause: ActionLogCause = ActionLogCause.UNKNOWN,
+    ) -> None:
+        super().__init__(db_path)
+        self._mark_unavailable(
+            ActionLogError(reason or "the action log is not available", cause)
         )

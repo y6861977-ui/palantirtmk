@@ -32,6 +32,12 @@
 | 22 | Журнал работы системы | Žurnal | Gündelik |
 | 23 | Раздел «Умные функции» (лица, номера) | Akylly funksiýalar | Goşmaça mümkinçilikler |
 | 24 | Экспорт: сделать файл из записи | Eksport | Faýla çykarmak |
+| 25 | Кнопка «Сбросить»: вернуть фильтр или настройку как было. «Очистить» остается Arassalamak | Başa gaýtarmak | Dikeltmek |
+| 26 | Короткое видео из записи, которое показывают вместо полной | Gysga wideo | Deslapky görnüş |
+| 27 | Фильтр сообщений системы: «Предупреждение», рядом с «Ошибка» и «Информация» | Üns beriň | Duýduryş (это же слово у нас значит «тревога») |
+| 28 | Пометка события «Возможная угроза» | Howp bolmagy mümkin | Howply ýagdaý |
+| 29 | Указание для ИИ: что ему написать о событии | Görkezme | Sorag |
+| 30 | Откалибровать поворотную камеру: она сама измеряет свои движения | Kalibrlemek | Sazlamak |
 
 ## Как открыть язык для проверки
 
@@ -77,6 +83,16 @@
 | main stream | основной поток | esasy akym | | средняя | 7 | |
 | sub stream | дополнительный поток | goşmaça akym | | средняя | 7 | |
 | restream | рестрим | gaýtadan ýaýlym | только в настройках go2rtc | низкая | нет | |
+| input, output arguments | параметры ввода, вывода | giriş, çykyş parametrleri | только в настройках FFmpeg | средняя | нет | |
+| hardware acceleration | аппаратное ускорение | enjam tizleşdirmesi | | средняя | нет | |
+| bitrate | битрейт | tizlik (kbit/s) | назвали по смыслу | средняя | нет | |
+| stationary object | неподвижный объект | duran obýekt | | средняя | нет | |
+| prompt (AI) | промпт | görkezme | буквально «указание» | низкая | нет | 29 |
+| calibrate | откалибровать | kalibrlemek | | средняя | нет | 30 |
+| compatibility | совместимость | laýyklyk | | средняя | 16 | |
+| trusted proxy | доверенный прокси | ygtybarly proksi serwer | | средняя | 16 | |
+| header (HTTP) | заголовок | sözbaşy (header) | английское слово оставлено в скобках | средняя | нет | |
+| certificate, key | сертификат, ключ | sertifikat, açar | | средняя | нет | |
 | transcoded stream | перекодированный поток | öwrülen akym | только в настройках | низкая | нет | |
 | resolution | разрешение | şekiliň ölçegi | понятнее, чем буквальное слово | средняя | нет | |
 | frame | кадр | kadr | | высокая | 8 | |
@@ -98,7 +114,7 @@
 | attribute | признак | alamat | | низкая | нет | |
 | snapshot | снимок | surat | | средняя | 1 | 14 |
 | thumbnail | миниатюра | kiçi surat | | средняя | 2 | |
-| preview | превью | deslapky görnüş | | средняя | 2 | |
+| preview | превью | gysga wideo | короткое видео из записи; прежний вариант «deslapky görnüş» убран | средняя | нет | 26 |
 | score, confidence | оценка, точность | takyklyk | | средняя | нет | |
 | bounding box | рамка | çarçuwa | | средняя | нет | |
 | timestamp | отметка времени | sene we wagt | | высокая | 3 | |
@@ -137,7 +153,7 @@
 | edit | изменить | üýtgetmek | | высокая | 1 | |
 | apply | применить | ulanmak | | средняя | нет | |
 | undo | отменить изменения | yzyna almak | | средняя | 2 | |
-| reset | сбросить | başdaky ýagdaýyna getirmek | | средняя | нет | |
+| reset | сбросить | başa gaýtarmak | в длинном тексте: başdaky ýagdaýyna getirmek; не путать с «очистить» | средняя | нет | 25 |
 | clear | очистить | arassalamak | | высокая | 1 | |
 | copy | копировать | göçürmek | | высокая | 1 | |
 | share | поделиться | paýlaşmak | | высокая | 1 | |
@@ -148,6 +164,8 @@
 | disable | выключить | öçürmek | | высокая | 11 | |
 | on, off | вкл., выкл. | açyk, öçük | | высокая | 1, 4 | |
 | error | ошибка | ýalňyşlyk | | высокая | 13 | 19 |
+| warning | предупреждение | üns beriň | буквально «обратите внимание» | низкая | нет | 27 |
+| security concern | возможная угроза | howp bolmagy mümkin | «возможна опасность» | средняя | нет | 28 |
 | retry | повторить | gaýtadan synanyşmak | | высокая | 1 | |
 | loading | загрузка | ýüklenýär | | средняя | нет | |
 | restart | перезапустить | täzeden işletmek | | средняя | 1 | |
@@ -182,14 +200,19 @@
 13. RysgalPay, инструкция: <https://www.rysgalbank.com.tm/storage/files/Content_files_tm/Use%20case%20RysgalPay_tm.pdf>
 14. EGOVTM, государственное приложение: <https://apps.apple.com/uy/app/egovtm/id1596104956>
 15. Espero, инструкция (менее официальный источник): <https://espero.live/tk/guide>
+16. Туркменско-английский словарь Корпуса мира, на сайте детской библиотеки Туркменистана: <https://chagalar-kitaphana.gov.tm/media/ebook/2025/04/06/EnglishTurkmen_Dictionary.pdf>
+17. Туркменский орфографический словарь hunspell (только написание): <https://github.com/nazartm/turkmen-spell-check-dictionary>
+18. Англо-туркменский словарь SIL International, 2014: <https://chagalar-kitaphana.gov.tm/media/ebook/2025/04/07/I%C5%88lis%C3%A7eT%C3%BCrkmen%C3%A7e_s%C3%B6zl%C3%BCk-2014.pdf>
 
 ## Что не переведено
 
 Вместо непереведенного текста показывается русский, а если нет и его, английский.
 
-- Редкие звуки в `audio.json` (371 из 500): список типа «звук ксилофона» взят из набора AudioSet, для многих звуков нет устойчивого туркменского названия. Переведены бытовые звуки и звуки для охраны.
-- Тонкие настройки FFmpeg, ONVIF, MQTT, прокси, TLS и моделей в `config/global.json` (393 из 775) и `config/cameras.json` (193 из 522): их меняет инженер, а термины без проверки специалистом были бы догадкой.
-- Названия готовых наборов FFmpeg в `views/settings.json` (46 из 1441): это имена, а не слова.
+Без перевода 240 строк из 5262. Полный список с причинами лежит в [tk-new-texts.md](tk-new-texts.md).
+
+- `audio.json`, 191 из 500: редкие инструменты, стили музыки и шумы, для которых мы не нашли слова ни в словаре, ни в туркменском тексте.
+- `config/global.json` (17 из 775) и `config/cameras.json` (10 из 522): поля для инженера и поля, которых нет на экране.
+- `views/settings.json`, 22 из 1441: в основном имена вроде `NVIDIA GPU` и `VAAPI`.
 
 ## Даты и числа
 

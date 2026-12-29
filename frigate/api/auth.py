@@ -2,7 +2,6 @@
 
 import base64
 import hashlib
-import ipaddress
 import json
 import logging
 import os
@@ -21,7 +20,11 @@ from joserfc import jwt
 from peewee import DoesNotExist
 from slowapi import Limiter
 
-from frigate.action_log.api import get_failed_login_grouping, log_auth_event
+from frigate.action_log.api import (
+    get_failed_login_grouping,
+    get_remote_addr,
+    log_auth_event,
+)
 from frigate.action_log.media_auth import classify_media_url, log_media_auth
 from frigate.api.defs.request.app_body import (
     AppPostLoginBody,
@@ -314,57 +317,6 @@ class FailedLoginTracker:
 
 
 failed_logins = FailedLoginTracker()
-
-
-def get_remote_addr(request: Request):
-    # fall back to the direct TCP peer when no proxy chain is present
-    direct_addr = request.client.host if request.client else None
-
-    forwarded_for = request.headers.get("x-forwarded-for")
-    if not forwarded_for:
-        return direct_addr or "127.0.0.1"
-
-    route = list(reversed(forwarded_for.split(",")))
-    logger.debug(f"IP Route: {[r for r in route]}")
-    trusted_proxies = [
-        ipaddress.ip_network(proxy, strict=False)
-        for proxy in request.app.frigate_config.auth.trusted_proxies
-    ]
-
-    # return the first remote address that is not trusted
-    for addr in route:
-        try:
-            ip = ipaddress.ip_address(addr.strip())
-        except ValueError:
-            logger.debug("Invalid address in X-Forwarded-For header")
-            return direct_addr or "127.0.0.1"
-
-        logger.debug(f"Checking {ip} (v{ip.version})")
-        trusted = False
-        for trusted_proxy in trusted_proxies:
-            logger.debug(
-                f"Checking against trusted proxy: {trusted_proxy} (v{trusted_proxy.version})"
-            )
-            if trusted_proxy.version == 4:
-                ipv4 = ip.ipv4_mapped if ip.version == 6 else ip
-                if ipv4 is not None and ipv4 in trusted_proxy:
-                    trusted = True
-                    logger.debug(f"Trusted: {str(ip)} by {str(trusted_proxy)}")
-                    break
-            elif trusted_proxy.version == 6 and ip.version == 6:
-                if ip in trusted_proxy:
-                    trusted = True
-                    logger.debug(f"Trusted: {str(ip)} by {str(trusted_proxy)}")
-                    break
-        if trusted:
-            logger.debug(f"{ip} is trusted")
-            continue
-        else:
-            logger.debug(f"First untrusted IP: {str(ip)}")
-            return str(ip)
-
-    # every hop in the route was trusted, so fall back to the direct peer
-    return direct_addr or "127.0.0.1"
 
 
 def _cleanup_first_load_seen() -> None:

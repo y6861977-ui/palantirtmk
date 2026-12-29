@@ -75,7 +75,7 @@ def actor_from_request(request: Request) -> tuple[str, str | None, str | None]:
     return "user", username, role
 
 
-def _remote_addr(request: Request) -> str:
+def get_remote_addr(request: Request) -> str:
     """Client address with the same trusted-proxy walk as the auth code.
 
     Starts from the entry nginx appended and skips configured trusted
@@ -114,8 +114,8 @@ def request_ip(request: Request) -> str:
     """The address worked out by the dependency, or computed on the spot."""
     ip = getattr(request.state, IP_STATE_KEY, None)
     if ip is not None:
-        return ip
-    return _remote_addr(request)
+        return str(ip)
+    return get_remote_addr(request)
 
 
 def _int_ms(value: Any) -> int | None:
@@ -470,7 +470,7 @@ async def action_log_dependency(request: Request) -> None:
             ) from None
         return
 
-    request.state.action_log_ip = _remote_addr(request)
+    request.state.action_log_ip = get_remote_addr(request)
 
     if spec is None:
         return

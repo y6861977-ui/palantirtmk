@@ -20,7 +20,6 @@ from peewee_migrate import Router
 from frigate.action_log import (
     ActionLog,
     ActionLogError,
-    ActionLogUnavailable,
     NewActionLogEntry,
 )
 from frigate.action_log import default_db_path as default_action_log_db_path
@@ -130,7 +129,7 @@ class FrigateApp:
         self.processes: dict[str, int] = {}
         self.embeddings: EmbeddingsContext | None = None
         self.config_holder = ConfigHolder(config)
-        self.action_log: ActionLog | ActionLogUnavailable | None = None
+        self.action_log: ActionLog | None = None
 
     @property
     def config(self) -> FrigateConfig:
@@ -270,22 +269,22 @@ class FrigateApp:
                 chown_to_runtime(db_file)
 
     def init_action_log(self) -> None:
-        # the log must never stop the system from starting: a damaged or
-        # unwritable file is reported, cameras keep recording, appends are
-        # refused with ActionLogWriteError, and the damaged file is left
-        # untouched as evidence
-        try:
-            self.action_log = ActionLog.open()
-            for suffix in ("", "-wal", "-shm"):
-                db_file = default_action_log_db_path() + suffix
-                if os.path.exists(db_file):
-                    chown_to_runtime(db_file)
-        except ActionLogError as err:
-            logger.error("Unable to open the action log: %s", err)
-            self.action_log = ActionLogUnavailable(
-                reason=str(err),
-                db_path=default_action_log_db_path(),
+        # the log must never stop the system from starting: cameras keep
+        # recording, appends are refused with ActionLogWriteError, and the
+        # same object works again after a successful reopen()
+        db_path = default_action_log_db_path()
+        self.action_log = ActionLog.open_or_unavailable(db_path)
+        if not self.action_log.available:
+            logger.error(
+                "The action log is not available (%s): %s",
+                self.action_log.cause,
+                self.action_log.reason,
             )
+
+        for suffix in ("", "-wal", "-shm", ".lock"):
+            db_file = db_path + suffix
+            if os.path.exists(db_file):
+                chown_to_runtime(db_file)
 
     def _log_system_event(self, action: str) -> None:
         """Best-effort system start/stop entry (design section 1.3)."""
