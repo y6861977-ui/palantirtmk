@@ -16,6 +16,8 @@ import uvicorn
 from peewee import SqliteDatabase
 from peewee_migrate import Router
 
+from frigate.action_log import ActionLog
+from frigate.action_log import default_db_path as default_action_log_db_path
 from frigate.analytics.reporter import AnalyticsReporter
 from frigate.api.auth import hash_password
 from frigate.api.fastapi_app import create_fastapi_app
@@ -122,6 +124,7 @@ class FrigateApp:
         self.processes: dict[str, int] = {}
         self.embeddings: EmbeddingsContext | None = None
         self.config_holder = ConfigHolder(config)
+        self.action_log: ActionLog | None = None
 
     @property
     def config(self) -> FrigateConfig:
@@ -257,6 +260,24 @@ class FrigateApp:
         # a root frigate service creates these as root; wal and shm recreated
         # later in the run are realigned by the per-boot /config sweep
         for db_file in db_files:
+            if os.path.exists(db_file):
+                chown_to_runtime(db_file)
+
+    def init_action_log(self) -> None:
+        # the log must never stop the system from starting: cameras keep
+        # recording, appends are refused with ActionLogWriteError, and the
+        # same object works again after a successful reopen()
+        db_path = default_action_log_db_path()
+        self.action_log = ActionLog.open_or_unavailable(db_path)
+        if not self.action_log.available:
+            logger.error(
+                "The action log is not available (%s): %s",
+                self.action_log.cause,
+                self.action_log.reason,
+            )
+
+        for suffix in ("", "-wal", "-shm", ".lock"):
+            db_file = db_path + suffix
             if os.path.exists(db_file):
                 chown_to_runtime(db_file)
 
@@ -680,6 +701,7 @@ class FrigateApp:
         self.init_camera_metrics()
         self.init_queues()
         self.init_database()
+        self.init_action_log()
         self.init_onvif()
         self.init_recording_manager()
         self.init_review_segment_manager()
@@ -823,6 +845,9 @@ class FrigateApp:
         self.frigate_watchdog.join()
         self.camera_maintainer.join()
         self.db.stop()
+
+        if self.action_log:
+            self.action_log.close()
 
         # Save embeddings stats to disk
         if self.embeddings:
