@@ -11,6 +11,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatDistance } from "date-fns";
 import { format } from "date-fns/format";
+import { hiddenLanguageKeys, supportedLanguageKeys } from "../../src/lib/const";
 import { tk } from "../../src/lib/date-locale/tk";
 import { test, expect } from "../fixtures/frigate-test";
 
@@ -41,16 +42,6 @@ const placeholders = (text: string) =>
   (text.match(/\{\{.*?\}\}|<\/?\w+ ?\/?>/g) ?? []).sort();
 
 test.describe("Turkmen interface @medium @mobile", () => {
-  test("is not offered in the language menu", async ({ frigateApp }) => {
-    await frigateApp.goto("/");
-    const { page } = frigateApp;
-
-    await page.getByRole("button", { name: "Settings" }).first().click();
-    await page.getByText("Languages", { exact: true }).click();
-    await expect(page.getByLabel("Magyar (Hungarian)")).toBeVisible();
-    await expect(page.getByLabel(/Türkmençe/)).toHaveCount(0);
-  });
-
   test("opens by address, stays after a reload and can be left", async ({
     frigateApp,
   }) => {
@@ -58,7 +49,7 @@ test.describe("Turkmen interface @medium @mobile", () => {
     await frigateApp.goto("/review?language=tk&severity=detection");
 
     await expect(page.locator("html")).toHaveAttribute("lang", "tk");
-    await expect(page.getByText("Anyklamalar").first()).toBeVisible();
+    await expect(page).toHaveTitle("Wakalar - Frigate");
     await expect(page).not.toHaveURL(/language=/);
 
     await page.reload();
@@ -90,12 +81,28 @@ test.describe("Turkmen interface @medium @mobile", () => {
   });
 });
 
+test.describe("Turkmen before approval @medium", () => {
+  test.use({ locale: "tk-TM" });
+
+  test("is not in the language menu and is not picked from the browser", async ({
+    frigateApp,
+  }) => {
+    // the menu lists exactly these keys
+    expect(supportedLanguageKeys).not.toContain("tk");
+    expect(hiddenLanguageKeys).toContain("tk");
+
+    await frigateApp.goto("/");
+    await expect(frigateApp.page.locator("html")).toHaveAttribute("lang", "en");
+  });
+});
+
 test.describe("Turkmen plural forms @medium", () => {
   test.use({ locale: "ru-RU" });
 
   test("do not depend on the browser knowing Turkmen", async ({
     frigateApp,
   }) => {
+    test.skip(frigateApp.isMobile, "The status bar is desktop-only");
     const { page } = frigateApp;
     await page.addInitScript(() => {
       const Original = Intl.PluralRules;
@@ -107,8 +114,8 @@ test.describe("Turkmen plural forms @medium", () => {
     });
     await frigateApp.goto("/export?language=tk");
     await expect(page.locator("html")).toHaveAttribute("lang", "tk");
-    await expect(page.getByText(/^\d+ eksport$/).first()).toBeVisible();
-    await expect(page.getByText(/^\d+ экспорт/)).toHaveCount(0);
+    // the number is one that takes "few" in Russian
+    await expect(page.getByText(/^[2-4] ulgam habarnamasy$/)).toBeVisible();
   });
 });
 

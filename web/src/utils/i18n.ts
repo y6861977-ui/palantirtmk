@@ -144,12 +144,4 @@ i18n
     },
   });
 
-// Turkmen has the same plural forms as English (one, other). A browser without
-// Turkmen data would silently use the rule of its own language, for example the
-// Russian "few", and the text would fall back to Russian.
-const { pluralResolver } = i18n.services;
-const getPluralRule = pluralResolver.getRule.bind(pluralResolver);
-pluralResolver.getRule = (code: string, options?: object) =>
-  getPluralRule(code === "tk" ? "en" : code, options);
-
 export default i18n;

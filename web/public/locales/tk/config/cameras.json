@@ -64,6 +64,7 @@
   },
   "detect": {
     "label": "Obýekt anyklama",
+    "description": "Obýekt anyklamakda ulanylýan «detect» akymynyň sazlamalary.",
     "enabled": {
       "label": "Obýekt anyklamagy açmak",
       "description": "Bu kamerada obýekt anyklamagy açmak ýa-da öçürmek."
@@ -101,6 +102,10 @@
       "description": "Tanamaga synanyşmak üçin ýüzüň iň kiçi meýdany (piksel)."
     }
   },
+  "ffmpeg": {
+    "label": "Akymlar (FFmpeg)",
+    "description": "Kameranyň akymlary we FFmpeg sazlamalary: programmanyň ýeri, parametrler, enjam tizleşdirmesi we her roluň çykyş parametrleri."
+  },
   "live": {
     "label": "Göni ýaýlymy oýnatmak",
     "description": "Göni ýaýlymyň akymyny, ölçegini we hilini dolandyrýan sazlamalar.",
@@ -108,6 +113,13 @@
       "label": "Göni ýaýlym akymlarynyň atlary"
     },
     "transcode": {
+      "label": "Öwrülen akymlar",
+      "enabled": {
+        "label": "Öwrülen akymlary açmak"
+      },
+      "source": {
+        "label": "Asyl akym"
+      },
       "qualities": {
         "height": {
           "label": "Beýikligi"
@@ -211,8 +223,26 @@
       "description": "Görkezilen ýerlerde obýekt anyklanmagynyň öňüni alýan maska."
     },
     "genai": {
+      "label": "Obýektleriň emeli aň sazlamalary",
+      "description": "Yzarlanýan obýektleri emeli aň arkaly beýan etmegiň sazlamalary.",
+      "enabled": {
+        "label": "Emeli aňy açmak",
+        "description": "Yzarlanýan obýektleriň beýanyny emeli aň arkaly döretmek."
+      },
+      "use_snapshot": {
+        "label": "Suratlary ulanmak",
+        "description": "Beýan döretmek üçin kiçi suratlaryň ýerine obýektiň suratlaryny ulanmak."
+      },
+      "objects": {
+        "label": "Beýan edilýän obýektler",
+        "description": "Emeli aňa iberilýän obýekt görnüşleriniň sanawy."
+      },
       "required_zones": {
-        "label": "Hökmany zolaklar"
+        "label": "Hökmany zolaklar",
+        "description": "Beýan döremegi üçin obýektiň girmeli zolaklary."
+      },
+      "debug_save_thumbnails": {
+        "label": "Kiçi suratlary saklamak"
       }
     }
   },
@@ -397,10 +427,31 @@
         "label": "Anyklamanyň tamamlanýan wagty",
         "description": "Anyklama sebäp bolan hereket kesilenden näçe sekunt soň anyklamanyň tamamlanýandygy."
       }
+    },
+    "genai": {
+      "label": "Emeli aňyň sazlamalary",
+      "description": "Wakalaryň beýanyny we gysgaça mazmunyny emeli aň arkaly döretmegiň sazlamalary.",
+      "enabled": {
+        "label": "Emeli aň beýanlaryny açmak",
+        "description": "Wakalaryň emeli aň beýanlaryny açmak ýa-da öçürmek."
+      },
+      "alerts": {
+        "label": "Duýduryşlar üçin emeli aňy açmak",
+        "description": "Duýduryşlaryň beýanyny emeli aň arkaly döretmek."
+      },
+      "detections": {
+        "label": "Anyklamalar üçin emeli aňy açmak",
+        "description": "Anyklamalaryň beýanyny emeli aň arkaly döretmek."
+      },
+      "preferred_language": {
+        "label": "Beýanyň dili",
+        "description": "Emeli aňyň haýsy dilde jogap bermelidigi."
+      }
     }
   },
   "semantic_search": {
     "label": "Many boýunça gözleg",
+    "description": "Meňzeş obýektleri tapýan many boýunça gözlegiň sazlamalary.",
     "triggers": {
       "label": "Triggerler",
       "friendly_name": {
@@ -452,6 +503,7 @@
     },
     "retain": {
       "label": "Suratlaryň saklanyş möhleti",
+      "description": "Suratlaryň saklanyş möhletiniň sazlamalary: adaty gün sany we aýry-aýry obýektler üçin möhletler.",
       "default": {
         "label": "Adaty saklanyş möhleti",
         "description": "Suratlaryň adatça näçe gün saklanýandygy."
@@ -500,6 +552,10 @@
       "label": "Tekstiň effekti"
     }
   },
+  "mqtt": {
+    "label": "MQTT",
+    "description": "Suratlary MQTT arkaly ibermegiň sazlamalary."
+  },
   "notifications": {
     "label": "Bildirişler",
     "description": "Bu kameranyň bildirişleriniň sazlamalary.",
@@ -517,6 +573,8 @@
     }
   },
   "onvif": {
+    "label": "ONVIF",
+    "description": "Bu kamerada ONVIF birikdirmesiniň we PTZ awtomatik yzarlamagyň sazlamalary.",
     "autotracking": {
       "label": "Awtomatik yzarlama",
       "description": "PTZ kameranyň hereketdäki obýekti awtomatik yzarlap, kadryň ortasynda saklamagy.",
@@ -562,7 +620,8 @@
     "description": "Ulgam sahypasyndan kameranyň özüne göni girmek üçin salgy"
   },
   "profiles": {
-    "label": "Profiller"
+    "label": "Profiller",
+    "description": "Atly sazlama toplumlary. Olary ulgam işläp durka işjeňleşdirip bolýar."
   },
   "zones": {
     "label": "Zolaklar",

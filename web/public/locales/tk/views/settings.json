@@ -526,7 +526,7 @@
   "cameraManagement": {
     "title": "Kameralary dolandyrmak",
     "description": "Kameralary goşuň, üýtgediň we pozuň, olary işlediň ýa-da öçüriň, profiller we kamera görnüşi üçin aýratyn sazlamalary belläň. Akymlary, anyklamagy, hereketi we beýleki sazlamalary «Kamera konfigurasiýasy» bölüminde sazlaň.",
-    "addCamera": "Täze kamera goşmak",
+    "addCamera": "Kamera goşmak",
     "deleteCamera": "Kamerany pozmak",
     "deleteCameraDialog": {
       "title": "Kamerany pozmak",
@@ -1562,6 +1562,37 @@
       "search": "Belgini gözläň ýa-da giriziň",
       "useCustom": "Ulanmak: «{{value}}»"
     },
+    "liveStreams": {
+      "streamNameLabel": "Akymyň ady",
+      "streamNamePlaceholder": "mysal üçin, Esasy HD akym",
+      "go2rtcStreamLabel": "go2rtc akymy",
+      "go2rtcStreamPlaceholder": "go2rtc akymyny saýlaň",
+      "go2rtcStreamSearch": "Akymyň adyny gözläň ýa-da giriziň…",
+      "noGo2rtcStreams": "go2rtc akymy goşulmadyk",
+      "availableStreams": "Elýeterli akymlar",
+      "useCustom": "Ulanmak: \"{{value}}\"",
+      "addStream": "Akym goşmak",
+      "reorderHandle": "Tertibini üýtgetmek üçin süýräň",
+      "transcodedBadge": "Öwrülen",
+      "autoOrder": "Awtomatik tertip",
+      "autoOrderTips": "Her akymyň tizligini ölçäp, iň ýokarysyny birinji goýmak",
+      "measuring": "Ölçelýär…",
+      "rate": "{{kbps}} kbit/s",
+      "rateSet": "{{kbps}} kbit/s (bellenen)",
+      "rateFailed": "Ölçäp bolmady"
+    },
+    "liveTranscode": {
+      "title": "Öwrülen akymlar",
+      "description": "Kimdir biri görýän wagty go2rtc esasy akymdan pes hilli goşmaça akymlary taýýarlaýar.",
+      "unavailable": "Öwrülen akymlar üçin go2rtc akymy gerek. Ilki go2rtc akymlary bölüminde akym goşuň.",
+      "enable": "Öwrülen akymlary açmak",
+      "source": "Asyl akym",
+      "height": "Beýikligi",
+      "heightOption": "{{height}}p",
+      "bitrate": "Tizligi (kbit/s)",
+      "addQuality": "Hil goşmak",
+      "removeQuality": "Hili aýyrmak"
+    },
     "timezone": {
       "defaultOption": "Brauzeriň sagat guşaklygyny ulanmak"
     },
@@ -1573,15 +1604,22 @@
       "remove": "Aýyrmak"
     },
     "ffmpegArgs": {
+      "preset": "Taýýar sazlama",
+      "manual": "Öz parametrleriňiz",
       "inherit": "Kameranyň sazlamasyndan almak",
       "default": "Adaty",
       "auto": "Awtomatik",
+      "autoDescription": "Frigate Nvidia ýa-da VAAPI enjamyny özi tapýar. Ýatda saklanandan soň bu ýerde tapylan sazlama görkezilýär, tapylmasa, «Öçük» ýazylýar. Beýleki enjamlar üçin taýýar sazlamany özüňiz saýlaň.",
       "disabled": "Öçük",
-      "useGlobalSetting": "Umumy sazlamadan almak"
+      "useGlobalSetting": "Umumy sazlamadan almak",
+      "selectPreset": "Taýýar sazlamany saýlaň",
+      "manualPlaceholder": "FFmpeg parametrlerini giriziň"
     },
     "cameraInputs": {
       "itemTitle": "Akym {{index}}",
       "sourceMode": {
+        "manual": "Akymyň salgysyny özüm girizmek",
+        "go2rtcStreamSearch": "Akym gözläň…",
         "availableStreams": "Elýeterli akymlar",
         "noMatchingStreams": "Gabat gelýän akym ýok"
       }
@@ -1817,6 +1855,48 @@
   "confirmReset": "Başdaky ýagdaýa getirmegi tassyklaň",
   "resetToDefaultDescription": "Bu bölümdäki ähli sazlamalar başdaky bahalaryna gaýtarylar. Muny yzyna gaýtaryp bolmaýar.",
   "resetToGlobalDescription": "Bu bölümdäki sazlamalar umumy bahalara gaýtarylar. Muny yzyna gaýtaryp bolmaýar.",
+  "go2rtcStreams": {
+    "title": "go2rtc akymlary",
+    "description": "Kamera akymlaryny paýlaýan go2rtc sazlamalaryny dolandyryň. Her akymyň ady we bir ýa-da birnäçe salgysy bolýar.",
+    "addStreamDesc": "Täze akymyň adyny giriziň. Kameranyň konfigurasiýasynda akym şu at bilen görkezilýär.",
+    "addUrl": "Salgy goşmak",
+    "sourceNumber": "Çeşme {{index}}",
+    "streamNamePlaceholder": "mysal üçin, front_door",
+    "streamUrlPlaceholder": "mysal üçin, rtsp://user:pass@192.168.1.100/stream",
+    "deleteStream": "Akymy pozmak",
+    "deleteStreamConfirm": "\"{{streamName}}\" akymyny pozmak isleýärsiňizmi? Bu akymy ulanýan kameralar işlemän biler.",
+    "noStreams": "go2rtc akymy goşulmadyk. Başlamak üçin akym goşuň.",
+    "validation": {
+      "nameRequired": "Akymyň adyny giriziň",
+      "nameDuplicate": "Beýle atly akym eýýäm bar",
+      "nameInvalid": "Akymyň adynda diňe harp, san, aşaky çyzyk we defis bolup biler",
+      "urlRequired": "Azyndan bir salgy gerek"
+    },
+    "renameStream": "Akymyň adyny üýtgetmek",
+    "renameStreamDesc": "Bu akyma täze at giriziň. Ady üýtgese, akymy öňki ady bilen ulanýan kameralar ýa-da beýleki akymlar işlemän biler.",
+    "newStreamName": "Akymyň täze ady",
+    "ffmpeg": {
+      "useFfmpegModule": "Laýyklyk tertibini ulanmak (ffmpeg)",
+      "video": "Wideo",
+      "audio": "Ses",
+      "hardware": "Enjam tizleşdirmesi",
+      "videoCopy": "Üýtgetmezden geçirmek",
+      "videoH264": "H.264 görnüşine öwürmek",
+      "videoH265": "H.265 görnüşine öwürmek",
+      "videoExclude": "Aýyrmak",
+      "audioAac": "AAC görnüşine öwürmek",
+      "audioOpus": "Opus görnüşine öwürmek",
+      "audioPcmu": "PCM μ-law görnüşine öwürmek",
+      "audioPcma": "PCM A-law görnüşine öwürmek",
+      "audioPcm": "PCM görnüşine öwürmek",
+      "audioMp3": "MP3 görnüşine öwürmek",
+      "hardwareNone": "Enjam tizleşdirmesiz",
+      "hardwareAuto": "Awtomatik (maslahat berilýär)",
+      "addVideoCodec": "Wideo kodegini goşmak",
+      "addAudioCodec": "Ses kodegini goşmak",
+      "removeCodec": "Kodegi aýyrmak"
+    }
+  },
   "birdseye": {
     "cameraOrder": {
       "label": "Kameralaryň tertibi",
@@ -1886,11 +1966,116 @@
     "large": "Uly"
   },
   "configMessages": {
+    "review": {
+      "recordDisabled": "Ýazgy öçük, wakalar döremez.",
+      "recordRuntimeDisabled": "Ýazgy konfigurasiýada açyk, ýöne häzir bu kamerada öçürilen, şonuň üçin wakalar döremez. Ony kameranyň göni ýaýlym sahypasynda ýene açyň ýa-da işjeň profiliň öçürýändigini barlaň.",
+      "detectDisabled": "Obýekt anyklama öçük. Duýduryşlar we anyklamalar diňe obýekt anyklananda döreýär.",
+      "detectRuntimeDisabled": "Obýekt anyklama konfigurasiýada açyk, ýöne häzir bu kamerada öçürilen. Duýduryşlar we anyklamalar diňe obýekt anyklananda döreýär. Ony kameranyň göni ýaýlym sahypasynda ýene açyň ýa-da işjeň profiliň öçürýändigini barlaň.",
+      "allNonAlertDetections": "Duýduryş bolmadyk ähli hereketler anyklama hasaplanar.",
+      "genaiImageSourceRecordingsRecordDisabled": "Suratyň çeşmesi hökmünde «recordings» saýlanan, ýöne ýazgy öçük. Frigate deslapky görnüşiň suratlaryny ulanar.",
+      "genaiImageSourceRecordingsRecordRuntimeDisabled": "Suratyň çeşmesi hökmünde «recordings» saýlanan, ýöne ýazgy konfigurasiýada açyk bolsa-da, häzir bu kamerada öçürilen. Frigate deslapky görnüşiň suratlaryny ulanar."
+    },
     "live": {
       "noGo2rtcStream": "Bu kameranyň göni ýaýlymy ýönekeý pleýerde görkezilýär: kadr az we ses ýok. Bökdençsiz wideo we ses üçin bu kamera go2rtc akymyny goşuň."
     },
+    "audio": {
+      "noAudioRole": "Hiç bir akyma «audio» roly berilmedik. Ses anyklamagyň işlemegi üçin bu roly bir akyma bermeli."
+    },
+    "audioTranscription": {
+      "audioDetectionDisabled": "Bu kamerada ses anyklama öçük. Sesi tekste öwürmek üçin ses anyklama açyk bolmaly.",
+      "audioDetectionRuntimeDisabled": "Ses anyklama konfigurasiýada açyk, ýöne häzir bu kamerada öçürilen, şonuň üçin ses tekste öwrülmez. Ony kameranyň göni ýaýlym sahypasynda ýene açyň ýa-da işjeň profiliň öçürýändigini barlaň.",
+      "genaiProviderSelected": "GenAI prowaýderi saýlanan, şonuň üçin enjam we modeliň ölçegi hasaba alynmaýar."
+    },
+    "detect": {
+      "fpsGreaterThanFive": "Anyklama üçin sekuntda 5-den köp kadr maslahat berilmeýär. Uly baha ulgamy haýalladyp biler we peýda bermez.",
+      "resolutionNotProbed": "Frigate bu kameranyň «detect» akymynyň ölçegini kesgitläp bilmedi, şonuň üçin 1280x720 ulanylýar. Bu ölçeg kamera gabat gelmän biler. Akymyň hakyky inini we beýikligini giriziň.",
+      "disabled": "Obýekt anyklama öçük. Suratlar, wakalar we akylly funksiýalar (ýüz tanamak, ulag belgisini tanamak, emeli aň) işlemez.",
+      "runtimeDisabled": "Obýekt anyklama konfigurasiýada açyk, ýöne häzir bu kamerada öçürilen. Ol kameranyň göni ýaýlym sahypasynda ýene açylýança ýa-da işjeň profil ony öçürmegi bes edýänçä suratlar, wakalar we akylly funksiýalar (ýüz tanamak, ulag belgisini tanamak, emeli aň) işlemez.",
+      "sceneWithoutModel": "Bu sahna üçin anyklama modeli goşulmadyk, şonuň üçin kamera «Adaty» modeli ulanýar. Kameranyň öz modeli bolar ýaly bu sahna üçin model goşuň.",
+      "resolutionShouldBeMultipleOfFour": "Gowy netije üçin anyklama şekiliniň ini we beýikligi 4-e bölünmeli. Beýleki jübüt sanlarda şekil biraz bozulyp biler.",
+      "aspectRatioMismatch": "Girizen iniňiz we beýikligiňiz häzirki anyklama ölçeginiň gatnaşygyna gabat gelmeýär. Şekil süýnüp ýa-da bozulyp biler.",
+      "maxFramesSet": "Kadr çägi bellenilse, gozganman duran obýektler adaty tertipde yzarlanmaýar. Bu örän seýrek gerek bolýar, seresaplylyk bilen ulanyň.",
+      "squareResolution": "Inedördül anyklama ölçegi adaty däl. Ini we beýikligi anyklama modeliniň ölçegine däl-de, kameranyň şekiliniň gatnaşygyna (mysal üçin, 16:9) gabat gelmeli. Gatnaşyk nädogry bolsa, şekil süýner we anyklamagyň takyklygy peseler.",
+      "resolutionHigh": "Bu anyklama ölçegi maslahat berilýäninden uly. Ol ulgamy köp ýükläp biler, ýöne anyklamagyň takyklygyny artdyrmaz. Kameralaryň köpüsi üçin 1080p ýa-da ondan kiçi ölçeg maslahat berilýär.",
+      "globalResolutionMultipleCameras": "Birnäçe kamera bar, ýöne anyklama ölçegi hemmesi üçin umumy bellenen. Kameralaryň ölçegi we gatnaşygy birmeňzeş bolmasa, ini we beýikligi her kamera üçin aýratyn belläň."
+    },
+    "model": {
+      "optimizedFor320": "Frigate 320x320 ölçegli model bilen iň gowy işleýär, köp ýagdaýda şony saýlamaly. 640x640 ölçegli model haýalrak we diňe käbir ýagdaýlarda peýdaly.",
+      "inputDimensionsNotDetectResolution": "Modeliň ini we beýikligi kameranyň anyklama ölçegi däl-de, anyklama modeliniň giriş ölçegidir. Olar ulanýan modeliňiziň ölçegine gabat gelmeli, köplenç 320x320 ýa-da 640x640."
+    },
+    "ffmpeg": {
+      "hwaccelManualNotRecommended": "Enjam tizleşdirmesiniň parametrlerini özüňiz ýazmak maslahat berilmeýär. Aýratyn sebäp ýok bolsa, enjamyňyza laýyk taýýar sazlamany saýlaň.",
+      "inputsMissingGo2rtcStream": "Aşakdaky akymlaryň biri indi ýok go2rtc akymyny görkezýär. Bar bolan akymy saýlaň ýa-da kameranyň salgysyny özüňiz giriziň, ýogsam kamera birikmez."
+    },
+    "objects": {
+      "genaiNoDescriptionsProvider": "Beýan döretmek üçin «descriptions» roly berlen GenAI prowaýderi gerek."
+    },
+    "faceRecognition": {
+      "globalDisabled": "Bu kamerada ýüz tanamagyň işlemegi üçin ilki akylly funksiýalarda ýüz tanamagy açmaly.",
+      "personNotTracked": "Ýüz tanamak üçin «person» obýekti yzarlanmaly. Bu kameranyň «Obýektler» bölüminde «person» açyň.",
+      "modelSizeLarge": "«large» modeliň çalt işlemegi üçin wideokarta ýa-da NPU gerek. Diňe prosessorly ulgamda «small» ulanyň."
+    },
+    "lpr": {
+      "globalDisabled": "Bu kamerada ulag belgisini tanamagyň işlemegi üçin ilki akylly funksiýalarda ulag belgisini tanamagy açmaly.",
+      "vehicleNotTracked": "Ulag belgisini tanamak üçin ulag yzarlanmaly. Bu kameranyň «Obýektler» bölüminde «car» ýa-da başga ulag görnüşini açyň.",
+      "modelSizeLarge": "«large» model birnäçe setirli ulag belgileri üçin niýetlenen. «small» model çaltrak işleýär. Ýurduňyzda birnäçe setirli belgiler ulanylmaýan bolsa, «small» saýlaň."
+    },
     "record": {
-      "noRecordRole": "«record» roly berlen akym ýok. Ýazgy işlemez."
+      "noRecordRole": "«record» roly berlen akym ýok. Ýazgy işlemez.",
+      "noRecordSubRole": "Hiç bir akyma «record_sub» roly berilmedik. Goşmaça akymyň ýazgysy işlemez.",
+      "profileBaseDisabled": "Bu kameranyň esasy konfigurasiýasynda ýazgy öçük, şonuň üçin ony profilde açmak täsir etmeýär. Ýazgyny esasy konfigurasiýada açyň we gerek bolanda profilde öçüriň."
+    },
+    "notifications": {
+      "profileBaseDisabled": "Hiç bir kameranyň esasy konfigurasiýasynda bildirişler açyk däl, şonuň üçin olary profilde açmak täsir etmeýär. Azyndan bir kameranyň esasy konfigurasiýasynda bildirişleri açyň.",
+      "ttlDelay": "Bildiriş 30 sekunda çenli gijä galyp biler we waka tamamlanandan soň-da göni ýaýlymy açyp biler."
+    },
+    "birdseye": {
+      "objectTrackingDetectDisabled": "Birdseye yzarlanýan obýektleri görkezýär, ýöne bu kamerada obýekt anyklama öçük. Kamera Birdseye görnüşinde görünmez.",
+      "objectTrackingDetectRuntimeDisabled": "Birdseye yzarlanýan obýektleri görkezýär, ýöne obýekt anyklama konfigurasiýada açyk bolsa-da, häzir bu kamerada öçürilen. Ol kameranyň göni ýaýlym sahypasynda ýene açylýança ýa-da işjeň profil ony öçürmegi bes edýänçä kamera Birdseye görnüşinde görünmez."
+    },
+    "snapshots": {
+      "detectDisabled": "Obýekt anyklama öçük. Suratlar yzarlanýan obýektlerden alynýar, şonuň üçin olar döredilmez.",
+      "detectRuntimeDisabled": "Obýekt anyklama konfigurasiýada açyk, ýöne häzir bu kamerada öçürilen, şonuň üçin suratlar döredilmez. Ony kameranyň göni ýaýlym sahypasynda ýene açyň ýa-da işjeň profiliň öçürýändigini barlaň."
+    },
+    "semanticSearch": {
+      "jinav2SmallModelSize": "Jina V2 modeliniň «small» ölçegi operatiw ýady we prosessory köp ýükleýär. «large» modeli aýratyn wideokarta bilen ulanmak maslahat berilýär."
+    },
+    "onvif": {
+      "autotrackingNoZones": "Awtomatik yzarlamak üçin azyndan bir zolak gerek. «Maskalar / Zolaklar» bölüminde bu kamera üçin zolak dörediň, soň ony aşakda hökmany zolak hökmünde saýlaň."
+    }
+  },
+  "detectionModels": {
+    "title": "Anyklama modelleri",
+    "description": "Obýekt anyklama modellerini we olaryň işlejek enjamlaryny sazlaň. Käbir kameralara başgaça öwredilen model (mysal üçin, ýylylyk kameralary üçin) gerek bolsa, sahna üçin aýratyn model goşuň. Haýsy modeliň ulanyljakdygy kameranyň anyklama sazlamalaryndaky sahna bagly.",
+    "addModel": "Model goşmak",
+    "cameras_one": "{{count}} kamera",
+    "cameras_other": "{{count}} kamera",
+    "scene": {
+      "label": "Sahna",
+      "description": "Bu modeli ulanýan kameralar üçin at. Kameranyň anyklama sazlamalarynda şol bir sahna görkezilse, şu model ulanylýar; sahna görkezilmedik kameralar «Adaty» modeli ulanýar. Sahnalar dürli modeller üçindir, bir modeli birnäçe enjama bölmek üçin däl: şol bir model faýlyny ulanýan modeller birleşdirilýär."
+    },
+    "scenes": {
+      "default": "Adaty"
+    },
+    "hardware": {
+      "label": "Enjam",
+      "placeholder": "Enjam saýlaň",
+      "loading": "Anyklama enjamlary gözlenýär…",
+      "none": "Enjam saýlanmadyk",
+      "claimedBy": "ulanýan: {{scene}}",
+      "detectorCount": "Detektorlar",
+      "countRecommended_one": "{{count}} kamera üçin maslahat berilýär",
+      "countRecommended_other": "{{count}} kamera üçin maslahat berilýär",
+      "unrecognized": "Bu model şu ulgamda tapylmadyk enjam üçin sazlanan: {{devices}}",
+      "description": "Bu modeliň anyklama geçirýän enjamy.",
+      "detectorCountDescription": "Bu enjamda näçe anyklama prosesi işlemeli. Detektor köp bolsa, köp kamera ýetişýär, ýöne enjamyň ýady köpräk ulanylýar.",
+      "unitsDescription": "Her enjam öz anyklama prosesini işledýär. Coral ýaly paýlaşyp bolmaýan enjamy diňe bir model ulanyp bilýär."
+    },
+    "tabs": {
+      "custom": "Öz modeliňiz"
+    },
+    "plusModel": {
+      "noModelSelected": "Frigate+ modelini saýlaň"
     }
   }
 }
