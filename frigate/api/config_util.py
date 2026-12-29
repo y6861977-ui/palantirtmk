@@ -39,6 +39,10 @@ def swap_runtime_config(app: FastAPI, config: FrigateConfig) -> None:
     re-layered last: the swap rebuilt every camera from yaml, so without this a
     camera the user turned off would silently come back on.
     """
+    previous_motion = {
+        name: camera.motion.enabled
+        for name, camera in app.frigate_config.cameras.items()
+    }
     app.frigate_config = config
 
     if app.replay_manager is not None:
@@ -65,3 +69,4 @@ def swap_runtime_config(app: FastAPI, config: FrigateConfig) -> None:
         # workers still hold the live toggle values, so correct only the
         # config object here rather than re-broadcasting every override
         app.dispatcher.reapply_runtime_state_to_config()
+        app.dispatcher.publish_motion_changes(previous_motion)
