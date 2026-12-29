@@ -285,6 +285,7 @@ class ViewGroupManager:
         if (
             action == "view.archive"
             and rounded[0] is not None
+            and group.range_start is not None
             and group.range_end is not None
             and (
                 rounded[0] >= group.range_end

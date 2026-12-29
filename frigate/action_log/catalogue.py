@@ -251,6 +251,7 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
             methods=POST,
             camera_param="camera_name",
             range_params=("start_time", "end_time"),
+            special=SPECIAL_PART5,
         ),
     ),
     (
@@ -261,9 +262,13 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
             methods=POST,
             camera_param="camera_name",
             range_params=("start_time", "end_time"),
+            special=SPECIAL_PART5,
         ),
     ),
-    ("/exports/batch", ActionSpec("export.create", STRICT, methods=POST)),
+    (
+        "/exports/batch",
+        ActionSpec("export.create", STRICT, methods=POST, special=SPECIAL_PART5),
+    ),
     (
         "/exports/delete",
         ActionSpec("export.delete", STRICT, methods=POST),

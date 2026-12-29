@@ -17,6 +17,13 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from frigate.action_log import ActionLogWriteError
+from frigate.action_log.commands import (
+    build_export_context,
+    chat_action_guard,
+    export_initiators,
+    write_export_start,
+)
 from frigate.api.auth import (
     allow_any_authenticated,
     get_allowed_cameras_for_filter,
@@ -538,7 +545,10 @@ async def _execute_find_similar_objects(
 
 @router.post(
     "/chat/execute",
-    dependencies=[Depends(allow_any_authenticated())],
+    dependencies=[
+        Depends(allow_any_authenticated()),
+        Depends(chat_action_guard("camera.command")),
+    ],
     summary="Execute a tool",
     description="Execute a tool function call from an LLM.",
 )
@@ -858,6 +868,23 @@ async def _execute_create_export(
         export_case_id,
         chapters=config.cameras[camera].record.export.chapters,
     )
+    context = build_export_context(
+        request,
+        camera=camera,
+        name=name,
+        export_case_id=export_case_id,
+        via="ai_chat",
+        start_time=start_time,
+        end_time=end_time,
+    )
+    action_log = getattr(request.app, "action_log", None)
+    if action_log is not None:
+        try:
+            write_export_start(action_log, context)
+        except ActionLogWriteError:
+            return {"error": "Action log unavailable, export cancelled."}
+        export_initiators.register(export_job.id, context)
+
     try:
         start_export_job(config, export_job)
     except ExportQueueFullError:
@@ -1468,7 +1495,10 @@ async def _execute_pending_tools(
 
 @router.post(
     "/chat/completion",
-    dependencies=[Depends(allow_any_authenticated())],
+    dependencies=[
+        Depends(allow_any_authenticated()),
+        Depends(chat_action_guard("other.change")),
+    ],
     summary="Chat completion with tool calling",
     description=(
         "Send a chat message to the configured GenAI provider with tool calling support. "
@@ -1853,7 +1883,10 @@ async def chat_completion(
 
 @router.post(
     "/vlm/monitor",
-    dependencies=[Depends(allow_any_authenticated())],
+    dependencies=[
+        Depends(allow_any_authenticated()),
+        Depends(chat_action_guard("ai.watch", camera_from_body=True)),
+    ],
     summary="Start a VLM watch job",
     description=(
         "Start monitoring a camera with the vision provider. "
@@ -1939,7 +1972,10 @@ async def get_vlm_monitor(request: Request) -> JSONResponse:
 
 @router.delete(
     "/vlm/monitor",
-    dependencies=[Depends(allow_any_authenticated())],
+    dependencies=[
+        Depends(allow_any_authenticated()),
+        Depends(chat_action_guard("ai.watch")),
+    ],
     summary="Cancel the current VLM watch job",
     description="Cancels the running watch job if one exists.",
 )

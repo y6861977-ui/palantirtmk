@@ -11,6 +11,7 @@ import zipfile
 from collections import deque
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -21,7 +22,14 @@ from pathvalidate import sanitize_filename
 from peewee import DatabaseError, DoesNotExist, IntegrityError, fn
 from playhouse.shortcuts import model_to_dict
 
+from frigate.action_log import ActionLogWriteError
 from frigate.action_log.api import FINISH_DETAILS_STATE_KEY
+from frigate.action_log.commands import (
+    build_export_context,
+    export_initiators,
+    export_start_entry,
+    write_export_start,
+)
 from frigate.action_log.media_auth import log_api_download
 from frigate.api.auth import (
     allow_any_authenticated,
@@ -121,6 +129,37 @@ def _validate_camera_name(request: Request, camera_name: str) -> JSONResponse | 
         content={"success": False, "message": f"{camera_name} is not a valid camera."},
         status_code=404,
     )
+
+
+def _record_export_start(
+    request: Request, export_job: Any, via: str
+) -> JSONResponse | None:
+    """Strict: write the export start entry or return the 503 to answer.
+
+    Nothing is queued when the entry cannot be stored (design section 5).
+    """
+    context = build_export_context(
+        request,
+        camera=export_job.camera,
+        name=export_job.name,
+        export_case_id=export_job.export_case_id,
+        via=via,
+        start_time=export_job.request_start_time,
+        end_time=export_job.request_end_time,
+    )
+    try:
+        write_export_start(request.app.action_log, context)
+    except ActionLogWriteError:
+        logger.error("Refusing export %s: it cannot be logged", export_job.id)
+        return JSONResponse(
+            content={
+                "success": False,
+                "message": "Action log unavailable, export cancelled",
+            },
+            status_code=503,
+        )
+    export_initiators.register(export_job.id, context)
+    return None
 
 
 def _validate_export_case(export_case_id: str | None) -> JSONResponse | None:
@@ -824,6 +863,62 @@ def export_recordings_batch(
 
     export_ids: list[str] = []
     results: list[dict[str, str | None | bool | int]] = []
+
+    # strict, one entry per item, stored before anything is queued: when
+    # the log cannot hold them, no item of the batch runs (design 1.3)
+    jobs: list[tuple[int, Any]] = []
+    for index, item in enumerate(body.items):
+        if index in item_errors:
+            continue
+        jobs.append(
+            (
+                index,
+                _build_export_job(
+                    item.camera,
+                    item.start_time,
+                    item.end_time,
+                    item.friendly_name,
+                    sanitized_images[index],
+                    PlaybackSourceEnum.recordings,
+                    export_case_id,
+                    chapters=request.app.frigate_config.cameras[
+                        item.camera
+                    ].record.export.chapters,
+                    stream=body.stream,
+                ),
+            )
+        )
+
+    contexts: dict[str, Any] = {}
+    if jobs:
+        entries = []
+        for _, job in jobs:
+            context = build_export_context(
+                request,
+                camera=job.camera,
+                name=job.name,
+                export_case_id=job.export_case_id,
+                via="web",
+                start_time=job.request_start_time,
+                end_time=job.request_end_time,
+            )
+            contexts[job.id] = context
+            entries.append(export_start_entry(context))
+        try:
+            request.app.action_log.append_batch(entries)
+        except ActionLogWriteError:
+            logger.error("Refusing the export batch: it cannot be logged")
+            return JSONResponse(
+                content={
+                    "success": False,
+                    "message": "Action log unavailable, export cancelled",
+                },
+                status_code=503,
+            )
+        for job_id, context in contexts.items():
+            export_initiators.register(job_id, context)
+
+    job_by_index = dict(jobs)
     for index, item in enumerate(body.items):
         if index in item_errors:
             results.append(
@@ -839,19 +934,7 @@ def export_recordings_batch(
             )
             continue
 
-        export_job = _build_export_job(
-            item.camera,
-            item.start_time,
-            item.end_time,
-            item.friendly_name,
-            sanitized_images[index],
-            PlaybackSourceEnum.recordings,
-            export_case_id,
-            chapters=request.app.frigate_config.cameras[
-                item.camera
-            ].record.export.chapters,
-            stream=body.stream,
-        )
+        export_job = job_by_index[index]
         try:
             start_export_job(request.app.frigate_config, export_job)
         except Exception:
@@ -979,6 +1062,10 @@ def export_recording(
         chapters=chapters,
         stream=body.stream,
     )
+    refused = _record_export_start(request, export_job, "web")
+    if refused is not None:
+        return refused
+
     try:
         start_export_job(request.app.frigate_config, export_job)
     except ExportQueueFullError:
@@ -1193,6 +1280,10 @@ def export_recording_custom(
         ffmpeg_output_args,
         cpu_fallback,
     )
+    refused = _record_export_start(request, export_job, "web")
+    if refused is not None:
+        return refused
+
     try:
         start_export_job(request.app.frigate_config, export_job)
     except ExportQueueFullError:

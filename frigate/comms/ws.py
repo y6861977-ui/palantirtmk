@@ -580,6 +580,8 @@ class WebSocketClient(Communicator):
     def __init__(self, config: FrigateConfig) -> None:
         self.config = config
         self.websocket_server: WSGIServer | None = None
+        # set by FrigateApp at startup; commands are refused while it is None
+        self.action_log: Any = None
 
     def subscribe(self, receiver: Callable) -> None:
         self._dispatcher = receiver
@@ -626,6 +628,17 @@ class WebSocketClient(Communicator):
                         topic,
                         role_header,
                     )
+                    return
+
+                from frigate.action_log.commands import log_ws_command
+
+                if not log_ws_command(
+                    client.action_log,
+                    self.environ,
+                    topic,
+                    json_message["payload"],
+                ):
+                    # the command could not be logged: strict, do not execute
                     return
 
                 logger.debug(f"Publishing mqtt message from websockets at {topic}.")

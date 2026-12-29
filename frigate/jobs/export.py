@@ -13,6 +13,11 @@ from typing import Any
 
 from peewee import DoesNotExist
 
+from frigate.action_log.commands import (
+    get_log,
+    write_export_finish,
+    write_reaped_export_finish,
+)
 from frigate.comms.inter_process import InterProcessRequestor
 from frigate.config import FrigateConfig
 from frigate.config.camera.record import ChaptersEnum
@@ -27,6 +32,7 @@ from frigate.record.export import (
 from frigate.types import JobStatusTypesEnum
 
 logger = logging.getLogger(__name__)
+
 
 # Maximum number of jobs that can sit in the queue waiting to run.
 # Prevents a runaway client from unbounded memory growth.
@@ -322,6 +328,9 @@ class ExportJobManager:
                         self.queue.all_tasks_done.notify_all()
                     self.queue.not_full.notify_all()
 
+        for job in cancelled_jobs:
+            write_export_finish(get_log(), job.id, job.status)
+
         return cancelled_jobs
 
     def available_slots(self) -> int:
@@ -385,6 +394,8 @@ class ExportJobManager:
             job.end_time = time.time()
             self._broadcast_all_jobs(force=True)
             self._schedule_job_cleanup(job.id)
+            # ffmpeg failure, cancellation, and success all get their finish
+            write_export_finish(get_log(), job.id, job.status)
 
 
 _job_manager: ExportJobManager | None = None
@@ -435,6 +446,10 @@ def reap_stale_exports() -> None:
 
     for export in stale_exports:
         try:
+            # the export was interrupted by a crash or kill: close its log
+            # entry with an error (design section 5)
+            write_reaped_export_finish(get_log(), export.id)
+
             video_path = export.video_path
             has_usable_file = False
 

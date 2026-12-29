@@ -105,11 +105,11 @@ def create_fastapi_app(
 
         manager = getattr(app.state, "action_log_view_groups", None)
         if manager is not None:
-            for event in manager.close_all():
+            for view_event in manager.close_all():
                 try:
                     await app.action_log.append_async(
                         _view_group_entry(
-                            event.group, event.phase, int(time.time() * 1000)
+                            view_event.group, view_event.phase, int(time.time() * 1000)
                         )
                     )
                 except ActionLogError as err:

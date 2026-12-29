@@ -34,7 +34,8 @@ def read_entries(action_log) -> list[dict]:
     conn.row_factory = sqlite3.Row
     rows = conn.execute(
         "SELECT actor_kind, actor, role, ip, via, action, phase, result, camera,"
-        " object_id, request_id, details FROM action_log ORDER BY seq"
+        " object_id, request_id, details, range_start, range_end"
+        " FROM action_log ORDER BY seq"
     ).fetchall()
     conn.close()
     return [dict(row) for row in rows]

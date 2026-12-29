@@ -45,6 +45,8 @@ class MqttClient(Communicator):
         self.connected = False
         self.client: mqtt.Client | None = None
         self._dispatcher: Callable[[str, Any], Any] | None = None
+        # set by FrigateApp at startup; commands are logged best effort
+        self.action_log: Any = None
         self._command_router: Dispatcher | None = None
         self._worker: threading.Thread | None = None
         self._stop_event = threading.Event()
@@ -796,6 +798,11 @@ class MqttClient(Communicator):
                 logger.debug("Skipping MQTT onConnect replay request due to rate limit")
                 return
             self._last_on_connect_dispatch = now
+
+        from frigate.action_log.commands import log_mqtt_command
+
+        # mild: a broken log never blocks an MQTT command (design section 5)
+        log_mqtt_command(getattr(self, "action_log", None), topic, payload)
 
         # a raise here used to end the network thread and take MQTT down
         try:

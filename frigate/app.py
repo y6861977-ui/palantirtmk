@@ -274,6 +274,10 @@ class FrigateApp:
         # same object works again after a successful reopen()
         db_path = default_action_log_db_path()
         self.action_log = ActionLog.open_or_unavailable(db_path)
+
+        from frigate.action_log.commands import set_log
+
+        set_log(self.action_log)
         if not self.action_log.available:
             logger.error(
                 "The action log is not available (%s): %s",
@@ -402,7 +406,9 @@ class FrigateApp:
         comms: list[Communicator] = []
 
         if self.config.mqtt.enabled:
-            comms.append(MqttClient(self.config))
+            mqtt_client = MqttClient(self.config)
+            mqtt_client.action_log = self.action_log
+            comms.append(mqtt_client)
 
         notification_cameras = [
             c
@@ -413,7 +419,9 @@ class FrigateApp:
         if notification_cameras:
             comms.append(WebPushClient(self.config, self.stop_event))
 
-        comms.append(WebSocketClient(self.config))
+        ws_client = WebSocketClient(self.config)
+        ws_client.action_log = self.action_log
+        comms.append(ws_client)
         comms.append(self.inter_process_communicator)
 
         self.dispatcher = Dispatcher(
