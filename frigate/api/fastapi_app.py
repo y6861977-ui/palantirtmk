@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request
@@ -95,6 +96,24 @@ def create_fastapi_app(
             )
         )
         yield
+
+        # a graceful stop closes every viewing group, so archive sessions
+        # get their finish entry; after a crash the groups die with the
+        # process and the open start entries stay visible as unfinished
+        from frigate.action_log import ActionLogError
+        from frigate.action_log.api import _view_group_entry
+
+        manager = getattr(app.state, "action_log_view_groups", None)
+        if manager is not None:
+            for event in manager.close_all():
+                try:
+                    await app.action_log.append_async(
+                        _view_group_entry(
+                            event.group, event.phase, int(time.time() * 1000)
+                        )
+                    )
+                except ActionLogError as err:
+                    logger.error("Unable to write action log finish entry: %s", err)
 
     logger.info("Starting FastAPI app")
     app = FastAPI(

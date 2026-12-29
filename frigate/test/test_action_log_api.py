@@ -17,6 +17,7 @@ from fastapi.routing import _IncludedRouter
 
 from frigate.action_log import ActionLogUnavailable
 from frigate.action_log.catalogue import lookup
+from frigate.const import CACHE_DIR
 from frigate.models import Event, Recordings, ReviewSegment, Timeline, User
 from frigate.test.http_api.base_http_test import (
     AuthTestClient,
@@ -135,15 +136,16 @@ class TestDependencyAndMiddleware(BaseTestHttp):
         self.assertIn(response.status_code, (200, 404, 500))
 
     def test_viewing_is_grouped(self) -> None:
-        # a handled 400 keeps the response in the middleware, and grouping
-        # still collapses the requests into one entry
+        # a successful view opens one group: three requests, one start entry
+        os.makedirs(os.path.join(CACHE_DIR, "preview_frames"), exist_ok=True)
         for _ in range(3):
-            response = self.client.get("/preview/bogus/thumbnail.jpg")
-            self.assertEqual(response.status_code, 400)
+            response = self.client.get("/preview/front_door/start/1/end/2/frames")
+            self.assertEqual(response.status_code, 200)
 
         entries = read_entries(self.action_log)
         views = [e for e in entries if e["action"] == "view.images"]
         self.assertEqual(len(views), 1)
+        self.assertEqual(views[0]["phase"], "start")
 
     def test_probe_is_logged(self) -> None:
         self.client.get("/keyframe_analysis?camera=front_door")
@@ -429,12 +431,13 @@ class TestReviewFindings(BaseTestHttp):
             [("start", "ok"), ("finish", "error")],
         )
 
-    def test_view_that_raises_still_gets_an_entry(self) -> None:
+    def test_view_that_raises_opens_no_group(self) -> None:
+        # part 4: only views that actually answered open a group, so a
+        # raising handler cannot swallow the views that follow
         self.client.get("/front_door/latest.jpg")
 
         views = self.entries("view.live")
-        self.assertEqual(len(views), 1)
-        self.assertEqual(views[0]["result"], "error")
+        self.assertEqual(views, [])
 
     def test_address_from_last_forwarded_entry_and_garbage_rejected(self) -> None:
         self.client.get(
@@ -468,14 +471,18 @@ class TestReviewFindings(BaseTestHttp):
         self.assertEqual(self.entries("access.denied"), [])
 
     def test_error_view_does_not_swallow_success(self) -> None:
+        # a failed view writes nothing and opens no group: the successful
+        # view after it still gets its entry
         first = self.client.get("/preview/bogus/thumbnail.jpg")
         self.assertEqual(first.status_code, 400)
+        os.makedirs(os.path.join(CACHE_DIR, "preview_frames"), exist_ok=True)
         for _ in range(3):
-            self.client.get("/preview/bogus/thumbnail.jpg")
+            response = self.client.get("/preview/front_door/start/1/end/2/frames")
+            self.assertEqual(response.status_code, 200)
 
         views = self.entries("view.images")
         self.assertEqual(len(views), 1)
-        self.assertEqual(views[0]["result"], "error")
+        self.assertEqual(views[0]["result"], "ok")
 
     def test_denied_requests_carry_the_resource(self) -> None:
         viewer = {"remote-user": "bob", "remote-role": "viewer"}

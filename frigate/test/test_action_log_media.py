@@ -47,9 +47,20 @@ class TestUrlClassification(unittest.TestCase):
         self.assertEqual(image.action, "view.images")
         self.assertFalse(image.strict)
 
-    def test_non_downloads_are_not_classified(self) -> None:
+    def test_live_streams_are_views_not_downloads(self) -> None:
         for url in (
             "/live/jsmpeg/front_door",
+            "/live/mse/front_door",
+            "/live/webrtc/front_door",
+            "/stream/front_door",
+        ):
+            media = classify_media_url(url)
+            self.assertEqual(media.action, "view.live", url)
+            self.assertEqual(media.camera, "front_door", url)
+            self.assertFalse(media.strict)
+
+    def test_non_downloads_are_not_classified(self) -> None:
+        for url in (
             "/vod/front_door/start/1/end/2/index.m3u8",
             "/recordings/",
             "",

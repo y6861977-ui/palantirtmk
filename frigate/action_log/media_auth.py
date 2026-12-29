@@ -25,7 +25,12 @@ from frigate.action_log import (
     ActionLogError,
     NewActionLogEntry,
 )
-from frigate.action_log.api import request_ip
+from frigate.action_log.api import (
+    ViewEvent,
+    _view_group_entry,
+    get_view_group_manager,
+    request_ip,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +74,17 @@ def classify_media_url(original_url: str) -> MediaRequest | None:
             # the directory listing itself, not a file
             return None
         return MediaRequest("download.recording", parts[2], name, True)
+
+    if path.startswith("/live/"):
+        # live video in every form (MSE, WebRTC, JSMPEG) goes through /auth
+        parts = path.split("/")
+        camera = parts[3] if len(parts) > 3 else None
+        return MediaRequest("view.live", camera, None, False)
+
+    if path.startswith("/stream/"):
+        parts = path.split("/")
+        camera = parts[2] if len(parts) > 2 else None
+        return MediaRequest("view.live", camera, None, False)
 
     if path.startswith("/clips/"):
         name = os.path.basename(path)
@@ -193,6 +209,35 @@ def log_media_auth(
         camera=media.camera,
         object_id=media.object_id,
     )
+
+    if media.action.startswith("view."):
+        # live viewing through nginx: grouped like the API-side views, and
+        # never refused because of the log
+        manager = get_view_group_manager(request)
+        events = manager.record(
+            actor_kind=actor_kind,
+            actor=actor,
+            role=role,
+            ip=request_ip(request),
+            via="nginx",
+            action=media.action,
+            camera=media.camera,
+            range_start=None,
+            range_end=None,
+        )
+        written: list[ViewEvent] = []
+        for event in events:
+            try:
+                request.app.action_log.append(
+                    _view_group_entry(event.group, event.phase, int(time.time() * 1000))
+                )
+                written.append(event)
+            except ActionLogError as err:
+                logger.error("Unable to write action log entry: %s", err)
+                break
+        if len(written) != len(events):
+            manager.rollback(events[len(written) :])
+        return None
 
     try:
         # the /auth handler is sync and runs in the thread pool

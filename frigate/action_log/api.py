@@ -24,6 +24,7 @@ import os
 import re
 import time
 import uuid
+from dataclasses import dataclass
 from typing import Any
 
 from fastapi import HTTPException, Request
@@ -33,7 +34,7 @@ from frigate.action_log import (
     ActionLogWriteError,
     NewActionLogEntry,
 )
-from frigate.action_log.catalogue import MILD, ActionSpec, lookup
+from frigate.action_log.catalogue import MILD, STRICT, ActionSpec, lookup
 from frigate.action_log.storage import default_db_path
 
 logger = logging.getLogger(__name__)
@@ -165,6 +166,215 @@ class ViewGrouping:
             self._groups = {
                 k: v for k, v in self._groups.items() if now - v[0] <= self._max_age
             }
+
+
+HOUR_MS = 3_600_000
+
+# at most this many viewing groups are kept in memory
+VIEW_GROUP_LIMIT = 2000
+
+
+@dataclass
+class ViewEvent:
+    """One entry a view request produces: an opening start or a closing finish."""
+
+    phase: str
+    group: "_ViewGroup"
+
+
+@dataclass
+class _ViewGroup:
+    request_id: str
+    action: str
+    camera: str | None
+    range_start: int | None
+    range_end: int | None
+    opened: float
+    last: float
+    count: int
+    actor_kind: str
+    actor: str | None
+    role: str | None
+    ip: str | None
+    via: str
+
+
+class ViewGroupManager:
+    """Viewing groups per design section 2.
+
+    Keyed by person, address, view kind, and camera. The first request opens
+    the group with a start entry; later requests only count in memory. An
+    archive group extends to whole hours: a range beyond the recorded one
+    closes the group with a finish entry (request count and last request
+    time) and opens a new one, a rewind inside the recorded range adds no
+    entry. Groups close after the silence window or the maximum age, and
+    all of them close on shutdown. Live video gets no finish in this
+    version, the design does not want a made-up end time. The number of
+    groups is bounded; the oldest are dropped without a finish.
+    """
+
+    def __init__(
+        self,
+        clock: Any = time.monotonic,
+        window_seconds: int = GROUP_WINDOW_SECONDS,
+        max_age_seconds: int = GROUP_MAX_AGE_SECONDS,
+        max_groups: int = VIEW_GROUP_LIMIT,
+    ) -> None:
+        self._clock = clock
+        self._window = window_seconds
+        self._max_age = max_age_seconds
+        self._max_groups = max_groups
+        self._groups: dict[tuple, _ViewGroup] = {}
+
+    def record(
+        self,
+        *,
+        actor_kind: str,
+        actor: str | None,
+        role: str | None,
+        ip: str | None,
+        via: str,
+        action: str,
+        camera: str | None,
+        range_start: int | None,
+        range_end: int | None,
+    ) -> list[ViewEvent]:
+        """Decide which entries this request writes and update the groups.
+
+        The caller writes the returned entries; when a start entry cannot
+        be written, call rollback() so the group does not swallow the views
+        that follow.
+        """
+        now = self._clock()
+        key = (actor_kind, actor, ip, action, camera)
+        events: list[ViewEvent] = []
+
+        rounded = _round_out_to_hours(range_start, range_end)
+
+        group = self._groups.get(key)
+        if group is not None and (
+            now - group.last > self._window or now - group.opened > self._max_age
+        ):
+            events.append(ViewEvent("finish", group))
+            self._groups.pop(key)
+            group = None
+
+        if group is None:
+            group = _ViewGroup(
+                request_id=uuid.uuid4().hex,
+                action=action,
+                camera=camera,
+                range_start=rounded[0],
+                range_end=rounded[1],
+                opened=now,
+                last=now,
+                count=1,
+                actor_kind=actor_kind,
+                actor=actor,
+                role=role,
+                ip=ip,
+                via=via,
+            )
+            self._groups[key] = group
+            events.append(ViewEvent("start", group))
+            self._evict(now)
+            return events
+
+        # an active group: only the archive splits when the requested range
+        # goes beyond the recorded one
+        if (
+            action == "view.archive"
+            and rounded[0] is not None
+            and group.range_end is not None
+            and (
+                rounded[0] >= group.range_end
+                or (rounded[1] is not None and rounded[1] <= group.range_start)
+            )
+        ):
+            events.append(ViewEvent("finish", group))
+            new_group = _ViewGroup(
+                request_id=uuid.uuid4().hex,
+                action=action,
+                camera=camera,
+                range_start=_min_none(rounded[0], group.range_start),
+                range_end=_max_none(rounded[1], group.range_end),
+                opened=group.opened,
+                last=now,
+                count=group.count + 1,
+                actor_kind=actor_kind,
+                actor=actor,
+                role=role,
+                ip=ip,
+                via=via,
+            )
+            self._groups[key] = new_group
+            events.append(ViewEvent("start", new_group))
+            return events
+
+        group.count += 1
+        group.last = now
+        if action == "view.archive":
+            group.range_start = _min_none(rounded[0], group.range_start)
+            group.range_end = _max_none(rounded[1], group.range_end)
+        return events
+
+    def rollback(self, events: list[ViewEvent]) -> None:
+        """Drop groups whose start entry could not be written."""
+        for event in events:
+            if event.phase != "start":
+                continue
+            group = event.group
+            key = (group.actor_kind, group.actor, group.ip, group.action, group.camera)
+            if self._groups.get(key) is group:
+                self._groups.pop(key)
+
+    def close_all(self) -> list[ViewEvent]:
+        """Close every open group; only archive groups get a finish entry.
+
+        Live video has no finish in this version: the design does not want
+        a made-up end time.
+        """
+        events = [
+            ViewEvent("finish", g)
+            for g in self._groups.values()
+            if g.action == "view.archive"
+        ]
+        self._groups.clear()
+        return events
+
+    def _evict(self, now: float) -> None:
+        while len(self._groups) > self._max_groups:
+            oldest = min(self._groups, key=lambda k: self._groups[k].last)
+            self._groups.pop(oldest)
+
+
+def _round_out_to_hours(
+    range_start: int | None, range_end: int | None
+) -> tuple[int | None, int | None]:
+    """Round a requested range outward to whole hours (design section 2)."""
+    if range_start is None:
+        return None, None
+    start = (range_start // HOUR_MS) * HOUR_MS
+    if range_end is None or range_end <= range_start:
+        return start, start + HOUR_MS
+    end = ((range_end + HOUR_MS - 1) // HOUR_MS) * HOUR_MS
+    return start, end
+
+
+def _min_none(a: int | None, b: int | None) -> int | None:
+    if a is None:
+        return b
+    if b is None:
+        return a
+    return min(a, b)
+
+
+def _max_none(a: int | None, b: int | None) -> int | None:
+    if a is None:
+        return b
+    if b is None:
+        return a
+    return max(a, b)
 
 
 class FailedLoginGrouping:
@@ -435,6 +645,44 @@ def _get_grouping(request: Request) -> ViewGrouping:
     return grouping
 
 
+def get_view_group_manager(request: Request) -> ViewGroupManager:
+    manager = getattr(request.app.state, "action_log_view_groups", None)
+    if manager is None:
+        manager = ViewGroupManager()
+        request.app.state.action_log_view_groups = manager
+    return manager
+
+
+def _view_group_entry(group: _ViewGroup, phase: str, ts_ms: int) -> NewActionLogEntry:
+    """Build the start or finish entry of a viewing group."""
+    return NewActionLogEntry(
+        ts_ms=ts_ms,
+        actor_kind=group.actor_kind,
+        actor=group.actor,
+        role=group.role,
+        ip=group.ip,
+        via=group.via,
+        action=group.action,
+        phase=phase,
+        result="ok",
+        camera=group.camera,
+        range_start=group.range_start,
+        range_end=group.range_end,
+        request_id=group.request_id,
+        details={"requests": group.count} if phase == "finish" else None,
+    )
+
+
+def _view_range(request: Request, spec: ActionSpec) -> tuple[int | None, int | None]:
+    """Requested video range in milliseconds, when the route carries one."""
+    if not spec.range_params:
+        return None, None
+    return (
+        _int_ms(request.path_params.get(spec.range_params[0])),
+        _int_ms(request.path_params.get(spec.range_params[1])),
+    )
+
+
 async def _append_best_effort(request: Request, entry: NewActionLogEntry) -> None:
     """Append without blocking the event loop; failures are logged."""
     try:
@@ -500,6 +748,38 @@ async def action_log_dependency(request: Request) -> None:
             setattr(request.state, CAMERA_CHANGES_STATE_KEY, cameras)
 
     if spec.type == MILD:
+        if (
+            spec.action == "view.images"
+            and request.query_params.get("download") == "true"
+        ):
+            # an explicit download is never hidden inside a viewing group:
+            # it is strict and recorded before the first byte
+            download_spec = ActionSpec(
+                "download.image",
+                STRICT,
+                camera_param=spec.camera_param,
+                object_param=spec.object_param,
+            )
+            try:
+                await request.app.action_log.append_async(
+                    _build_entry(
+                        request, download_spec, phase="single", result="issued"
+                    )
+                )
+            except ActionLogWriteError as err:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Action log unavailable, action cancelled",
+                ) from err
+            except ActionLogError as err:
+                logger.error("Unable to write action log entry: %s", err)
+                raise HTTPException(
+                    status_code=503,
+                    detail="Action log unavailable, action cancelled",
+                ) from err
+            setattr(request.state, SPEC_STATE_KEY, SKIP)
+            return
+
         if spec.action == "system.restart":
             _, _, role = actor_from_request(request)
             if role == "admin":
@@ -626,8 +906,8 @@ async def action_log_middleware_hook(request: Request, status_code: int) -> None
         action = spec.action
         result = _result_for_status(action, status_code)
         denial_details = None
-        if result == "denied" and not action.startswith("view."):
-            # a refused probe or restart is an access denial, not the action
+        if result == "denied":
+            # a refused request is an access denial, not the action
             action = "access.denied"
             route = request.scope.get("route")
             if route is not None:
@@ -636,7 +916,51 @@ async def action_log_middleware_hook(request: Request, status_code: int) -> None
         camera = (
             request.path_params.get(spec.camera_param) if spec.camera_param else None
         )
-        if action.startswith("view.") or action in ("access.denied", "config.read"):
+        if action == "access.denied" and denial_details is not None:
+            denial_details["camera"] = camera
+
+        if action.startswith("view.") and result == "ok":
+            # a successful view request goes through the viewing groups; a
+            # failed or refused one writes nothing here (a refusal is an
+            # access denial below)
+            range_start, range_end = _view_range(request, spec)
+            actor_kind, actor, role = actor_from_request(request)
+            manager = get_view_group_manager(request)
+            events = manager.record(
+                actor_kind=actor_kind,
+                actor=actor,
+                role=role,
+                ip=request_ip(request),
+                via="web",
+                action=spec.action,
+                camera=camera,
+                range_start=range_start,
+                range_end=range_end,
+            )
+            written: list[ViewEvent] = []
+            for event in events:
+                try:
+                    await request.app.action_log.append_async(
+                        _view_group_entry(
+                            event.group, event.phase, int(time.time() * 1000)
+                        )
+                    )
+                    written.append(event)
+                except ActionLogError as err:
+                    logger.error("Unable to write action log entry: %s", err)
+                    break
+            if len(written) != len(events):
+                # a group whose start did not reach the log must not swallow
+                # the views that follow
+                manager.rollback(events[len(written) :])
+            return
+
+        if action.startswith("view.") and result != "denied":
+            # failed views are not viewing: nothing to write here; a denied
+            # view falls through and is recorded as an access denial
+            return
+
+        if action in ("access.denied", "config.read"):
             key = _group_key(request, action, camera, result)
             grouping = _get_grouping(request)
             if not grouping.peek(key):
