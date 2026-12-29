@@ -1,9 +1,0 @@
-#!/usr/bin/env bash
-# Fake `ss` for installer tests. Prints busy ports from $FAKE_STATE/ports.
-set -u
-state="${FAKE_STATE:?}"
-[ -f "$state/ports" ] || exit 0
-grep -q 8971 "$state/ports" && echo "tcp LISTEN 0 128 0.0.0.0:8971 0.0.0.0:*"
-grep -q 8555tcp "$state/ports" && echo "tcp LISTEN 0 128 0.0.0.0:8555 0.0.0.0:*"
-grep -q 8555udp "$state/ports" && echo "udp UNCONN 0 0 0.0.0.0:8555 0.0.0.0:*"
-exit 0

@@ -1,0 +1,20 @@
+#!/usr/bin/perl
+# Fake lsblk: the disks come from /fake/disks, one device per line:
+# name|parent|type|bytes|model|serial|wwn|ro|rm|tran|parttype|maj:min
+# Like the real one: a device also lists what is on it, -s lists what it is on,
+# -r writes spaces as \x20, an unknown device is an error.
+use strict; my (%o, $dev, @cols, @d);
+while (@ARGV) { my $a = shift;
+  if ($a =~ /^-(\w+)$/) { for (split //, $1) { if ($_ eq 'o') { @cols = split /,/, shift } else { $o{$_} = 1 } } } else { $dev = $a } }
+open my $f, '<', '/fake/disks' or exit 1; while (<$f>) { chomp; my %r; @r{qw(NAME P TYPE SIZE MODEL SERIAL WWN RO RM TRAN PARTTYPE MAJ:MIN)} = split /\|/, $_, -1; push @d, \%r }
+my %m; if (open my $g, '<', '/fake/mounts') { while (<$g>) { my ($s, $t) = split; push @{$m{$s}}, $t } }
+sub under { my $n = shift; ($n, map { under($_) } grep { $_->{P} eq $n->{NAME} } @d) }
+sub above { my $n = shift; ($n, map { above($_) } grep { $_->{NAME} eq $n->{P} } @d) }
+my @top = $dev ? grep({ "/dev/$_->{NAME}" eq $dev } @d) : grep({ !$_->{P} } @d);
+unless (@top || !$dev) { print STDERR "lsblk: $dev: not a block device\n"; exit 32 }
+for my $r (map { $o{d} ? $_ : $o{s} ? above($_) : under($_) } @top) {
+  my @v = map { my $c = $_;
+    my $x = $c eq 'NAME' ? ($o{p} ? '/dev/' : '') . $r->{NAME} : $c eq 'MOUNTPOINTS' ? join("\n", @{$m{"/dev/$r->{NAME}"} || []}) : $r->{$c};
+    $x = int($x / 1e9) . 'G' if $c eq 'SIZE' && !$o{b};
+    if ($o{r}) { $x =~ s/ /\\x20/g; $x =~ s/\n/\\n/g } $x } @cols;
+  print join(' ', @v), "\n" }

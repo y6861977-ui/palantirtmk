@@ -1,0 +1,7 @@
+#!/bin/bash
+# Fake wipefs: a device file starts with "SIG <type>..."; every write is noted.
+dev="${*: -1}"; [ -r "$dev" ] || exit 1
+case " $* " in
+  *" -a "*) echo "wipefs $dev" >> /fake/writes; dd if=/dev/zero of="$dev" bs=1k count=1 conv=notrunc status=none ;;
+  *) head -c 200 "$dev" | tr '\0' '\n' | sed -n '1s/^SIG //p' | tr ' ' '\n' ;;
+esac

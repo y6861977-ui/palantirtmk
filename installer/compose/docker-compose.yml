@@ -1,38 +1,48 @@
-# Reference compose file for a palantirtmk customer server.
-# Managed by the offline installer; do not edit paths here by hand,
-# use the ptmk commands or the installer from the USB kit.
+# Compose file for a palantirtmk customer server. The installer replaces it on
+# every update; settings of one server belong into .env and config.yml.
 #
-# Rules for this file:
-#   - image is pinned by the installer to an exact version, never "latest"
-#   - restart: unless-stopped brings the system back after a power loss
-#   - port 5000 is intentionally NOT published: it has no password
-#   - only the needed ports are published: 8971 (web, TLS) and 8555 (WebRTC)
-#   - 8554 (RTSP re-stream) stays closed unless a customer explicitly needs it
+# Ports: 8971 (web, TLS) and 8555 (WebRTC) only. Port 5000 has no password and
+# gives administrator rights, never publish it. 8554 (RTSP) has no password by
+# default and stays closed.
 
 name: palantirtmk
 
 services:
   palantirtmk:
     container_name: palantirtmk
-    image: ${PTMK_IMAGE:?PTMK_IMAGE is set by the installer from the kit version}
+    image: ${PTMK_IMAGE:?set by the installer}
+    pull_policy: never
     restart: unless-stopped
-    stop_grace_period: 30s
-    shm_size: ${PTMK_SHM_SIZE:-512m}
+    stop_grace_period: 60s
+    shm_size: ${PTMK_SHM_SIZE:?set by the installer}
     environment:
       TZ: Asia/Ashgabat
     volumes:
-      # config and the database live on the system disk
-      - /opt/palantirtmk/config:/config
-      # recordings live on the separate archive disk, mounted by the
-      # ptmk-archive guard; if the disk is missing the container is not
-      # started at all, so recordings can never fall back to the system disk
-      - /mnt/ptmk-archive/recordings:/media/frigate
+      # create_host_path: false is a safety rule. After a power cut Docker
+      # starts the container by itself, without the guard script. If the
+      # archive disk is missing, the folder is missing too and Docker refuses
+      # to start instead of recording to the system disk.
+      - type: bind
+        source: /opt/palantirtmk/config
+        target: /config
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /mnt/ptmk-archive/recordings
+        target: /media/frigate
+        bind:
+          create_host_path: false
       - type: tmpfs
         target: /tmp/cache
         tmpfs:
-          size: ${PTMK_CACHE_SIZE:-2g}
+          size: ${PTMK_CACHE_SIZE:?set by the installer}
     ports:
-      - "8971:8971" # web interface, HTTPS with a self-signed certificate
-      - "8555:8555/tcp" # WebRTC
-      - "8555:8555/udp" # WebRTC
-    # healthcheck is inherited from the image (300s start period)
+      - "8971:8971"
+      - "8555:8555/tcp"
+      - "8555:8555/udp"
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "5"
+    # the health check comes from the image

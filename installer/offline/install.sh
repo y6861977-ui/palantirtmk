@@ -1,717 +1,1078 @@
 #!/usr/bin/env bash
-# palantirtmk offline installer for a fresh Debian or Ubuntu server.
+# palantirtmk installer for a fresh Debian 12, Debian 13 or Ubuntu 24.04.
 #
-# Runs with sudo from the USB kit directory, no internet needed:
-#   sudo ./install.sh            install, or update if already installed
-#   sudo ./install.sh update     update from a newer kit
-#   sudo ./install.sh rollback   go back to the version before the last update
-#   sudo ./install.sh uninstall  remove the system, keep the recordings
-#   sudo ./install.sh support-info
-#                                collect a support report without passwords
+# From the USB kit:   sudo bash install.sh        install, or update
+# On the server:      sudo ptmk status            is everything working?
+#                     sudo ptmk address           the server got a new address
+#                     sudo ptmk rollback          back to the version before the update
+#                     sudo ptmk support-info      report without passwords
+#                     sudo ptmk uninstall         remove, keep recordings and settings
 #
-# User-facing messages are in Russian because the installer person speaks
-# Russian. Paths can be overridden with PTMK_ROOT and PTMK_ARCHIVE for tests.
+# Messages are in Russian for the installer person. Two rules guide the code:
+# when in doubt about a disk, refuse it; never delete the only copy of the
+# settings, the users or the database.
 
 set -euo pipefail
 IFS=$'\n\t'
+umask 077
 
+# the paths are changed only by the tests
 PTMK_ROOT="${PTMK_ROOT:-/opt/palantirtmk}"
 PTMK_ARCHIVE="${PTMK_ARCHIVE:-/mnt/ptmk-archive}"
-CONTAINER="palantirtmk"
+HEALTH_TIMEOUT="${PTMK_HEALTH_TIMEOUT:-1200}"
+
+CONTAINER=palantirtmk
 COMPOSE_FILE="$PTMK_ROOT/compose/docker-compose.yml"
+ENV_FILE="$PTMK_ROOT/compose/.env"
+CONFIG_DIR="$PTMK_ROOT/config"
 STATE_FILE="$PTMK_ROOT/state.env"
+PENDING_FORMAT="$PTMK_ROOT/format-pending"
+SETTINGS_ON_ARCHIVE="$PTMK_ARCHIVE/ptmk-settings"
+KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SERVER_TZ=Asia/Ashgabat
+
+TMP=""
+HINT=""
+FAILED_AT=""
 
 # ---------------------------------------------------------------------------
-# small helpers
+# helpers
 # ---------------------------------------------------------------------------
 say() { printf '%s\n' "$*"; }
+log() { printf '\n==> %s\n' "$*"; }
 warn() { printf 'ВНИМАНИЕ: %s\n' "$*" >&2; }
-die() { printf 'ОШИБКА: %s\n' "$*" >&2; exit 1; }
+die() { FAILED_AT=""; printf '\nОШИБКА: %s\n' "$*" >&2; exit 1; }
+
+# shellcheck disable=SC2317  # called by the trap
+on_exit() {
+  local rc=$?
+  if [ -n "$TMP" ]; then
+    umount "$TMP/peek" 2>/dev/null || true
+    rm -rf --one-file-system "$TMP"
+  fi
+  # a command failed that no message covers: never stop without a word
+  if [ "$rc" -ne 0 ] && [ -n "$FAILED_AT" ]; then
+    printf '\nОШИБКА: неожиданная остановка, строка %s. Сфотографируйте экран и отправьте нам\n' "$FAILED_AT" >&2
+  fi
+  if [ "$rc" -ne 0 ] && [ -n "$HINT" ]; then printf '\n%s\n' "$HINT" >&2; fi
+}
+set -E
+trap 'FAILED_AT=$LINENO' ERR
+trap on_exit EXIT
+trap 'exit 130' INT TERM HUP
+
+make_tmp() { [ -n "$TMP" ] || { TMP=$(mktemp -d /var/tmp/ptmk.XXXXXX); mkdir "$TMP/peek"; }; }
+
+# ask <question>: the answer is in REPLY. Closed input stops the installer, it
+# never counts as an answer.
 ask() {
-  # ask "prompt" "default"; leaves the answer in the global ASK_REPLY
-  local prompt="$1" default="${2:-}"
-  ASK_REPLY=""
-  if [ -n "$default" ]; then
-    read -r -p "$prompt [$default]: " ASK_REPLY || true
-    ASK_REPLY="${ASK_REPLY:-$default}"
-  else
-    read -r -p "$prompt: " ASK_REPLY || true
+  REPLY=""
+  if ! IFS= read -r -p "$1: " REPLY && [ -z "$REPLY" ]; then
+    say ""
+    die "ввод закончился, ответа нет. Запустите команду ещё раз"
   fi
-}
-ASK_REPLY=""
-
-# the kit root is the parent of this script's directory: scripts/install.sh
-# and kit.env, config/, compose/ all live in the kit root
-KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-
-log() { say "==> $*"; }
-
-# ---------------------------------------------------------------------------
-# kit integrity
-# ---------------------------------------------------------------------------
-require_kit() {
-  [ -f "$KIT_DIR/kit.env" ] || die "файл kit.env не найден в корне набора. Запускайте установку и обновление из каталога набора на USB-накопителе"
-  # shellcheck disable=SC1091
-  . "$KIT_DIR/kit.env"
-  [ -n "${IMAGE:-}" ] || die "в kit.env не задан образ IMAGE"
-  case "$IMAGE" in
-    *:latest) die "набор содержит тег latest вместо точной версии, соберите набор заново" ;;
-  esac
+  REPLY="${REPLY//$'\r'/}"
+  REPLY="${REPLY#"${REPLY%%[![:space:]]*}"}"
+  REPLY="${REPLY%"${REPLY##*[![:space:]]}"}"
 }
 
-verify_checksums() {
-  log "Проверка целостности набора (SHA256)"
-  ( cd "$KIT_DIR" && sha256sum -c SHA256SUMS --quiet ) \
-    || die "контрольные суммы не совпали. Набор повреждён или не дописан на USB-накопитель. Скопируйте его заново"
-}
-
-# ---------------------------------------------------------------------------
-# preflight checks
-# ---------------------------------------------------------------------------
-preflight() {
-  log "Проверка компьютера"
-
-  [ "$(id -u)" -eq 0 ] || die "запустите установщик через sudo от имени root"
-
-  [ "$(uname -m)" = "x86_64" ] \
-    || die "нужен 64-разрядный процессор x86_64, а здесь: $(uname -m)"
-
-  if [ -r /etc/os-release ]; then
-    # shellcheck disable=SC1091
-    . /etc/os-release
-    case "${ID:-}" in
-      debian|ubuntu) say "  система: ${PRETTY_NAME:-$ID}" ;;
-      *) die "нужна свежая Debian или Ubuntu, а здесь: ${PRETTY_NAME:-$ID}" ;;
+ask_yes() {
+  while true; do
+    ask "$1 (да или yes / нет или no)"
+    case "$REPLY" in
+      да|Да|ДА|д|Д|yes|Yes|YES|y|Y) return 0 ;;
+      нет|Нет|НЕТ|н|Н|no|No|NO|n|N) return 1 ;;
+      *) say "  Ответьте «да» или «нет», можно латинскими буквами: yes, no." ;;
     esac
-  else
-    warn "файл /etc/os-release не найден, продолжаю осторожно"
-  fi
+  done
+}
 
-  if ! grep -qw avx /proc/cpuinfo; then
-    die "процессор без набора команд AVX. Система не заработает, нужен другой компьютер"
-  fi
-  grep -qw avx2 /proc/cpuinfo \
-    || warn "процессор без AVX2, число камер будет небольшим"
+need_root() { [ "$(id -u)" -eq 0 ] || die "запустите с sudo"; }
 
-  local mem_kb
-  mem_kb=$(awk '/^MemTotal:/{print $2}' /proc/meminfo)
-  if [ "$mem_kb" -lt 8388608 ]; then
-    die "памяти меньше 8 ГБ ($(( mem_kb / 1024 / 1024 )) ГБ). Нужно минимум 8 ГБ, для 8 камер и больше: 16 ГБ"
-  elif [ "$mem_kb" -lt 16777216 ]; then
-    warn "памяти $(( mem_kb / 1024 / 1024 )) ГБ; для 8 камер и больше рекомендуется 16 ГБ"
-  fi
+take_lock() {
+  exec 9> "${PTMK_LOCK:-/run/ptmk-install.lock}"
+  flock -n 9 || die "установщик уже запущен в другом окне"
+}
 
-  local need_kb free_kb img_kb
-  img_kb=$(du -k "$KIT_DIR/image.tar" | awk '{print $1}')
-  need_kb=$(( img_kb + img_kb / 2 ))
-  mkdir -p "$PTMK_ROOT"
-  free_kb=$(df -k --output=avail "$PTMK_ROOT" | tail -n1 | tr -dc '0-9')
-  if ! [ "${free_kb:-0}" -ge "$need_kb" ] 2>/dev/null; then
-    die "на системном диске мало места: нужно не меньше $(( need_kb / 1024 / 1024 )) ГБ свободно, чтобы загрузить образ"
-  fi
+# read one KEY=value; the files are never executed
+value() { [ ! -r "$1" ] || sed -n "s/^$2=//p" "$1" | tail -n 1; }
+state() { value "$STATE_FILE" "$1"; }
 
-  check_ports
+# write stdin to a file so that a power cut leaves the old or the new file
+write_file() {
+  local file="$1" mode="${2:-600}" new="$1.ptmk-new"
+  cat > "$new"
+  chmod "$mode" "$new"
+  sync "$new"
+  mv -f "$new" "$file"
+}
+
+save_state() { # save_state KEY=value...; an empty value removes the key
+  local kv text
+  text=$(cat "$STATE_FILE" 2>/dev/null || true)
+  for kv in "$@"; do
+    text=$(grep -v "^${kv%%=*}=" <<<"$text" || true)
+    [ -z "${kv#*=}" ] || text+=$'\n'"$kv"
+  done
+  { grep -v '^$' <<<"$text" || true; } | write_file "$STATE_FILE"
+}
+
+free_mb() { # free space on the file system that holds, or will hold, the path
+  local path="$1"
+  while [ ! -e "$path" ]; do path=$(dirname "$path"); done
+  df -Pm "$path" | awk 'NR==2 { print $4 }'
+}
+
+compose() { docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"; }
+container_state() { docker inspect -f '{{.State.Status}}' "$CONTAINER" 2>/dev/null || true; }
+
+# ---------------------------------------------------------------------------
+# the kit
+# ---------------------------------------------------------------------------
+# Every file must be listed and correct, and nothing else may be there. Only
+# after that is anything from the kit read or used.
+verify_kit() {
+  log "Проверка набора (несколько минут)"
+  [ -f "$KIT_DIR/SHA256SUMS" ] && [ -f "$KIT_DIR/kit.env" ] \
+    || die "рядом нет файлов набора. Установка и обновление запускаются с USB-накопителя: sudo bash install.sh"
+  if grep -qvE '^[0-9a-f]{64}  \./[A-Za-z0-9._/-]+$' "$KIT_DIR/SHA256SUMS" || grep -qF '..' "$KIT_DIR/SHA256SUMS"; then
+    die "список контрольных сумм испорчен. Скопируйте набор на накопитель заново"
+  fi
+  local extra
+  extra=$(cd "$KIT_DIR" && comm -13 \
+    <(cut -c67- SHA256SUMS | LC_ALL=C sort) \
+    <(find . ! -type d ! -path ./SHA256SUMS | LC_ALL=C sort) | head -n 5)
+  [ -z "$extra" ] || die "в наборе есть лишние файлы, их не должно быть:
+$extra
+Скопируйте набор на накопитель заново"
+  ( cd "$KIT_DIR" && sha256sum -c --quiet --strict SHA256SUMS ) \
+    || die "файлы набора повреждены или изменены. Скопируйте набор на накопитель заново"
+  say "  файлы целы. Контрольный код набора: $(sha256sum < "$KIT_DIR/SHA256SUMS" | cut -c1-16)"
+
+  IMAGE=$(value "$KIT_DIR/kit.env" IMAGE)
+  IMAGE_MB=$(value "$KIT_DIR/kit.env" IMAGE_MB)
+  KIT_BUILT_AT=$(value "$KIT_DIR/kit.env" BUILT_AT)
+  [[ "$IMAGE" =~ ^[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+$ ]] || die "в kit.env неверное имя образа"
+  [[ "$IMAGE" != *:latest ]] || die "в наборе не указана точная версия образа"
+  [[ "$IMAGE_MB" =~ ^[0-9]+$ ]] || die "в kit.env нет размера образа"
+  [[ "$KIT_BUILT_AT" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || die "в kit.env нет даты сборки"
+  IMAGE_SUM=$(sed -n 's#  \./image\.tar$##p' "$KIT_DIR/SHA256SUMS")
+}
+
+# ---------------------------------------------------------------------------
+# checks of the computer
+# ---------------------------------------------------------------------------
+check_computer() {
+  log "Проверка компьютера"
+  [ "$(uname -m)" = x86_64 ] || die "нужен 64-разрядный процессор Intel или AMD, а здесь $(uname -m)"
+  [ -d /run/systemd/system ] || die "нужна обычная установка Linux со службой systemd"
+
+  local name
+  # shellcheck disable=SC1091
+  TARGET=$(. /etc/os-release; echo "${ID:-}-${VERSION_ID:-}")
+  # shellcheck disable=SC1091
+  name=$(. /etc/os-release; echo "${PRETTY_NAME:-неизвестная система}")
+  case "$TARGET" in
+    debian-12|debian-13|ubuntu-24.04) ;;
+    *) die "набор работает только на Debian 12, Debian 13 и Ubuntu 24.04, а здесь: $name" ;;
+  esac
+  [ -d "$KIT_DIR/docker/$TARGET" ] || die "в этом наборе нет пакетов для $name, нужен другой набор"
+  say "  система: $name"
+
+  local cpuinfo="${PTMK_CPUINFO:-/proc/cpuinfo}"
+  grep -qw avx "$cpuinfo" || die "у процессора нет команд AVX. Система на нём не заработает, нужен другой компьютер"
+  grep -qw avx2 "$cpuinfo" || warn "у процессора нет команд AVX2, камер получится немного"
+
+  # Linux shows less than is installed: 8 GB look like 7.5 to 7.8
+  local mem_mb
+  mem_mb=$(awk '/^MemTotal:/ { print int($2 / 1024) }' "${PTMK_MEMINFO:-/proc/meminfo}")
+  if [ "$mem_mb" -lt 7000 ]; then
+    die "мало памяти: $mem_mb МБ. Нужно не меньше 8 ГБ, для 8 камер и больше 16 ГБ"
+  elif [ "$mem_mb" -lt 14000 ]; then
+    warn "памяти меньше 16 ГБ, этого хватит не больше чем на 4-6 камер"
+  fi
+  MEM_MB=$mem_mb
+}
+
+check_space() {
+  local free need
+  image_ready && need=1024 || need=$(( IMAGE_MB + IMAGE_MB / 10 + 2048 ))
+  free=$(free_mb /var/lib/containerd)
+  [ "$free" -ge "$need" ] || die "на системном диске свободно $free МБ, а нужно $need МБ"
 }
 
 check_ports() {
-  command -v ss >/dev/null 2>&1 || { warn "команды ss нет, занятость портов не проверяю"; return 0; }
+  [ "$(container_state)" != running ] || return 0
   local spec proto port
   for spec in tcp:8971 tcp:8555 udp:8555; do
-    proto="${spec%%:*}"
-    port=":${spec##*:}"
-    if ss -H -ln | awk -v p="$port" -v pr="$proto" '$1 == pr && index($5, p) { found=1 } END { exit !found }'; then
-      die "порт ${spec##*:}/${proto} уже занят другой программой. Остановите её или перенастройте"
+    proto="${spec%%:*}" port="${spec##*:}"
+    if ss -H -ln 2>/dev/null | awk -v pr="$proto" -v p=":$port\$" '$1 == pr && $5 ~ p { f=1 } END { exit !f }'; then
+      die "порт $port/$proto занят другой программой. Нужен компьютер только для этой системы"
     fi
   done
-  say "  порты 8971 и 8555 (tcp и udp) свободны"
+}
+
+local_time() { TZ='<+05>-5' date "$@"; }
+
+set_time_from_answer() {
+  local epoch
+  while true; do
+    ask "Введите дату и время Ашхабада цифрами, например 2027-01-31 14:05"
+    epoch=""
+    if [[ "$REPLY" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}\ [0-9]{1,2}:[0-9]{2}$ ]]; then
+      epoch=$(TZ='<+05>-5' date -d "$REPLY" +%s 2>/dev/null) || epoch=""
+    fi
+    [ -n "$epoch" ] || { say "  Не понял. Нужен вид ГГГГ-ММ-ДД ЧЧ:ММ."; continue; }
+    [ "$epoch" -ge "$(date -d "$KIT_BUILT_AT" +%s)" ] || { say "  Эта дата раньше, чем собран набор."; continue; }
+    date -s "@$epoch" >/dev/null || die "не смог установить время"
+    hwclock --systohc 2>/dev/null || warn "время не записано в часы компьютера, проверьте его в BIOS"
+    return 0
+  done
+}
+
+check_clock() {
+  log "Дата и время"
+  if [ "$(timedatectl show -p Timezone --value 2>/dev/null)" != "$SERVER_TZ" ]; then
+    timedatectl set-timezone "$SERVER_TZ" 2>/dev/null || warn "не смог установить часовой пояс $SERVER_TZ"
+  fi
+  if [ "$(date +%s)" -lt "$(date -d "$KIT_BUILT_AT" +%s)" ]; then
+    say "  Часы компьютера отстают: $(local_time '+%d.%m.%Y %H:%M')."
+    set_time_from_answer
+  fi
+  say "  От часов зависит время на записях. Сравните с телефоном."
+  until ask_yes "Сейчас в Ашхабаде $(local_time '+%d.%m.%Y %H:%M'), верно?"; do set_time_from_answer; done
+}
+
+# the server's address in the local network, for the browser and for WebRTC
+choose_address() {
+  log "Адрес в сети"
+  local list count old
+  list=$(ip -4 -o addr show scope global | awk '$2 !~ /^(docker|br-|veth|virbr|tun|tap|wg)/ {
+    split($4, a, "/"); print a[1] "\t" $2 "\t" (/ dynamic /? "временный" : "постоянный") }')
+  [ -n "$list" ] || die "у компьютера нет адреса в сети. Подключите кабель к роутеру и запустите ещё раз"
+  old=$(state ADDRESS)
+  count=$(wc -l <<<"$list")
+  if [ -n "$old" ] && grep -qxF "$old" <<<"$(cut -f1 <<<"$list")"; then
+    list=$(awk -F'\t' -v a="$old" '$1 == a' <<<"$list")
+  elif [ "$count" -gt 1 ]; then
+    say "У компьютера несколько адресов:"
+    awk -F'\t' '{ printf "  %d) %s (%s)\n", NR, $1, $2 }' <<<"$list"
+    until ask "Номер адреса, по которому будут открывать систему" && [[ "$REPLY" =~ ^[0-9]$ ]] \
+      && [ "$REPLY" -ge 1 ] && [ "$REPLY" -le "$count" ]; do :; done
+    list=$(sed -n "${REPLY}p" <<<"$list")
+  fi
+  ADDRESS=$(cut -f1 <<<"$list")
+  say "  адрес: $ADDRESS"
+  if [ "$(cut -f3 <<<"$list")" = временный ]; then
+    warn "адрес выдал роутер, и он может смениться. Закрепите его в роутере (памятка, «Постоянный адрес»)"
+  fi
+}
+
+# put the address into config.yml; the file keeps its owner, the services in
+# the container do not run as root
+apply_address() {
+  local file="$CONFIG_DIR/config.yml" new="$CONFIG_DIR/config.yml.ptmk-new"
+  if grep -qE "(PTMK_ADDRESS|([0-9]{1,3}\.){3}[0-9]{1,3}):8555" "$file"; then
+    cp -p "$file" "$new"
+    sed -E "s/(PTMK_ADDRESS|([0-9]{1,3}\.){3}[0-9]{1,3}):8555/$ADDRESS:8555/g" "$file" > "$new"
+    sync "$new"
+    mv -f "$new" "$file"
+  else
+    warn "в config.yml нет адреса для WebRTC, разговор через камеру может не работать"
+  fi
+  save_state "ADDRESS=$ADDRESS"
+}
+
+# ---------------------------------------------------------------------------
+# archive disk: when in doubt, refuse
+# ---------------------------------------------------------------------------
+disks_under() { lsblk -nrspo NAME,TYPE "$1" 2>/dev/null | awk -F'[ \t]' '$2 == "disk" { print $1 }'; }
+
+# disks that hold the running system, swap or the kit
+find_protected_disks() {
+  local path src found
+  PROTECTED=""
+  for path in / /boot /boot/efi /usr /var /home /opt "$KIT_DIR"; do
+    [ -e "$path" ] || continue
+    src=$(findmnt -nvo SOURCE --target "$path" | head -n 1) || src=""
+    case "$src" in
+      /dev/*)
+        found=$(disks_under "$src") || found=""
+        [ -n "$found" ] || die "не смог определить, на каком диске лежит $path ($src). Диски не трогаю"
+        PROTECTED+="$found"$'\n'
+        ;;
+      *) [ "$path" != / ] || die "не смог определить системный диск ($src). Диски не трогаю" ;;
+    esac
+  done
+  while read -r src; do
+    found=$(disks_under "$src") || found=""
+    [ -n "$found" ] || die "не смог определить диск области подкачки ($src). Диски не трогаю"
+    PROTECTED+="$found"$'\n'
+  done < <(awk 'NR > 1 && $1 ~ /^\/dev\// { print $1 }' "${PTMK_SWAPS:-/proc/swaps}")
+}
+
+# is a sample of the device all zeros? 0 yes, 1 no, 2 cannot be read
+is_blank() {
+  local bytes offset
+  bytes=$(lsblk -bdnro SIZE "$1")
+  for offset in 0 $((bytes / 4)) $((bytes / 2)) $((bytes * 3 / 4)) $((bytes - 1048576)); do
+    [ "$offset" -ge 0 ] || offset=0
+    dd if="$1" of="$TMP/sample" bs=1M count=1 skip="$offset" iflag=skip_bytes status=none 2>/dev/null || return 2
+    [ -s "$TMP/sample" ] || return 2
+    [ "$(tr -d '\0' < "$TMP/sample" | wc -c)" -eq 0 ] || return 1
+  done
+}
+
+# nobody else uses the device: the kernel grants exclusive access
+is_free() { perl -e 'use Fcntl; sysopen(my $f, $ARGV[0], O_RDONLY | O_EXCL) or exit 1' "$1"; }
+
+# show what is on a file system, without changing a byte on it
+peek() { # peek <device> <type>; result in PEEK, OLD_ARCHIVE
+  local opts=ro names
+  case "$2" in
+    ext3|ext4) opts=ro,noload ;;
+    xfs) opts=ro,norecovery ;;
+    btrfs) opts=ro,rescue=nologreplay ;;
+  esac
+  PEEK="$2"
+  if ! mount -t "$2" -o "$opts" "$1" "$TMP/peek" 2>/dev/null; then
+    PEEK+=", открыть не удалось"
+    return 0
+  fi
+  names=$(find "$TMP/peek" -mindepth 1 -maxdepth 1 ! -name lost+found -printf '%f\n' 2>/dev/null | LC_ALL=C sort | head -n 6 | paste -sd ',' | sed 's/,/, /g')
+  PEEK+=", занято $(df -Ph "$TMP/peek" | awk 'NR==2 { print $3 }'), внутри: ${names:-ничего}"
+  if [ "$2" = ext4 ] && [ -f "$TMP/peek/.ptmk-archive" ]; then OLD_ARCHIVE=yes; fi
+  umount "$TMP/peek" || die "не смог отключить $1 после просмотра"
+}
+
+disk_id() { lsblk -bdnro SIZE,MODEL,SERIAL,WWN "$1"; }
+
+# inspect_disk <dev>: REFUSE says why the disk must not be used (empty: usable),
+# CONTENT what is on it, OLD_ARCHIVE whether it is our own archive
+inspect_disk() {
+  local dev="$1" node type sigs sig parttype blank types mounts size nodes
+  REFUSE="" CONTENT="" OLD_ARCHIVE=no
+  # each answer is collected first: a check that fails must never look like "no"
+  if ! types=$(lsblk -nro TYPE "$dev") || ! mounts=$(lsblk -nro MOUNTPOINTS "$dev") \
+    || ! size=$(lsblk -bdnro SIZE "$dev") || ! nodes=$(lsblk -nrpo NAME "$dev") || [ -z "$nodes" ]; then
+    REFUSE="не читается"; return
+  fi
+  [ "$(head -n 1 <<<"$types")" = disk ] || { REFUSE="это не целый диск"; return; }
+  if grep -qxF "$dev" <<<"$PROTECTED"; then REFUSE="на нём система, область подкачки или этот набор"; return; fi
+  if grep -qvxE 'disk|part' <<<"$types"; then REFUSE="входит в RAID, LVM или зашифрован"; return; fi
+  if grep -q '[^[:space:]]' <<<"$mounts"; then REFUSE="подключён, им кто-то пользуется"; return; fi
+  [ "$(lsblk -dnro RO "$dev")" = 0 ] || { REFUSE="только для чтения"; return; }
+  [ "$(lsblk -dnro RM "$dev")" = 0 ] || { REFUSE="съёмный накопитель"; return; }
+  [ "$size" -ge 100000000000 ] || { REFUSE="меньше 100 ГБ"; return; }
+
+  while read -r node; do
+    is_free "$node" || { REFUSE="занят системой"; return; }
+    sigs=$(wipefs --no-act --noheadings --output TYPE "$node" 2>/dev/null) || { REFUSE="не читается"; return; }
+    sigs=$(sort -u <<<"$sigs" | grep -vxE 'gpt|dos|PMBR|' || true)
+    if [ -z "$sigs" ]; then
+      parttype=$(lsblk -dnro PARTTYPE "$node")
+      case "$parttype" in
+        e3c9e316-0b5c-4db8-817d-f92df00215ae|21686148-6449-6e6f-744e-656564454649|0x5|0xf) continue ;;
+      esac
+      # a disk with partitions has its table here, the partitions are checked
+      [ "$node" != "$dev" ] || [ "$node" = "$nodes" ] || continue
+      blank=0; is_blank "$node" || blank=$?
+      [ "$blank" -ne 2 ] || { REFUSE="не читается, возможно неисправен"; return; }
+      if [ "$blank" -eq 1 ] && [ "$(cat "$PENDING_FORMAT" 2>/dev/null)" != "$(disk_id "$dev")" ]; then
+        REFUSE="на нём данные неизвестного вида, возможно зашифрованные"; return
+      fi
+      continue
+    fi
+    while read -r sig; do
+      case "$sig" in
+        ext2|ext3|ext4|xfs|btrfs|ntfs|vfat|exfat) type="$sig" ;;
+        *) REFUSE="на нём особые данные ($sig): RAID, LVM, шифрование или другое"; return ;;
+      esac
+    done <<<"$sigs"
+    [ "$(wc -l <<<"$sigs")" -eq 1 ] || { REFUSE="на нём следы нескольких файловых систем"; return; }
+    peek "$node" "$type"
+    CONTENT+="      $node: $PEEK"$'\n'
+  done <<<"$nodes"
+  # our archive is always a whole disk without partitions
+  [ "$nodes" = "$dev" ] || OLD_ARCHIVE=no
+}
+
+describe_disk() { # one line: name, size, model, serial number, connection
+  local model serial tran
+  model=$(lsblk -dno MODEL "$1" | sed 's/  *$//')
+  serial=$(lsblk -dno SERIAL "$1" | tr -d ' ')
+  tran=$(lsblk -dno TRAN "$1" | tr -d ' ')
+  printf '%s, %s, %s, серийный номер %s%s' "$1" "$(lsblk -dno SIZE "$1" | tr -d ' ')" \
+    "${model:-модель неизвестна}" "${serial:-неизвестен}" "${tran:+, $tran}"
+}
+
+choose_archive_disk() {
+  log "Диск для записей"
+  if mountpoint -q "$PTMK_ARCHIVE"; then
+    [ -f "$PTMK_ARCHIVE/.ptmk-archive" ] \
+      || die "к $PTMK_ARCHIVE подключён посторонний диск. Отключите его: sudo umount $PTMK_ARCHIVE"
+    [ -z "$(state INSTALLED_IMAGE)" ] || return 0
+    say "  Уже подключён: $(describe_disk "$(findmnt -nvo SOURCE --mountpoint "$PTMK_ARCHIVE")")"
+    if ask_yes "Оставить этот диск?"; then return 0; fi
+    docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+    umount "$PTMK_ARCHIVE" || die "диск занят. Перезагрузите компьютер (sudo reboot) и запустите установку ещё раз"
+  fi
+  if [ -e "$PTMK_ARCHIVE" ] && [ -n "$(ls -A "$PTMK_ARCHIVE")" ]; then
+    die "папка $PTMK_ARCHIVE на системном диске не пуста, там могут быть записи. Позвоните в поддержку"
+  fi
+
+  make_tmp
+  find_protected_disks
+  local dev count answer id
+  while true; do
+    say "Записи хранятся на отдельном диске. Диски этого компьютера:"
+    local usable=()
+    count=0
+    while read -r dev; do
+      inspect_disk "$dev"
+      if [ -n "$REFUSE" ]; then
+        say ""
+        say "  --  $(describe_disk "$dev")"
+        say "      НЕЛЬЗЯ: $REFUSE"
+      else
+        count=$((count + 1))
+        usable+=("$dev")
+        say ""
+        say "  $count)  $(describe_disk "$dev")"
+        if [ "$OLD_ARCHIVE" = yes ]; then say "      АРХИВ прошлой установки palantirtmk, записи можно сохранить"; fi
+        if [ -n "$CONTENT" ]; then printf '%s' "$CONTENT"; else say "      пустой"; fi
+      fi
+    done < <(lsblk -dnrpo NAME,TYPE | awk '$2 == "disk" { print $1 }')
+    say ""
+    [ "$count" -gt 0 ] || die "нет подходящего диска. Подключите отдельный диск от 100 ГБ (лучше новый) и запустите ещё раз"
+
+    ask "Номер диска для записей"
+    answer="$REPLY"
+    if ! [[ "$answer" =~ ^[0-9]{1,2}$ ]] || [ "$((10#$answer))" -lt 1 ] || [ "$((10#$answer))" -gt "$count" ]; then
+      say "  Нужен номер от 1 до $count."
+      continue
+    fi
+    dev="${usable[$((10#$answer - 1))]}"
+    id=$(disk_id "$dev")
+    inspect_disk "$dev"
+    [ -z "$REFUSE" ] || { warn "$dev: $REFUSE"; continue; }
+
+    if [ "$OLD_ARCHIVE" = yes ] && ask_yes "Взять диск вместе с записями, ничего не стирая?"; then
+      mount_archive_disk "$dev"
+      return 0
+    fi
+    say ""
+    say "  ВСЁ на этом диске будет стёрто без возврата:"
+    say "  $(describe_disk "$dev")"
+    if [ -n "$CONTENT" ]; then printf '%s' "$CONTENT"; else say "      пустой"; fi
+    ask "Чтобы стереть, введите большими буквами ERASE или СТЕРЕТЬ. Что-то другое: вернуться к списку"
+    case "$REPLY" in ERASE|СТЕРЕТЬ) ;; *) say "  Ничего не стёрто."; continue ;; esac
+
+    # the same disk, still unused, right before the write
+    inspect_disk "$dev"
+    [ "$(disk_id "$dev")" = "$id" ] && [ -z "$REFUSE" ] || die "диск $dev изменился, пока вы отвечали. Ничего не стёрто, запустите ещё раз"
+    format_archive_disk "$dev"
+    mount_archive_disk "$dev"
+    return 0
+  done
+}
+
+format_archive_disk() {
+  local dev="$1" node
+  log "Подготовка диска $dev"
+  disk_id "$dev" | write_file "$PENDING_FORMAT"
+  while read -r node; do
+    wipefs -a -q "$node" || die "не смог очистить $node, диск занят или неисправен"
+  done < <(lsblk -nrpo NAME "$dev" | tac)
+  blockdev --rereadpt "$dev" 2>/dev/null || true
+  udevadm settle 2>/dev/null || true
+  # one -F: no question about a whole disk, but a disk in use is still refused
+  mkfs.ext4 -q -F -L PTMK-ARCHIVE -m 0 "$dev" || die "не смог подготовить $dev, диск занят или неисправен"
+  udevadm settle 2>/dev/null || true
+}
+
+edit_fstab() { # edit_fstab [new line]: replace our line, keep the rest
+  local mode
+  mode=$(stat -c %a /etc/fstab 2>/dev/null || echo 644)
+  { awk -v m="$PTMK_ARCHIVE" '$2 != m || /^[ \t]*#/' /etc/fstab 2>/dev/null || true
+    [ -z "${1:-}" ] || printf '%s\n' "$1"; } | write_file /etc/fstab "$mode"
+  systemctl daemon-reload 2>/dev/null || true
+}
+
+mount_archive_disk() {
+  local dev="$1" uuid
+  uuid=$(blkid -p -s UUID -o value "$dev") && [ -n "$uuid" ] || die "не нашёл метку диска $dev"
+  mkdir -p "$PTMK_ARCHIVE"
+  # nofail: the computer starts without the disk; the guard keeps the system off
+  edit_fstab "UUID=$uuid $PTMK_ARCHIVE ext4 nofail,noatime,x-systemd.device-timeout=90 0 2"
+  mount "$PTMK_ARCHIVE" || die "не смог подключить $dev"
+  [ "$(findmnt -nro MAJ:MIN --mountpoint "$PTMK_ARCHIVE" | tr -d ' ')" = "$(lsblk -dnro MAJ:MIN "$dev" | tr -d ' ')" ] \
+    || die "к $PTMK_ARCHIVE подключён не тот диск, который вы выбрали"
+  chmod 700 "$PTMK_ARCHIVE"
+  mkdir -p "$PTMK_ARCHIVE/recordings"
+  echo "$uuid" | write_file "$PTMK_ARCHIVE/.ptmk-archive"
+  rm -f "$PENDING_FORMAT"
+  say "  диск $dev подключён для записей"
 }
 
 # ---------------------------------------------------------------------------
 # docker
 # ---------------------------------------------------------------------------
-docker_cmd() { docker "$@"; }
+installed() { [[ "$(dpkg-query -W -f '${Status}' "$1" 2>/dev/null)" = *'ok installed' ]]; }
+docker_works() { docker info >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; }
 
-install_docker_if_needed() {
-  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
-    say "  Docker уже установлен, пропускаю установку пакетов"
-  else
-    log "Установка Docker Engine из пакетов набора"
-    local tgz
-    tgz=$(find "$KIT_DIR/docker" -maxdepth 1 -name 'docker-*.tgz' | head -n1)
-    [ -n "$tgz" ] || die "в наборе нет пакетов Docker (docker/docker-*.tgz)"
-    tar -xzf "$tgz" -C /usr/local/ --strip-components=1
-    chmod +x /usr/local/bin/docker* /usr/local/bin/containerd* /usr/local/bin/runc 2>/dev/null || true
-    install_compose_plugin
-    write_docker_service
-    if command -v systemctl >/dev/null 2>&1; then
-      systemctl daemon-reload || warn "systemctl daemon-reload не сработал"
-      systemctl enable --now docker.service || warn "не смог включить службу docker, проверьте вручную"
-    else
-      warn "systemctl не найден: создайте службу docker вручную или запустите dockerd"
-    fi
+install_docker() {
+  log "Docker"
+  if installed docker-ce; then
+    systemctl enable --now docker.service >/dev/null 2>&1 || true
+    if docker_works; then say "  уже установлен"; return 0; fi
+  elif command -v docker >/dev/null 2>&1; then
+    die "на компьютере чужой Docker ($(command -v docker)). Нужна чистая система"
   fi
-  docker info >/dev/null 2>&1 || die "Docker не работает. Смотрите журнал: journalctl -u docker"
+
+  say "  устанавливаю пакеты из набора, это одна-две минуты"
+  make_tmp
+  # apt reads only the kit; a path without spaces, readable for apt
+  rm -rf "$TMP/apt"
+  mkdir -p "$TMP/apt/lists/partial" "$TMP/apt/cache/archives/partial"
+  cp -R "$KIT_DIR/docker/$TARGET" "$TMP/apt/repo"
+  echo "deb [trusted=yes] file:$TMP/apt/repo ./" > "$TMP/apt/sources.list"
+  local opts=(-y -q --no-install-recommends --no-remove
+    -o "Dir::Etc::sourcelist=$TMP/apt/sources.list" -o Dir::Etc::sourceparts=/dev/null
+    -o "Dir::State::lists=$TMP/apt/lists" -o "Dir::Cache=$TMP/apt/cache"
+    -o APT::Sandbox::User=root -o DPkg::Lock::Timeout=600)
+  local want=() pkg
+  mapfile -t want < "$KIT_DIR/docker/$TARGET/VERSIONS.txt"
+  for pkg in apparmor e2fsprogs iproute2 tzdata; do
+    installed "$pkg" || want+=("$pkg")
+  done
+  (
+    umask 022
+    export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
+    dpkg --configure -a
+    apt-get "${opts[@]}" update
+    apt-get "${opts[@]}" install "${want[@]}"
+  ) > "$TMP/apt.log" 2>&1 || { tail -n 20 "$TMP/apt.log" >&2; die "Docker не установился"; }
+  systemctl enable --now docker.service >/dev/null 2>&1 || true
+  docker_works || die "Docker установлен, но не работает. Подробности: sudo journalctl -u docker"
+  say "  установлен $(docker version -f '{{.Server.Version}}')"
 }
 
-install_compose_plugin() {
-  mkdir -p /usr/local/lib/docker/cli-plugins
-  cp "$KIT_DIR/docker/docker-compose-linux-x86_64" \
-     /usr/local/lib/docker/cli-plugins/docker-compose
-  chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
-}
-
-write_docker_service() {
-  cat > /etc/systemd/system/docker.service <<'EOF'
-[Unit]
-Description=Docker Application Container Engine
-Documentation=https://docs.docker.com
-After=network-online.target docker.socket firewalld.service containerd.service time-set.target
-Wants=network-online.target containerd.service
-Requires=docker.socket
-
-[Service]
-Type=notify
-ExecStart=/usr/local/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock
-ExecReload=/bin/kill -s HUP $MAINPID
-TimeoutStartSec=0
-RestartSec=2
-Restart=always
-StartLimitBurst=3
-LimitNPROC=infinity
-LimitCORE=infinity
-TasksMax=infinity
-Delegate=yes
-KillMode=process
-OOMScoreAdjust=-500
-
-[Socket]
-ListenStream=/var/run/docker.sock
-SocketMode=0660
-
-[Install]
-WantedBy=multi-user.target
-EOF
-  cat > /etc/systemd/system/docker.socket <<'EOF'
-[Unit]
-Description=Docker Socket for the API
-
-[Socket]
-ListenStream=/var/run/docker.sock
-SocketMode=0660
-
-[Install]
-WantedBy=sockets.target
-EOF
+# The image is ready if it was loaded completely from exactly this file.
+image_ready() {
+  [ "$(cat "$PTMK_ROOT/images/${IMAGE//[\/:]/_}" 2>/dev/null)" = "$IMAGE_SUM" ] \
+    && docker image inspect "$IMAGE" >/dev/null 2>&1
 }
 
 load_image() {
-  log "Загрузка образа $IMAGE"
-  if docker image inspect "$IMAGE" >/dev/null 2>&1; then
-    say "  образ $IMAGE уже загружен"
-  else
-    docker load -i "$KIT_DIR/image.tar"
+  local mark="$PTMK_ROOT/images/${IMAGE//[\/:]/_}"
+  if image_ready; then return 0; fi
+  if [ -f "$mark" ] && [ "$(cat "$mark")" != "$IMAGE_SUM" ]; then
+    die "версия ${IMAGE#*:} уже установлена, но с другим содержимым. Попросите набор с новым номером версии"
   fi
+  log "Загрузка программы, это 5-15 минут"
+  docker load -q -i "$KIT_DIR/image.tar" || die "программа не загрузилась"
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || die "в наборе нет образа $IMAGE"
+  mkdir -p "$PTMK_ROOT/images"
+  echo "$IMAGE_SUM" | write_file "$mark"
 }
 
 # ---------------------------------------------------------------------------
-# archive disk
+# settings: copies, checks, restore
 # ---------------------------------------------------------------------------
-system_disk() {
-  local root_src
-  root_src=$(findmnt -n -o SOURCE / 2>/dev/null | sed 's/\[.*//') || return 0
-  lsblk -n -o PKNAME "$root_src" 2>/dev/null | head -n1
+# unpack_settings <folder with config.tgz> <new folder> <image>: unpack and
+# prove that the copy is complete and the database is sound
+unpack_settings() {
+  local from="$1" to="$2" image="$3"
+  rm -rf "$to"
+  mkdir -p "$to"
+  ( cd "$from" && sha256sum -c --quiet --strict config.sha256 ) 2>/dev/null || return 1
+  tar -xzpf "$from/config.tgz" -C "$to" || return 1
+  [ -s "$to/config/config.yml" ] || return 1
+  [ -f "$to/config/frigate.db" ] || return 0
+  docker run --rm --network none --entrypoint python3 -v "$to/config:/check" "$image" -c '
+import sqlite3, sys
+db = sqlite3.connect("/check/frigate.db")
+sys.exit(db.execute("pragma integrity_check").fetchone()[0] != "ok")' 2>/dev/null
 }
 
-list_disks() {
-  lsblk -d -p -o NAME,MODEL,SIZE,TYPE | awk 'NR==1 || $NF=="disk"'
+stop_system() {
+  systemctl stop ptmk.service 2>/dev/null || true
+  if [ "$(container_state)" = running ]; then docker stop -t 60 "$CONTAINER" >/dev/null; fi
+  [ "$(container_state)" != running ] || die "система не остановилась"
 }
 
-choose_archive_disk() {
-  log "Выбор диска для записей (архива видео)"
-  say "Видео пишется на отдельный диск. Вот диски компьютера:"
-  list_disks | sed 's/^/  /'
-  local sys
-  sys="$(system_disk)"
-  if [ -n "$sys" ]; then
-    say "  диск $sys — системный, его выбирать нельзя"
+# copy_settings <name>: a checked copy in backups/<name>, BACKUP is its path.
+# The system must be stopped, a running database cannot be copied safely.
+copy_settings() {
+  local part="$PTMK_ROOT/backups/$1.part" size
+  BACKUP="$PTMK_ROOT/backups/$1"
+  size=$(du -sm "$CONFIG_DIR" | cut -f1)
+  [ "$(free_mb "$PTMK_ROOT")" -ge $((size * 3 + 200)) ] || { warn "мало места для копии настроек"; return 1; }
+  rm -rf "$part"
+  mkdir -p "$part"
+  tar -czpf "$part/config.tgz" -C "$PTMK_ROOT" config || return 1
+  ( cd "$part" && sha256sum config.tgz > config.sha256 ) || return 1
+  cp "$COMPOSE_FILE" "$ENV_FILE" "$part/" || return 1
+  printf 'IMAGE=%s\nKIT_BUILT_AT=%s\n' "$(value "$ENV_FILE" PTMK_IMAGE)" "$(state KIT_BUILT_AT)" > "$part/info.env"
+  unpack_settings "$part" "$part/check" "$(value "$ENV_FILE" PTMK_IMAGE)" \
+    || { warn "копия настроек не прошла проверку, база данных может быть повреждена"; return 1; }
+  rm -rf "$part/check"
+  sync
+  mv "$part" "$BACKUP"
+}
+
+# asked with the other questions, done after the program is loaded
+ask_old_settings() {
+  RESTORE=""
+  # no settings yet, so no earlier attempt has shown or restored a password
+  [ -e "$CONFIG_DIR/config.yml" ] || save_state "PASSWORD_SHOWN="
+  [ ! -e "$CONFIG_DIR/config.yml" ] && [ -d "$SETTINGS_ON_ARCHIVE" ] || return 0
+  local last built
+  last=$(find "$SETTINGS_ON_ARCHIVE" -mindepth 1 -maxdepth 1 -type d ! -name '*.part' | sort | tail -n 1)
+  [ -n "$last" ] || return 0
+  log "Настройки прошлой установки"
+  built=$(value "$last/info.env" KIT_BUILT_AT)
+  if [[ "$built" > "$KIT_BUILT_AT" ]]; then
+    die "на диске настройки более новой версии ($(value "$last/info.env" IMAGE)). Попросите набор этой версии или новее"
   fi
+  say "  На диске архива есть настройки, пользователи и список записей: $(basename "$last")."
+  if ask_yes "Вернуть их? Если нет, старые записи не будут видны в программе"; then RESTORE="$last"; fi
+}
 
-  local dev fstype
+restore_old_settings() {
+  [ -n "$RESTORE" ] || return 0
+  unpack_settings "$RESTORE" "$PTMK_ROOT/config.restore" "$IMAGE" || die "копия настроек повреждена: $RESTORE"
+  save_state "PASSWORD_SHOWN=restored"
+  rmdir "$CONFIG_DIR" 2>/dev/null || true
+  mv "$PTMK_ROOT/config.restore/config" "$CONFIG_DIR"
+  rm -rf "$PTMK_ROOT/config.restore"
+}
+
+# ---------------------------------------------------------------------------
+# files on the server
+# ---------------------------------------------------------------------------
+ask_cameras() {
+  log "Число камер"
   while true; do
-    ask "Введите имя диска для записей (например /dev/sdb), без него установка невозможна"
-    dev="$ASK_REPLY"
-    case "$dev" in
-      /dev/*) ;;
-      *) die "укажите диск целиком, например /dev/sdb" ;;
-    esac
-    [ -b "$dev" ] || { warn "такого диска нет: $dev"; continue; }
-    [ "$(lsblk -n -o TYPE "$dev" | head -n1)" = "disk" ] || { warn "$dev — не целый диск, а его часть"; continue; }
-    if [ -n "$sys" ] && [ "$(lsblk -n -o NAME "/dev/$sys" 2>/dev/null | head -n1)" = "$(lsblk -n -o NAME "$dev" | head -n1)" ]; then
-      die "это системный диск. Видео на него нельзя: при поломке пропадёт и система, и архив"
-    fi
-    local min_bytes size_bytes
-    min_bytes=$(( ${PTMK_MIN_DISK_GB:-100} * 1024 * 1024 * 1024 ))
-    size_bytes=$(lsblk -b -n -o SIZE "$dev" | head -n1 | tr -dc '0-9')
-    if [ "${size_bytes:-0}" -lt "$min_bytes" ]; then
-      die "диск $dev слишком маленький ($(lsblk -n -o SIZE "$dev" | head -n1)). Для записей нужно минимум ${PTMK_MIN_DISK_GB:-100} ГБ, берите диск по таблице из документации"
-    fi
-
-    if [ -n "$(lsblk -n -o TYPE "$dev" | tail -n +2)" ]; then
-      say "На диске есть разделы:"
-      lsblk -o NAME,SIZE,FSTYPE,LABEL,MOUNTPOINT "$dev" | sed 's/^/  /'
-      ask "Чтобы стереть диск $dev целиком и отдать его под записи, введите СТЕРЕТЬ. Пустой ввод — выбрать другой диск"
-      if [ "$ASK_REPLY" = "СТЕРЕТЬ" ]; then
-        format_archive_disk "$dev"
-      else
-        continue
-      fi
-    else
-      fstype=$(lsblk -n -o FSTYPE "$dev" | head -n1)
-      if [ -z "$fstype" ]; then
-        say "Диск $dev пустой."
-        ask "Чтобы отформатировать его в ext4 под записи, введите СТЕРЕТЬ"
-        [ "$ASK_REPLY" = "СТЕРЕТЬ" ] || die "без диска записей установка не продолжается"
-        format_archive_disk "$dev"
-      elif [ "$fstype" = "ext4" ]; then
-        say "На диске $dev уже файловая система ext4, данные на нём сохранятся."
-        ask "Использовать его под записи? введите ДА" "ДА"
-        [ "$ASK_REPLY" = "ДА" ] || continue
-      else
-        warn "на диске файловая система $fstype, а не ext4"
-        ask "Чтобы стереть диск и отформатировать в ext4, введите СТЕРЕТЬ. Пустой ввод — выбрать другой диск"
-        if [ "$ASK_REPLY" = "СТЕРЕТЬ" ]; then
-          format_archive_disk "$dev"
-        else
-          continue
-        fi
-      fi
-    fi
-    break
+    ask "Сколько камер будет, от 1 до 64"
+    if [[ "$REPLY" =~ ^[0-9]{1,2}$ ]] && [ "$((10#$REPLY))" -ge 1 ] && [ "$((10#$REPLY))" -le 64 ]; then break; fi
+    say "  Нужно число от 1 до 64."
   done
-
-  ARCHIVE_DEV="$dev"
-  mount_archive_disk
+  CAMERAS=$((10#$REPLY))
 }
 
-format_archive_disk() {
-  local dev="$1"
-  command -v mkfs.ext4 >/dev/null 2>&1 || die "нет команды mkfs.ext4 (пакет e2fsprogs)"
-  say "Стираю диск $dev и создаю файловую систему ext4 с меткой PTMK-ARCHIVE"
-  umount "$dev" 2>/dev/null || true
-  wipefs -a "$dev" >/dev/null 2>&1 || true
-  mkfs.ext4 -q -F -L PTMK-ARCHIVE -m 0 "$dev"
+write_env() { # memory for the cameras; the cache takes at most a quarter
+  local cache=$(( (CAMERAS / 4 + 1) * 1024 ))
+  [ "$cache" -le $((MEM_MB / 4)) ] || cache=$((MEM_MB / 4))
+  printf 'PTMK_IMAGE=%s\nPTMK_SHM_SIZE=%sm\nPTMK_CACHE_SIZE=%sm\n' \
+    "$IMAGE" "$(( CAMERAS < 4 ? 512 : CAMERAS * 128 ))" "$cache" | write_file "$ENV_FILE"
 }
 
-mount_archive_disk() {
-  local dev="$ARCHIVE_DEV" uuid
-  uuid=$(blkid -s UUID -o value "$dev")
-  [ -n "$uuid" ] || die "не нашёл UUID диска $dev"
-
-  mkdir -p "$PTMK_ARCHIVE"
-  # replace our previous fstab line, keep everything else untouched
-  if [ -f /etc/fstab ]; then
-    grep -v " $PTMK_ARCHIVE " /etc/fstab > /etc/fstab.ptmk-new || true
-    cat /etc/fstab.ptmk-new > /etc/fstab
-    rm -f /etc/fstab.ptmk-new
-  fi
-  echo "UUID=$uuid $PTMK_ARCHIVE ext4 nofail,noatime,x-systemd.device-timeout=5 0 2" >> /etc/fstab
-
-  if ! grep -q "$PTMK_ARCHIVE" < <(findmnt -rn --target "$PTMK_ARCHIVE"); then
-    mount "$PTMK_ARCHIVE" || die "не смог примонтировать $dev к $PTMK_ARCHIVE"
-  fi
-  touch "$PTMK_ARCHIVE/.ptmk-archive"
-  mkdir -p "$PTMK_ARCHIVE/recordings"
-  say "  диск записей: $dev смонтирован в $PTMK_ARCHIVE"
-}
-
-# ---------------------------------------------------------------------------
-# configuration
-# ---------------------------------------------------------------------------
-camera_profile() {
-  log "Размер памяти и кэша под число камер"
-  ask "Сколько камер будет (примерно): 4, 8 или 16?" "8"
-  local n="${ASK_REPLY:-8}"
-  case "$n" in
-    ''|*[!0-9]*) die "введите число камер, например 8" ;;
-  esac
-  PTMK_SHM_SIZE="$(( n * 128 ))m"
-  PTMK_CACHE_SIZE="$(( n / 4 + 1 ))g"
-  say "  камер: $n, общая память образов: $PTMK_SHM_SIZE, кэш: $PTMK_CACHE_SIZE"
-}
-
-write_compose_env() {
-  mkdir -p "$PTMK_ROOT/compose" "$PTMK_ROOT/config" "$PTMK_ROOT/backups" "$PTMK_ROOT/scripts"
-  cat > "$PTMK_ROOT/compose/.env" <<EOF
-PTMK_IMAGE=$IMAGE
-PTMK_SHM_SIZE=${PTMK_SHM_SIZE:-512m}
-PTMK_CACHE_SIZE=${PTMK_CACHE_SIZE:-2g}
-EOF
-}
-
-install_config() {
-  if [ -f "$PTMK_ROOT/config/config.yml" ]; then
-    say "  файл настроек config.yml уже есть, оставляю как есть"
-  else
-    cp "$KIT_DIR/config/config.yml" "$PTMK_ROOT/config/config.yml"
-  fi
-  # the installer scripts themselves, so ptmk works on the server
-  cp "$KIT_DIR/scripts/install.sh" "$PTMK_ROOT/scripts/install.sh"
-  cp "$KIT_DIR/scripts/ptmk" "$PTMK_ROOT/scripts/ptmk"
-  chmod +x "$PTMK_ROOT/scripts/install.sh" "$PTMK_ROOT/scripts/ptmk"
-  ln -sf "$PTMK_ROOT/scripts/ptmk" /usr/local/bin/ptmk
-  write_guard_script
-}
-
-write_guard_script() {
-  cat > "$PTMK_ROOT/scripts/guard-and-start.sh" <<'EOF'
-#!/usr/bin/env bash
-# Start palantirtmk only when the archive disk is really mounted.
-# Without this check a missing disk would send recordings to the
-# system disk through the empty mount point.
-set -euo pipefail
-ARCHIVE="${PTMK_ARCHIVE}"
-ROOT="${PTMK_ROOT}"
-
-if ! findmnt -rn --target "$ARCHIVE" | grep -q " $ARCHIVE "; then
-  echo "ptmk: диск записей не смонтирован в $ARCHIVE, система не запускается" >&2
-  logger -t ptmk "archive disk not mounted at $ARCHIVE, not starting" 2>/dev/null || true
-  exit 1
-fi
-if [ ! -f "$ARCHIVE/.ptmk-archive" ]; then
-  echo "ptmk: на диске в $ARCHIVE нет метки .ptmk-archive, система не запускается" >&2
-  logger -t ptmk "marker .ptmk-archive missing on $ARCHIVE, not starting" 2>/dev/null || true
-  exit 1
-fi
-
-docker compose -f "$ROOT/compose/docker-compose.yml" --env-file "$ROOT/compose/.env" up -d
-EOF
-  chmod +x "$PTMK_ROOT/scripts/guard-and-start.sh"
-  # substitute the real paths (they only differ in tests)
-  sed -i "s|ARCHIVE=\"\${PTMK_ARCHIVE}\"|ARCHIVE=\"$PTMK_ARCHIVE\"|; s|ROOT=\"\${PTMK_ROOT}\"|ROOT=\"$PTMK_ROOT\"|" \
-    "$PTMK_ROOT/scripts/guard-and-start.sh"
-}
-
-install_service() {
-  cat > /etc/systemd/system/ptmk.service <<EOF
+install_files() {
+  mkdir -p "$PTMK_ROOT/compose" "$PTMK_ROOT/scripts" "$PTMK_ROOT/backups"
+  write_file "$COMPOSE_FILE" < "$KIT_DIR/compose/docker-compose.yml"
+  write_file "$PTMK_ROOT/scripts/install.sh" 700 < "$KIT_DIR/scripts/install.sh"
+  write_file "$PTMK_ROOT/scripts/guard-and-start.sh" 700 < "$KIT_DIR/scripts/guard-and-start.sh"
+  write_file /usr/local/bin/ptmk 755 < "$KIT_DIR/scripts/ptmk"
+  local unit
+  unit=$(systemd-escape --path --suffix=mount "$PTMK_ARCHIVE")
+  # "stop" and not "down": the container and its log survive a restart.
+  # Restart: a slow or missing disk is tried again every minute.
+  write_file /etc/systemd/system/ptmk.service 644 <<EOF
 [Unit]
 Description=palantirtmk video system
+Wants=network-online.target
 Requires=docker.service
-After=docker.service
-ConditionPathExists=$COMPOSE_FILE
+After=docker.service network-online.target $unit
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=$PTMK_ROOT/scripts/guard-and-start.sh
-ExecStop=docker compose -f $COMPOSE_FILE --env-file $PTMK_ROOT/compose/.env down
-TimeoutStartSec=900
+ExecStop=/usr/bin/docker stop -t 60 $CONTAINER
+Restart=on-failure
+RestartSec=60
+TimeoutStartSec=300
+TimeoutStopSec=90
 
 [Install]
 WantedBy=multi-user.target
 EOF
-  command -v systemctl >/dev/null 2>&1 || return 0
-  systemctl daemon-reload || true
-  systemctl enable ptmk.service || warn "не смог включить службу ptmk, проверьте вручную"
+  systemctl daemon-reload
+  systemctl enable ptmk.service >/dev/null 2>&1 || die "не смог включить автозапуск"
 }
 
 # ---------------------------------------------------------------------------
-# start, wait, first password
+# start
 # ---------------------------------------------------------------------------
-compose() {
-  docker compose -f "$COMPOSE_FILE" --env-file "$PTMK_ROOT/compose/.env" "$@"
-}
-
 start_system() {
   log "Запуск системы"
-  if command -v systemctl >/dev/null 2>&1 && systemctl is-system-running >/dev/null 2>&1; then
-    systemctl restart ptmk.service || systemctl start ptmk.service
-  else
-    "$PTMK_ROOT/scripts/guard-and-start.sh"
-  fi
+  systemctl reset-failed ptmk.service 2>/dev/null || true
+  systemctl start ptmk.service 2>/dev/null || true
+  # the service may have been running already: this applies new settings
+  "$PTMK_ROOT/scripts/guard-and-start.sh" 2> >(grep -vE '^ *(Container|Network) ' >&2) || die "система не запустилась"
 }
 
-wait_healthy() {
-  say "  жду, пока система заработает (первый запуск занимает несколько минут)..."
-  local deadline=$(( $(date +%s) + 1200 )) status
-  while [ "$(date +%s)" -lt "$deadline" ]; do
-    status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$CONTAINER" 2>/dev/null || true)
-    [ "$status" = healthy ] && return 0
-    sleep 10
-  done
-  die "система не стала здоровой за 20 минут. Журнал: docker logs $CONTAINER; systemctl status ptmk"
+first_password() {
+  { docker logs "$CONTAINER" 2>&1 || true; } | sed -n 's/^.*\*\*\* *Password: \([^ ]*\) *\*\*\*.*$/\1/p' | tail -n 1
 }
 
 show_first_password() {
-  local first_run="$1"
-  [ "$first_run" = yes ] || return 0
+  [ -z "$(state PASSWORD_SHOWN)" ] || return 0
   local pw
-  pw=$(docker logs "$CONTAINER" 2>&1 | grep -F 'Password:' | tail -n1 | sed 's/^.*Password: //; s/ \+\*\*\*.*$//; s/[[:space:]]*$//' || true)
-  if [ -n "$pw" ]; then
-    say ""
-    say "  Первый пароль администратора (показываю один раз, запишите его):"
-    say "    пользователь: admin"
-    say "    пароль:       $pw"
-    say ""
-    say "  Пароль в файл не записывается. Смените его при первом входе."
-  else
-    warn "не нашёл первый пароль в журнале контейнера; смотрите: docker logs $CONTAINER"
-  fi
+  pw=$(first_password)
+  [ -n "$pw" ] || return 0
+  say ""
+  say "  ************************************************************"
+  say "  Первый вход. Запишите сейчас, больше пароль не покажу:"
+  say "    пользователь: admin"
+  say "    пароль:       $pw"
+  say "  Смените пароль сразу после входа. До смены он остаётся"
+  say "  в журнале Docker на этом компьютере."
+  say "  ************************************************************"
+  say ""
+  save_state "PASSWORD_SHOWN=yes"
+}
+
+wait_healthy() {
+  say "  жду, пока система заработает, обычно 1-5 минут"
+  local end=$((SECONDS + HEALTH_TIMEOUT)) health
+  while [ "$SECONDS" -lt "$end" ]; do
+    show_first_password
+    health=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$CONTAINER" 2>/dev/null || true)
+    if [ "$health" = healthy ]; then show_first_password; return 0; fi
+    sleep 3
+  done
+  die "система не заработала за $((HEALTH_TIMEOUT / 60)) минут"
 }
 
 show_address() {
-  local ip
-  ip=$(hostname -I 2>/dev/null | awk '{print $1}')
-  [ -n "$ip" ] || ip="<адрес этого компьютера>"
   say ""
-  say "  Адрес системы:  https://$ip:8971"
-  say "  Браузер предупредит о сертификате: это нормально, продолжайте вход."
+  say "  Адрес системы: https://$(state ADDRESS):8971"
   say ""
+  say "  При первом входе браузер предупредит, что не знает сертификат. Причина:"
+  say "  сертификат создал сам этот компьютер. Соглашайтесь, только если вы в сети"
+  say "  клиента и адрес в строке браузера точно такой, как выше. Если"
+  say "  предупреждение появилось позже или на другом адресе, пароль не вводите"
+  say "  и позвоните в поддержку."
 }
 
 # ---------------------------------------------------------------------------
-# install
+# commands
 # ---------------------------------------------------------------------------
 cmd_install() {
-  require_kit
-  verify_checksums
-  preflight
-  install_docker_if_needed
-  load_image
-
-  local first_run=yes
-  if [ -f "$PTMK_ROOT/config/frigate.db" ]; then
-    first_run=no
-  fi
-
-  if [ "$first_run" = yes ]; then
-    choose_archive_disk
-    camera_profile
-    write_compose_env
-    cp "$KIT_DIR/compose/docker-compose.yml" "$COMPOSE_FILE"
-    install_config
-    install_service
-  else
-    say "Система уже установлена: выполняю обновление из этого набора"
-    cmd_update
+  need_root
+  take_lock
+  verify_kit
+  mkdir -p "$PTMK_ROOT"
+  chmod 700 "$PTMK_ROOT"
+  if [ -n "$(state INSTALLED_IMAGE)" ]; then
+    update_system
     return 0
   fi
 
-  start_system
-  wait_healthy
-  save_state "INSTALLED_IMAGE=$IMAGE" "INSTALLED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  show_first_password "$first_run"
-  show_address
-  say "Готово. Если выключится свет, компьютер и система включатся сами."
-}
-
-# ---------------------------------------------------------------------------
-# update
-# ---------------------------------------------------------------------------
-cmd_update() {
-  require_kit
-  verify_checksums
-  [ -f "$COMPOSE_FILE" ] || die "система не установлена, запустите установщик сначала"
-  install_docker_if_needed
-  install_compose_plugin
-
-  # shellcheck disable=SC1090
-  . "$STATE_FILE" 2>/dev/null || true
-  local current="${INSTALLED_IMAGE:-}"
-
+  HINT="Установка не закончена. Когда причина устранена, запустите ту же команду ещё раз: она продолжит, записи и настройки не сотрёт."
+  check_computer
+  check_space
+  check_ports
+  check_clock
+  choose_address
+  choose_archive_disk
+  ask_old_settings
+  ask_cameras
+  say ""
+  say "Вопросов больше нет. Дальше 10-20 минут установщик работает сам."
+  install_docker
   load_image
-  if [ -n "$current" ] && [ "$current" != "$IMAGE" ] && docker image inspect "$current" >/dev/null 2>&1; then
-    local ts backup_tag
-    ts=$(date +%Y%m%d-%H%M%S)
-    mkdir -p "$PTMK_ROOT/backups/$ts"
-    log "Резервная копия настроек перед обновлением: backups/$ts"
-    tar -czf "$PTMK_ROOT/backups/$ts/config.tgz" -C "$PTMK_ROOT" config
-    backup_tag="palantirtmk-backup:${current#*:}"
-    docker tag "$current" "$backup_tag" || true
-    save_state "PREVIOUS_IMAGE=$current" "PREVIOUS_BACKUP_TAG=$backup_tag" "PREVIOUS_CONFIG_BACKUP=$PTMK_ROOT/backups/$ts/config.tgz"
-  elif [ -z "$current" ]; then
-    # nothing recorded yet; record the running image if there is one
-    current=$(docker inspect -f '{{.Config.Image}}' "$CONTAINER" 2>/dev/null || true)
-    if [ -n "$current" ] && [ "$current" != "$IMAGE" ]; then
-      docker tag "$current" "palantirtmk-backup:${current#*:}" || true
-      save_state "PREVIOUS_IMAGE=$current" "PREVIOUS_BACKUP_TAG=palantirtmk-backup:${current#*:}" "PREVIOUS_CONFIG_BACKUP="
-    fi
+  restore_old_settings
+  mkdir -p "$PTMK_ROOT/compose" "$CONFIG_DIR"
+  [ -e "$CONFIG_DIR/config.yml" ] || write_file "$CONFIG_DIR/config.yml" < "$KIT_DIR/config/config.yml"
+
+  # An earlier attempt may have created the user but lost the log with the
+  # password. Nothing was in use yet: put the settings aside and start fresh.
+  if [ -e "$CONFIG_DIR/frigate.db" ] && [ -z "$(state PASSWORD_SHOWN)" ] \
+    && [ -z "$(first_password)" ]; then
+    stop_system
+    mkdir -p "$PTMK_ROOT/backups"
+    mv "$CONFIG_DIR" "$PTMK_ROOT/backups/unfinished-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$CONFIG_DIR"
+    write_file "$CONFIG_DIR/config.yml" < "$KIT_DIR/config/config.yml"
   fi
 
-  camera_profile_keep
-  write_compose_env
-  cp "$KIT_DIR/compose/docker-compose.yml" "$COMPOSE_FILE"
-  install_config
-
+  apply_address
+  write_env
+  save_state "KIT_BUILT_AT=$KIT_BUILT_AT"
+  install_files
   start_system
   wait_healthy
   save_state "INSTALLED_IMAGE=$IMAGE" "INSTALLED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  HINT=""
+  log "Готово"
+  case "$(state PASSWORD_SHOWN)" in
+    restored) say "  Входите с прежними именами и паролями." ;;
+    "") warn "первый пароль не найден. Позвоните в поддержку, не подключая камеры" ;;
+  esac
   show_address
-  say "Обновление готово. Записи и настройки на месте. Откат, если понадобится: sudo ptmk rollback"
+  say ""
+  say "  После отключения света система включится сама, если это настроено в BIOS."
+  say "  Проверить её состояние: sudo ptmk status"
 }
 
-# keep the old shm/cache values on update; only ask on fresh installs
-camera_profile_keep() {
-  if [ -f "$PTMK_ROOT/compose/.env" ]; then
-    # shellcheck disable=SC1090,SC1091
-    . "$PTMK_ROOT/compose/.env"
-  else
-    camera_profile
+update_system() {
+  local current previous
+  current=$(state INSTALLED_IMAGE)
+  if [ "$current" = "$IMAGE" ] && [ -n "$(state UPDATE_TO)" ]; then
+    die "обновление до $(state UPDATE_TO) не закончено. Вернуть прошлую версию: sudo ptmk rollback"
   fi
-}
-
-save_state() {
-  mkdir -p "$PTMK_ROOT"
-  local tmp="$STATE_FILE.tmp"
-  : > "$tmp"
-  if [ -f "$STATE_FILE" ]; then
-    cat "$STATE_FILE" >> "$tmp"
+  if [[ "$(state KIT_BUILT_AT)" > "$KIT_BUILT_AT" ]]; then
+    die "этот набор старше установленной версии. Вернуть прошлую версию: sudo ptmk rollback"
   fi
-  local kv key
-  for kv in "$@"; do
-    key="${kv%%=*}"
-    grep -v "^$key=" "$tmp" > "$tmp.2" || true
-    mv "$tmp.2" "$tmp"
-    echo "$kv" >> "$tmp"
-  done
-  mv "$tmp" "$STATE_FILE"
-}
+  if [ "$current" = "$IMAGE" ]; then
+    say "  Эта версия уже установлена: ${IMAGE#*:}."
+    start_system
+    wait_healthy
+    show_address
+    return 0
+  fi
 
-# ---------------------------------------------------------------------------
-# rollback
-# ---------------------------------------------------------------------------
-cmd_rollback() {
-  [ -f "$STATE_FILE" ] || die "система не установлена"
-  # shellcheck disable=SC1090
-  . "$STATE_FILE"
-  [ -n "${PREVIOUS_BACKUP_TAG:-}" ] || die "откат невозможен: прошлой версии не найдено"
-  docker image inspect "$PREVIOUS_BACKUP_TAG" >/dev/null 2>&1 \
-    || die "образ прошлой версии не найден: $PREVIOUS_BACKUP_TAG"
+  log "Обновление ${current#*:} -> ${IMAGE#*:}"
+  check_computer
+  mountpoint -q "$PTMK_ARCHIVE" || die "диск записей не подключён. Сначала верните его: sudo ptmk status"
+  [ "$(date +%s)" -ge "$(date -d "$KIT_BUILT_AT" +%s)" ] || warn "часы компьютера отстают, проверьте дату"
+  install_docker
+  check_space
+  load_image
 
-  log "Откат к $PREVIOUS_IMAGE"
-  compose down || true
-  if [ -n "${PREVIOUS_CONFIG_BACKUP:-}" ] && [ -f "$PREVIOUS_CONFIG_BACKUP" ]; then
-    ask "Вернуть также настройки, какими они были до обновления? ДА — вернуть, нет — оставить текущие" "ДА"
-    if [ "$ASK_REPLY" = "ДА" ]; then
-      rm -rf "$PTMK_ROOT/config"
-      tar -xzf "$PREVIOUS_CONFIG_BACKUP" -C "$PTMK_ROOT"
+  log "Копия настроек. Запись остановлена на несколько минут"
+  previous=$(state PREVIOUS_IMAGE)
+  if [ -z "$(state UPDATE_TO)" ]; then
+    HINT="Обновление не начато, работает прошлая версия."
+    stop_system
+    if ! copy_settings "$(date +%Y%m%d-%H%M%S)-before-update"; then
+      start_system
+      die "без проверенной копии настроек обновлять нельзя"
     fi
+    save_state "PREVIOUS_IMAGE=$current" "PREVIOUS_BACKUP=$BACKUP" \
+      "PREVIOUS_KIT_BUILT_AT=$(state KIT_BUILT_AT)" "UPDATE_TO=$IMAGE"
+    [ "$previous" = "$current" ] || save_state "OLD_IMAGE=$previous"
+  else
+    # a second try: the copy from before the first try is the only one that
+    # the previous version can surely read, keep it
+    say "  Продолжаю незаконченное обновление, копия настроек уже есть."
+    stop_system
   fi
-  docker tag "$PREVIOUS_BACKUP_TAG" "$PREVIOUS_IMAGE"
-  save_state "INSTALLED_IMAGE=$PREVIOUS_IMAGE"
-  sed -i "s|^PTMK_IMAGE=.*|PTMK_IMAGE=$PREVIOUS_IMAGE|" "$PTMK_ROOT/compose/.env"
+
+  HINT="Обновление не удалось. Записи и настройки целы. Вернуть прошлую версию: sudo ptmk rollback"
+  sed "s|^PTMK_IMAGE=.*|PTMK_IMAGE=$IMAGE|" "$ENV_FILE" | write_file "$ENV_FILE"
+  install_files
   start_system
   wait_healthy
+  save_state "INSTALLED_IMAGE=$IMAGE" "INSTALLED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "KIT_BUILT_AT=$KIT_BUILT_AT" "UPDATE_TO="
+  HINT=""
+  drop_image "$(state OLD_IMAGE)"
+  save_state "OLD_IMAGE="
+  log "Обновление готово"
+  say "  Записи и настройки на месте. Если что-то не так: sudo ptmk rollback"
   show_address
-  say "Откат готово: теперь работает $PREVIOUS_IMAGE. Записи не тронуты."
 }
 
-# ---------------------------------------------------------------------------
-# uninstall
-# ---------------------------------------------------------------------------
+# free the space of a version that neither runs nor is needed for a rollback
+drop_image() {
+  [ -n "$1" ] && [ "$1" != "$(state INSTALLED_IMAGE)" ] && [ "$1" != "$(state PREVIOUS_IMAGE)" ] || return 0
+  docker rmi "$1" >/dev/null 2>&1 || true
+  rm -f "$PTMK_ROOT/images/${1//[\/:]/_}"
+}
+
+cmd_rollback() {
+  need_root
+  take_lock
+  local image backup restore="$PTMK_ROOT/config.restore" now
+  image=$(state PREVIOUS_IMAGE)
+  backup=$(state PREVIOUS_BACKUP)
+  [ -n "$image" ] && [ -n "$backup" ] || die "прошлой версии нет, возвращаться не к чему"
+  docker image inspect "$image" >/dev/null 2>&1 || die "программы прошлой версии нет: $image"
+
+  log "Проверка копии настроек $(basename "$backup")"
+  [ "$(free_mb "$PTMK_ROOT")" -ge $(( $(du -sm "$backup" | cut -f1) * 5 + 200 )) ] || die "мало места на системном диске"
+  unpack_settings "$backup" "$restore" "$image" || die "копия настроек повреждена, ничего не изменено. Позвоните в поддержку"
+
+  say "Вернётся версия ${image#*:} и её настройки, пользователи и камеры на момент обновления."
+  say "Записи, сделанные после обновления, останутся на диске, но в программе видны не будут."
+  say "Нынешние настройки не удаляю, они останутся в $PTMK_ROOT/backups."
+  ask_yes "Вернуть прошлую версию?" || die "отменено, ничего не изменено"
+
+  HINT="Возврат не закончен. Запустите ещё раз: sudo ptmk rollback"
+  stop_system
+  now="$PTMK_ROOT/backups/$(date +%Y%m%d-%H%M%S)-before-rollback"
+  mkdir -p "$now"
+  cp "$ENV_FILE" "$COMPOSE_FILE" "$now/" 2>/dev/null || true
+  # after a power cut between the two moves the folder may already be gone
+  [ ! -e "$CONFIG_DIR" ] || mv "$CONFIG_DIR" "$now/config"
+  mv "$restore/config" "$CONFIG_DIR"
+  rm -rf "$restore"
+  write_file "$ENV_FILE" < "$backup/.env"
+  write_file "$COMPOSE_FILE" < "$backup/docker-compose.yml"
+  sync
+  apply_current_address
+  start_system
+  wait_healthy
+  save_state "INSTALLED_IMAGE=$image" "INSTALLED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "KIT_BUILT_AT=$(state PREVIOUS_KIT_BUILT_AT)" "UPDATE_TO=" "OLD_IMAGE=" \
+    "PREVIOUS_IMAGE=" "PREVIOUS_BACKUP=" "PREVIOUS_KIT_BUILT_AT="
+  HINT=""
+  log "Прошлая версия работает: ${image#*:}"
+  show_address
+}
+
+apply_current_address() {
+  ADDRESS=$(state ADDRESS)
+  [ -z "$ADDRESS" ] || apply_address
+}
+
+cmd_address() {
+  need_root
+  take_lock
+  [ -f "$CONFIG_DIR/config.yml" ] || die "система не установлена"
+  choose_address
+  apply_address
+  docker restart -t 60 "$CONTAINER" >/dev/null || die "система не перезапустилась"
+  wait_healthy
+  show_address
+}
+
+cmd_status() {
+  need_root
+  [ -d "$PTMK_ROOT" ] || die "система не установлена"
+  local health ok=yes
+  log "Состояние"
+  if mountpoint -q "$PTMK_ARCHIVE" && [ -f "$PTMK_ARCHIVE/.ptmk-archive" ]; then
+    say "  диск записей:  подключён, свободно $(df -Ph "$PTMK_ARCHIVE" | awk 'NR==2 { print $4 }')"
+  else
+    ok=no
+    say "  диск записей:  НЕ ПОДКЛЮЧЁН, запись не идёт. Проверьте кабели диска и питание"
+  fi
+  health=$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$CONTAINER" 2>/dev/null || true)
+  case "$health" in
+    "running healthy") say "  программа:     работает" ;;
+    "running starting") ok=no; say "  программа:     запускается, подождите 5 минут" ;;
+    *) ok=no; say "  программа:     НЕ РАБОТАЕТ (${health:-не запущена})" ;;
+  esac
+  say "  версия:        $(value "$ENV_FILE" PTMK_IMAGE)"
+  [ -z "$(state UPDATE_TO)" ] || say "  обновление до $(state UPDATE_TO) не закончено"
+  say "  время:         $(local_time '+%d.%m.%Y %H:%M')"
+  if grep -qxF "$(state ADDRESS)" <<<"$(ip -4 -o addr show scope global | awk '{ split($4, a, "/"); print a[1] }')"; then
+    say "  адрес:         https://$(state ADDRESS):8971"
+  else
+    ok=no
+    say "  адрес:         сменился, был $(state ADDRESS). Выполните: sudo ptmk address"
+  fi
+  [ "$ok" = yes ] || exit 1
+}
+
 cmd_uninstall() {
-  [ -f "$COMPOSE_FILE" ] || die "система не установлена"
-  # shellcheck disable=SC1090
-  . "$STATE_FILE" 2>/dev/null || true
-  say "Это удалит систему palantirtmk с компьютера. Записи видео по умолчанию сохраняются."
-  ask "Чтобы продолжить, введите УДАЛИТЬ"
-  [ "$ASK_REPLY" = "УДАЛИТЬ" ] || die "отменено"
+  need_root
+  take_lock
+  [ -d "$PTMK_ROOT" ] || [ -e /etc/systemd/system/ptmk.service ] || die "система не установлена"
+  say "Программа будет удалена с этого компьютера."
+  say "Записи, настройки, пользователи и камеры останутся на диске архива:"
+  say "при новой установке их можно вернуть."
+  ask "Чтобы продолжить, введите большими буквами DELETE или УДАЛИТЬ"
+  case "$REPLY" in DELETE|УДАЛИТЬ) ;; *) die "отменено, ничего не удалено" ;; esac
 
-  compose down 2>/dev/null || docker rm -f "$CONTAINER" 2>/dev/null || true
-  if command -v systemctl >/dev/null 2>&1; then
-    systemctl disable --now ptmk.service 2>/dev/null || true
-  fi
-  rm -f /etc/systemd/system/ptmk.service
-  command -v systemctl >/dev/null 2>&1 && systemctl daemon-reload || true
+  local archive=no kept="" erased=no name images
+  name="$(date +%Y%m%d-%H%M%S)-uninstall"
+  images=$(printf '%s\n' "$(state INSTALLED_IMAGE)" "$(state PREVIOUS_IMAGE)" "$(value "$ENV_FILE" PTMK_IMAGE)" | sort -u)
+  stop_system
+  if mountpoint -q "$PTMK_ARCHIVE" && [ -f "$PTMK_ARCHIVE/.ptmk-archive" ]; then archive=yes; fi
 
-  if [ -f /etc/fstab ]; then
-    grep -v " $PTMK_ARCHIVE " /etc/fstab > /etc/fstab.ptmk-new || true
-    cat /etc/fstab.ptmk-new > /etc/fstab
-    rm -f /etc/fstab.ptmk-new
-  fi
-  umount "$PTMK_ARCHIVE" 2>/dev/null || true
-  rmdir "$PTMK_ARCHIVE" 2>/dev/null || true
-  rm -f /usr/local/bin/ptmk
-
-  if findmnt -rn --target "$PTMK_ARCHIVE" >/dev/null 2>&1; then
-    say "Диск записей всё ещё смонтирован в $PTMK_ARCHIVE (проверьте вручную), его данные я не трогал"
-  fi
-
-  if [ -d "$PTMK_ARCHIVE" ] || [ -d "${PTMK_ARCHIVE%/}" ]; then
-    ask "Стереть записи видео с диска архива? Чтобы стереть, введите СТЕРЕТЬ-АРХИВ" "нет"
-    if [ "$ASK_REPLY" = "СТЕРЕТЬ-АРХИВ" ]; then
-      rm -rf "${PTMK_ARCHIVE:?}/recordings"
-      say "Записи стёрты"
-    else
-      say "Записи оставлены на диске архива (папка recordings)"
+  if [ -f "$CONFIG_DIR/config.yml" ]; then
+    kept="$PTMK_ROOT"
+    if [ "$archive" = yes ] && copy_settings "$name"; then
+      mkdir -p "$SETTINGS_ON_ARCHIVE"
+      if cp -R "$BACKUP" "$SETTINGS_ON_ARCHIVE/$name.part" && sync \
+        && cmp -s "$BACKUP/config.tgz" "$SETTINGS_ON_ARCHIVE/$name.part/config.tgz"; then
+        mv "$SETTINGS_ON_ARCHIVE/$name.part" "$SETTINGS_ON_ARCHIVE/$name"
+        kept=""
+      fi
     fi
   fi
 
-  docker rmi "${INSTALLED_IMAGE:-}" "palantirtmk-backup" 2>/dev/null || true
-  rm -rf "$PTMK_ROOT"
-  say "Система удалена. Docker оставлен. Записи видео сохранены на диске архива."
+  if [ "$archive" = yes ]; then
+    ask "Стереть и записи видео? Чтобы стереть, введите ERASE-ARCHIVE или СТЕРЕТЬ-АРХИВ. Чтобы оставить, введите нет"
+    case "$REPLY" in
+      ERASE-ARCHIVE|СТЕРЕТЬ-АРХИВ)
+        if find "$PTMK_ARCHIVE/recordings" -xdev -mindepth 1 -delete; then erased=yes; else warn "стёрты не все записи"; fi ;;
+    esac
+  fi
+
+  systemctl disable ptmk.service >/dev/null 2>&1 || true
+  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  docker network rm palantirtmk_default >/dev/null 2>&1 || true
+  local image
+  for image in $images; do docker rmi "$image" >/dev/null 2>&1 || true; done
+  rm -f /etc/systemd/system/ptmk.service /usr/local/bin/ptmk
+  edit_fstab
+  if [ "$archive" = yes ]; then
+    if umount "$PTMK_ARCHIVE"; then rmdir "$PTMK_ARCHIVE" || true; else warn "диск архива занят, он отключится после перезагрузки"; fi
+  fi
+
+  log "Программа удалена, Docker оставлен"
+  if [ -n "$kept" ]; then
+    # no checked copy on the archive disk: this is the only one
+    mv "$PTMK_ROOT" "$PTMK_ROOT-$name"
+    say "  Настройки и пользователи не скопированы на диск архива и остались в $PTMK_ROOT-$name"
+  else
+    rm -rf --one-file-system "$PTMK_ROOT"
+    [ "$archive" = no ] || say "  Настройки и пользователи сохранены на диске архива, в папке ptmk-settings."
+  fi
+  if [ "$erased" = yes ]; then
+    say "  Записи видео стёрты."
+  elif [ "$archive" = yes ]; then
+    say "  Записи видео остались на диске архива."
+  else
+    say "  Диск архива не был подключён, его не трогал."
+  fi
 }
 
-# ---------------------------------------------------------------------------
-# support-info
-# ---------------------------------------------------------------------------
 cmd_support_info() {
-  local out
-  out="ptmk-support-$(date +%Y%m%d-%H%M%S)"
-  local dir; dir=$(mktemp -d)
-  say "Собираю сведения для поддержки (без паролей)..."
+  need_root
+  local out dir
+  make_tmp
+  dir="$TMP/report"
+  mkdir -p "$dir"
+  out="ptmk-support-$(date +%Y%m%d-%H%M%S).tar.gz"
+  say "Собираю сведения для поддержки без паролей и настроек камер..."
+  # passwords and logins in camera addresses never leave the computer
+  hide() { sed -E 's/Password: .*/Password: <скрыт>/; s#://[^/@ ]*@#://<скрыт>@#g'; }
   {
-    echo "== palantirtmk support information =="
-    date -Is
-    echo
-    echo "== system =="
-    uname -a
-    # shellcheck disable=SC1091
-    [ -r /etc/os-release ] && { . /etc/os-release; echo "${PRETTY_NAME:-}"; }
-    echo
-    echo "== memory =="
-    free -h
-    echo
-    echo "== disks =="
-    lsblk 2>/dev/null || true
-    df -h
-    echo
-    echo "== mount of archive =="
-    findmnt "$PTMK_ARCHIVE" 2>/dev/null || echo "$PTMK_ARCHIVE not mounted"
-    echo
-    echo "== palantirtmk state =="
-    [ -f "$STATE_FILE" ] && cat "$STATE_FILE" || echo "not installed"
-    [ -f "$PTMK_ROOT/compose/.env" ] && cat "$PTMK_ROOT/compose/.env"
-    echo
-    echo "== docker =="
-    docker version 2>/dev/null || true
-    docker ps -a 2>/dev/null || true
-    docker images 2>/dev/null || true
-    echo
-    echo "== container health =="
-    docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$CONTAINER" 2>/dev/null || true
-  } > "$dir/system.txt" 2>/dev/null || true
-
-  # container logs with any generated password redacted; camera stream
-  # credentials are not collected at all (config.yml is excluded)
-  docker logs --tail 2000 "$CONTAINER" 2>&1 | sed 's/Password: .*/Password: <скрыт>/' \
-    > "$dir/container-logs.txt" 2>/dev/null || true
-  journalctl -u ptmk.service -u docker.service --no-pager -n 1000 2>/dev/null \
-    > "$dir/journal.txt" || true
-
-  tar -czf "$out.tar.gz" -C "$dir" system.txt container-logs.txt journal.txt
-  rm -rf "$dir"
-  say "Готово: $out.tar.gz"
-  say "Отправьте этот файл поддержке. Пароли и настройки камер в нём отсутствуют."
+    date -Is; uname -a; cat /etc/os-release; free -h; df -h
+    lsblk -o NAME,SIZE,TYPE,FSTYPE,MODEL,SERIAL,MOUNTPOINTS
+    findmnt --mountpoint "$PTMK_ARCHIVE" || echo "archive not mounted"
+    cat "$STATE_FILE" "$ENV_FILE"; ls -la "$PTMK_ROOT/backups"
+    systemctl status ptmk.service docker.service --no-pager
+    docker version; docker ps -a; docker images
+  } 2>&1 | hide > "$dir/system.txt" || true
+  { docker logs --tail 5000 "$CONTAINER" 2>&1 || true; } | hide > "$dir/container.txt"
+  { journalctl -u ptmk.service -u docker.service --no-pager -n 2000 2>&1 || true; } | hide > "$dir/journal.txt"
+  tar -czf "$out" -C "$dir" system.txt container.txt journal.txt
+  [ -z "${SUDO_UID:-}" ] || chown "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$out"
+  say "Готово: $(pwd)/$out"
 }
 
-# ---------------------------------------------------------------------------
 main() {
-  local cmd="${1:-install}"
-  case "$cmd" in
-    install|update|rollback|uninstall|support-info) "cmd_$(echo "$cmd" | tr '-' '_')" ;;
-    -h|--help|help) sed -n '2,15p' "$0" ;;
-    *) die "неизвестная команда: $cmd (см. install.sh --help)" ;;
+  case "${1:-install}" in
+    install|update) cmd_install ;;
+    status) cmd_status ;;
+    address) cmd_address ;;
+    rollback) cmd_rollback ;;
+    uninstall) cmd_uninstall ;;
+    support-info) cmd_support_info ;;
+    *) sed -n '2,10p' "${BASH_SOURCE[0]}"; exit 1 ;;
   esac
 }
 
-main "$@"
+# the tests load the functions without running a command
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

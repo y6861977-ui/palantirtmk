@@ -1,0 +1,16 @@
+#!/bin/bash
+# Installed as wipefs, mkfs.ext4 and blockdev: every device argument must be a
+# loop device of this lab (or its partition), otherwise nothing runs.
+stop() { echo "LAB GUARD: $1" >&2; exit 99; }
+for a in "$@"; do
+  case "$a" in
+    /dev/*)
+      [[ "$a" =~ ^/dev/(loop[0-9]+)(p[0-9]+)?$ ]] || stop "$a is not a loop device"
+      loop="${BASH_REMATCH[1]}"
+      grep -qxF "/dev/$loop" /etc/ptmk-lab/devices || stop "$a is not a device of this lab"
+      f=$(cat "/sys/block/$loop/loop/backing_file")
+      [[ "${f##*/}" = "$(cat /etc/ptmk-lab/token)"-*.img ]] || stop "$a has another backing file"
+      ;;
+  esac
+done
+exec "/usr/sbin/$(basename "$0")" "$@"

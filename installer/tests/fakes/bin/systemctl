@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-# Fake `systemctl` for installer tests: records calls, pretends systemd is not
-# running so the installer falls back to direct script execution.
-set -u
-echo "systemctl $*" >> "${FAKE_STATE:?}/systemctl.log" 2>/dev/null || true
-exit 1

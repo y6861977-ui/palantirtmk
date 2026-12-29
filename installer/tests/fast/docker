@@ -1,0 +1,29 @@
+#!/bin/bash
+# Fake docker, not there before the packages are installed. Images are files in
+# /fake/docker/images. A container start writes the version into the "database"
+# and prints the first password only when it creates the user, as Frigate does.
+D=/fake/docker; mkdir -p "$D/images"
+img() { echo "$D/images/${1//[\/:]/_}"; }
+case "$1" in
+  info|network|version) echo 29.10.2 ;;
+  load) [ "$2" = -q ]; . "$4"; echo "$IMAGE" > "$(img "$IMAGE")" ;;
+  image) [ -e "$(img "$3")" ] ;;
+  rmi) rm "$(img "$2")" ;;
+  rm) rm -f "$D/state" "$D/image" "$D/logs" ;;
+  stop) echo exited > "$D/state" ;;
+  restart) echo running > "$D/state" ;;
+  logs) cat "$D/logs" ;;
+  run) for a in "$@"; do case "$a" in *:/check) f=${a%:/check}/frigate.db ;; esac; done; ! grep -q BROKEN "$f" ;;
+  inspect) [ -e "$D/state" ] || { echo "Error: No such object" >&2; exit 1; }
+    st=$(cat "$D/state"); h=healthy; [ ! -e "$PTMK_ROOT/config/broken-$(sed 's/.*://' "$D/image")" ] || h=starting; [ "$st" = running ] || h=unhealthy
+    case "$3" in *Status*Health*) echo "$st $h" ;; *Health*) echo $h ;; *) echo "$st" ;; esac ;;
+  compose) [ "$2" = version ] && exit 0
+    for ((i=1; i<=$#; i++)); do [ "${!i}" != --env-file ] || { j=$((i+1)); env=${!j}; }; done
+    image=$(sed -n 's/^PTMK_IMAGE=//p' "$env"); [ -e "$(img "$image")" ] || { echo "no such image: $image" >&2; exit 1; }
+    [ "$(cat "$D/state" 2>/dev/null)" = running ] && [ "$(cat "$D/image")" = "$image" ] && exit 0
+    [ "$(cat "$D/image" 2>/dev/null)" = "$image" ] || : > "$D/logs"
+    db=$PTMK_ROOT/config/frigate.db
+    [ -e "$db" ] || { echo "user" > "$db"; echo "*** Password: 0123456789abcdef0123456789abcdef ***" >> "$D/logs"; }
+    echo "opened by ${image##*:}" >> "$db"; echo "$image" > "$D/image"; echo running > "$D/state" ;;
+  *) echo "fake docker: unknown $*" >&2; exit 1 ;;
+esac
