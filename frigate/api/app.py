@@ -23,8 +23,12 @@ from markupsafe import escape
 from peewee import SQL, fn, operator
 from pydantic import ValidationError
 
-from frigate.action_log.api import database_path_targets_action_log
-from frigate.action_log.storage import default_db_path
+from frigate.action_log.api import (
+    CAMERA_CHANGES_STATE_KEY,
+    changed_cameras,
+    requested_config_paths,
+    updates_target_action_log,
+)
 from frigate.api.auth import (
     _get_stream_owner_cameras,
     allow_any_authenticated,
@@ -704,22 +708,22 @@ def config_save(
         yaml_config.preserve_quotes = True
         full_config = yaml_config.load(StringIO(new_config))
 
-        # the main database must never be pointed at the action log file
-        if isinstance(full_config, dict) and database_path_targets_action_log(
-            full_config.get("database", {}).get("path")
-        ):
-            # the middleware writes the finish entry with result denied
-            request.state.action_log_denied = True
-            return JSONResponse(
-                content={
-                    "success": False,
-                    "message": (
-                        "database.path must not point at the action log file: "
-                        f"{default_db_path()}"
-                    ),
-                },
-                status_code=400,
+        if isinstance(full_config, dict):
+            paths = requested_config_paths([], full_config)
+
+            refusal = updates_target_action_log(
+                {path: _config_leaf(full_config, path) for path in paths}
             )
+            if refusal:
+                # the middleware writes the finish entry with result denied
+                request.state.action_log_denied = True
+                return JSONResponse(
+                    content={"success": False, "message": refusal}, status_code=400
+                )
+
+            cameras = changed_cameras(paths)
+            if cameras:
+                setattr(request.state, CAMERA_CHANGES_STATE_KEY, cameras)
 
         FrigateConfig.parse_yaml(new_config)
 
@@ -1013,6 +1017,13 @@ def _config_set_in_memory(request: Request, body: AppConfigSetBody) -> JSONRespo
                 status_code=400,
             )
 
+        refusal = updates_target_action_log(updates)
+        if refusal:
+            request.state.action_log_denied = True
+            return JSONResponse(
+                content={"success": False, "message": refusal}, status_code=400
+            )
+
         config: FrigateConfig = request.app.frigate_config
 
         # Group flat key paths into nested per-camera, per-section dicts
@@ -1131,6 +1142,16 @@ def _config_set_in_memory(request: Request, body: AppConfigSetBody) -> JSONRespo
         )
 
 
+def _config_leaf(data: Any, key_path: str) -> Any:
+    """Value at a dotted path in a nested config dict."""
+    current = data
+    for part in key_path.split("."):
+        if not isinstance(current, dict):
+            return None
+        current = current.get(part)
+    return current
+
+
 def _config_path_exists(data: Any, key_path: str) -> bool:
     """Return whether a dotted config path is present in parsed yaml."""
     for key in split_config_key_path(key_path):
@@ -1213,6 +1234,13 @@ def config_set(request: Request, body: AppConfigSetBody):
                         },
                         **updates,
                     }
+
+                refusal = updates_target_action_log(updates)
+                if refusal:
+                    request.state.action_log_denied = True
+                    return JSONResponse(
+                        content={"success": False, "message": refusal}, status_code=400
+                    )
 
                 # apply all updates in a single operation
                 update_yaml_file_bulk(config_file, updates)

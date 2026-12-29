@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from peewee import Case, DoesNotExist, fn, operator
 from playhouse.shortcuts import model_to_dict
 
+from frigate.action_log.api import FINISH_DETAILS_STATE_KEY
 from frigate.api.auth import (
     allow_any_authenticated,
     get_allowed_cameras_for_filter,
@@ -573,7 +574,7 @@ async def set_multiple_reviewed(
     response_model=GenericResponse,
     dependencies=[Depends(require_role(["admin"]))],
 )
-def delete_reviews(body: ReviewModifyMultipleBody):
+def delete_reviews(request: Request, body: ReviewModifyMultipleBody):
     list_of_ids = body.ids
     reviews = (
         ReviewSegment.select(
@@ -586,8 +587,10 @@ def delete_reviews(body: ReviewModifyMultipleBody):
         .iterator()
     )
     recording_ids = []
+    deleted_cameras = set()
 
     for review in reviews:
+        deleted_cameras.add(review["camera"])
         start_time = review["start_time"]
         end_time = review["end_time"]
         camera_name = review["camera"]
@@ -609,6 +612,16 @@ def delete_reviews(body: ReviewModifyMultipleBody):
     UserReviewStatus.delete().where(
         UserReviewStatus.review_segment << list_of_ids
     ).execute()
+
+    setattr(
+        request.state,
+        FINISH_DETAILS_STATE_KEY,
+        {
+            "deleted": len(list_of_ids),
+            "recordings_deleted": len(recording_ids),
+            "cameras": sorted(deleted_cameras)[:20],
+        },
+    )
 
     return JSONResponse(
         content=({"success": True, "message": "Deleted review items."}), status_code=200

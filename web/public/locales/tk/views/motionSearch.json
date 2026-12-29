@@ -1,0 +1,80 @@
+{
+  "documentTitle": "Hereket gözlegi - Frigate",
+  "title": "Hereket gözlegi",
+  "description": "Gerekli ýeri köpburçluk bilen belläň we wagt aralygyny görkeziň: şol ýerdäki hereket gözlener.",
+  "selectCamera": "Hereket gözlegi ýüklenýär",
+  "startSearch": "Gözlegi başlamak",
+  "searchStarted": "Gözleg başlandy",
+  "searchCancelled": "Gözleg ýatyryldy",
+  "cancelSearch": "Ýatyrmak",
+  "searching": "Gözlenýär.",
+  "scanning": "Barlanýar: {{time}}",
+  "searchComplete": "Gözleg tamamlandy",
+  "noResultsYet": "Saýlanan ýerdäki hereketi tapmak üçin gözlegi başlaň",
+  "noChangesFound": "Saýlanan ýerde üýtgeşme tapylmady",
+  "changesFound_one": "{{count}} hereket tapyldy",
+  "changesFound_other": "{{count}} hereket tapyldy",
+  "framesProcessed": "{{count}} kadr işlendi",
+  "jumpToTime": "Şu wagta geçmek",
+  "results": "Netijeler",
+  "showSegmentHeatmap": "Ýylylyk kartasy",
+  "newSearch": "Täze gözleg",
+  "clearResults": "Netijeleri arassalamak",
+  "clearROI": "Köpburçlugy arassalamak",
+  "polygonControls": {
+    "points_one": "{{count}} nokat",
+    "points_other": "{{count}} nokat",
+    "undo": "Soňky nokady yzyna almak",
+    "reset": "Köpburçlugy arassalamak",
+    "drawMode": "Çyzmak",
+    "moveMode": "Süýşürmek"
+  },
+  "motionHeatmapLabel": "Hereketiň ýylylyk kartasy",
+  "dialog": {
+    "title": "Hereket gözlegi",
+    "cameraLabel": "Kamera",
+    "previewAlt": "Kameranyň görnüşi: {{camera}}"
+  },
+  "timeRange": {
+    "title": "Gözleg aralygy",
+    "start": "Başlanýan wagty",
+    "end": "Gutarýan wagty"
+  },
+  "settings": {
+    "title": "Gözlegiň sazlamalary",
+    "parallelMode": "Parallel tertip",
+    "parallelModeDesc": "Birnäçe ýazgy bölegini birwagtda barlamak (çalt, ýöne ulgamy köp ýükleýär)",
+    "threshold": "Duýgurlyk çägi",
+    "thresholdDesc": "Pes baha has kiçi üýtgeşmeleri-de tapýar (1-255)",
+    "minArea": "Üýtgeşmäniň iň kiçi meýdany",
+    "minAreaDesc": "Bir hereketli ýeriň iň kiçi ölçegi, saýlanan ýere görä göterimde",
+    "maxResults": "Iň köp netije",
+    "maxResultsDesc": "Şunça netije tapylandan soň gözleg durýar"
+  },
+  "errors": {
+    "noCamera": "Kamera saýlaň",
+    "noROI": "Gerekli ýeri belläň",
+    "noTimeRange": "Wagt aralygyny saýlaň",
+    "invalidTimeRange": "Gutarýan wagty başlanýan wagtyndan soň bolmaly",
+    "alreadyRunning": "Hereket gözlegiňiz eýýäm dowam edýär. Tamamlanmagyna garaşyň ýa-da ony ýatyryň.",
+    "tooManySearches": "Birwagtda gaty köp hereket gözlegi dowam edýär. Biri tamamlanandan soň gaýtadan synanyşyň.",
+    "searchFailed": "Gözleg başa barmady: {{message}}",
+    "polygonTooSmall": "Köpburçlugyň azyndan 3 nokady bolmaly",
+    "unknown": "Näbelli ýalňyşlyk"
+  },
+  "changePercentage": "{{percentage}}% üýtgedi",
+  "metrics": {
+    "title": "Gözleg barada maglumat",
+    "segmentsScanned": "Barlanan bölekler",
+    "segmentsProcessed": "Işlenen",
+    "segmentsSkippedInactive": "Goýberilen (hereket ýok)",
+    "segmentsSkippedHeatmap": "Goýberilen (saýlanan ýere degişli däl)",
+    "fallbackFullRange": "Tutuş aralygy ätiýaçlyk barlamak",
+    "framesDecoded": "Açylan kadrlar",
+    "wallTime": "Gözlegiň dowamlylygy",
+    "segmentErrors": "Ýalňyşlykly bölekler",
+    "seconds": "{{seconds}} sek",
+    "minutesSeconds": "{{minutes}} min {{seconds}} sek",
+    "scanSummary": "{{segments}} bölek · {{time}}"
+  }
+}

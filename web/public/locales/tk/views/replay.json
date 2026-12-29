@@ -1,0 +1,65 @@
+{
+  "title": "Ýazgyda barlag",
+  "description": "Sazlamalary barlamak üçin kameranyň ýazgysyny gaýtadan oýnadyň. Obýektleriň sanawy anyklananlary biraz gijä galyp görkezýär, «Habarlar» bölümi bolsa Frigate-iň içki habarlaryny görkezýär.",
+  "websocket_messages": "Habarlar",
+  "dialog": {
+    "title": "Ýazgyda barlagy başlamak",
+    "description": "Obýektleriň anyklanyşyny we yzarlanyşyny barlamak üçin öňki ýazgyny aýlap görkezýän wagtlaýyn kamera döredilýär. Onuň anyklama sazlamalary asyl kameranyňky bilen deň bolar. Başlamak üçin wagt aralygyny saýlaň.",
+    "camera": "Asyl kamera",
+    "timeRange": "Wagt aralygy",
+    "preset": {
+      "1m": "Soňky 1 minut",
+      "5m": "Soňky 5 minut",
+      "timeline": "Wagt çyzygyndan",
+      "custom": "Başga wagt"
+    },
+    "startButton": "Barlagy başlamak",
+    "selectFromTimeline": "Saýlamak",
+    "starting": "Barlag başlanýar…",
+    "startLabel": "Başy",
+    "endLabel": "Soňy",
+    "activeSession": {
+      "description": "Bu kamera üçin barlag eýýäm dowam edýär: {{camera}}. Täzesini başlamak üçin ony duruzyň.",
+      "stop": "Barlagy duruzmak",
+      "stopping": "Duruzylýar…"
+    },
+    "toast": {
+      "error": "Barlagy başlap bolmady: {{error}}",
+      "alreadyActive": "Barlag eýýäm dowam edýär",
+      "noRecordings": "Saýlanan wagt aralygynda ýazgy tapylmady",
+      "stopError": "Barlagy duruzyp bolmady: {{error}}",
+      "goToReplay": "Barlaga geçmek"
+    }
+  },
+  "page": {
+    "noSession": "Häzir barlag ýok",
+    "noSessionDesc": "Barlagy «Taryh» sahypasyndan başlap bilersiňiz: gurallar setirinde «Hereketler» düwmesine basyp, «Ýazgyda barlag» saýlaň.",
+    "goToRecordings": "Taryha geçmek",
+    "preparingClip": "Wideo taýýarlanýar…",
+    "preparingClipDesc": "Frigate saýlanan wagt aralygyndaky ýazgylary birleşdirýär. Uzyn aralyk üçin bir minut çemesi wagt gerek bolup biler.",
+    "startingCamera": "Barlag başlanýar…",
+    "startError": {
+      "title": "Barlagy başlap bolmady",
+      "back": "Taryha dolanmak"
+    },
+    "sourceCamera": "Asyl kamera",
+    "replayCamera": "Barlag kamerasy",
+    "initializingReplay": "Barlag taýýarlanýar…",
+    "stoppingReplay": "Barlag duruzylýar…",
+    "stopReplay": "Barlagy duruzmak",
+    "confirmStop": {
+      "title": "Barlagy duruzmalymy?",
+      "description": "Barlag durar we ähli wagtlaýyn maglumat pozular. Dowam etmek isleýärsiňizmi?",
+      "confirm": "Barlagy duruzmak",
+      "cancel": "Ýatyrmak"
+    },
+    "activity": "Işjeňlik",
+    "objects": "Obýektleriň sanawy",
+    "audioDetections": "Anyklanan sesler",
+    "noActivity": "Hiç zat anyklanmady",
+    "activeTracking": "Häzir yzarlanýar",
+    "noActiveTracking": "Yzarlanýan obýekt ýok",
+    "configuration": "Konfigurasiýa",
+    "configurationDesc": "Barlag kamerasy üçin hereket anyklamagyň we obýekt yzarlamagyň sazlamalaryny üýtgediň. Üýtgeşmeler Frigate-iň konfigurasiýa faýlyna ýazylmaýar."
+  }
+}
