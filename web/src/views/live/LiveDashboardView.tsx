@@ -76,14 +76,19 @@ function gridColumns(tileCount: number) {
 }
 
 /** Keep up to four cameras large, but not so large that they need scrolling. */
-function fitToScreen(tileCount: number): CSSProperties | undefined {
+function fitToScreen(
+  tileCount: number,
+  fullscreen: boolean,
+): CSSProperties | undefined {
   if (tileCount > 4) {
     return undefined;
   }
   const rows = tileCount > 2 ? 2 : 1;
   const columns = tileCount > 1 ? 2 : 1;
+  // top bar, summary, camera groups and status bar
+  const reserved = fullscreen ? 2 : 17;
   return {
-    maxWidth: `max(${columns * 26}rem, calc((100dvh - 17rem - ${rows * 4}rem) / ${rows} * 16 / 9 * ${columns}))`,
+    maxWidth: `max(${columns * 26}rem, calc((100dvh - ${reserved}rem - ${rows * 4}rem) / ${rows} * 16 / 9 * ${columns}))`,
   };
 }
 
@@ -444,7 +449,7 @@ export default function LiveDashboardView({
 
   return (
     <div
-      className="scrollbar-container size-full select-none overflow-y-auto [scrollbar-gutter:stable]"
+      className="scrollbar-container size-full select-none overflow-y-auto bg-background [scrollbar-gutter:stable]"
       ref={containerRef}
     >
       {isMobile && !fullscreen && (
@@ -549,8 +554,11 @@ export default function LiveDashboardView({
                   className={cn(
                     "mt-1 grid grid-cols-1 gap-x-3 gap-y-5 md:gap-x-6",
                     isGrid && gridColumns(tileCount),
+                    fullscreen && "mx-auto",
                   )}
-                  style={isDesktop ? fitToScreen(tileCount) : undefined}
+                  style={
+                    isDesktop ? fitToScreen(tileCount, fullscreen) : undefined
+                  }
                 >
                   {includeBirdseye && birdseyeConfig?.enabled && (
                     <div

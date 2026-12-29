@@ -427,6 +427,38 @@ test.describe("Live summary and captions @high @mobile", () => {
     await expect(frigateApp.page).toHaveURL(/#front_door/);
   });
 
+  test("full screen keeps the page background behind the captions", async ({
+    frigateApp,
+  }) => {
+    test.skip(frigateApp.isMobile, "The full screen button is desktop only");
+    await frigateApp.goto("/");
+    await frigateApp.page.getByRole("button", { name: "Fullscreen" }).focus();
+    await frigateApp.page.keyboard.press("Enter");
+    await expect(
+      frigateApp.page.getByRole("button", { name: "Exit Fullscreen" }),
+    ).toBeVisible();
+    // a full screen element is drawn on black, so a transparent page would
+    // leave dark text on it
+    const background = await frigateApp.page.evaluate(() => {
+      let element = document.querySelector(
+        '[data-testid="camera-caption-front_door"]',
+      );
+      while (element && element !== document.fullscreenElement) {
+        const color = getComputedStyle(element).backgroundColor;
+        if (color !== "rgba(0, 0, 0, 0)") {
+          return color;
+        }
+        element = element.parentElement;
+      }
+      return null;
+    });
+    expect(background).toBe(
+      await frigateApp.page.evaluate(
+        () => getComputedStyle(document.body).backgroundColor,
+      ),
+    );
+  });
+
   test("the light theme is the default, whatever the system prefers", async ({
     frigateApp,
   }) => {
