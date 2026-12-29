@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from peewee import DoesNotExist, fn, operator
 from playhouse.shortcuts import model_to_dict
 
-from frigate.action_log.api import FINISH_DETAILS_STATE_KEY
+from frigate.action_log.api import camera_details, set_finish_details
 from frigate.api.auth import (
     allow_any_authenticated,
     get_allowed_cameras_for_filter,
@@ -1669,14 +1669,7 @@ async def delete_single_event(event_id: str, request: Request) -> dict:
     """,
 )
 async def delete_event(request: Request, event_id: str):
-    event = Event.get_or_none(Event.id == event_id)
     result = await delete_single_event(event_id, request)
-    if result["success"]:
-        setattr(
-            request.state,
-            FINISH_DETAILS_STATE_KEY,
-            {"deleted": 1, "camera": event.camera if event else None},
-        )
     status_code = 200 if result["success"] else 404
     return JSONResponse(content=result, status_code=status_code)
 
@@ -1708,23 +1701,25 @@ async def delete_events(request: Request, body: EventsDeleteBody):
         .iterator()
     }
 
-    for event_id in body.event_ids:
-        result = await delete_single_event(event_id, request)
-        if result["success"]:
-            deleted_events.append(event_id)
-        else:
-            not_found_events.append(event_id)
-
-    cameras = sorted({event_cameras[e] for e in deleted_events if e in event_cameras})
-    setattr(
-        request.state,
-        FINISH_DETAILS_STATE_KEY,
-        {
-            "deleted": len(deleted_events),
-            "not_found": len(not_found_events),
-            "cameras": cameras[:20],
-        },
-    )
+    try:
+        for event_id in body.event_ids:
+            result = await delete_single_event(event_id, request)
+            if result["success"]:
+                deleted_events.append(event_id)
+            else:
+                not_found_events.append(event_id)
+    finally:
+        # also when a deletion fails halfway: the earlier ones are done
+        set_finish_details(
+            request,
+            {
+                "deleted": len(deleted_events),
+                "not_found": len(not_found_events),
+                "cameras": camera_details(
+                    event_cameras[e] for e in deleted_events if e in event_cameras
+                ),
+            },
+        )
 
     response = {
         "success": True,

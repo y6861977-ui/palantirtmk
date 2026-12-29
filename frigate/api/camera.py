@@ -19,6 +19,7 @@ from ruamel.yaml import YAML
 from zeep.exceptions import Fault, TransportError
 from zeep.transports import AsyncTransport
 
+from frigate.action_log.api import mark_denied, set_finish_details
 from frigate.action_log.guard import points_at_action_log
 from frigate.api.auth import (
     _get_stream_owner_cameras,
@@ -205,9 +206,11 @@ def go2rtc_add_stream(request: Request, stream_name: str, body: Go2rtcStreamBody
             except UnknownVariableError:
                 resolved_src = src
 
-            if is_restricted_go2rtc_api_source(resolved_src) or points_at_action_log(
-                resolved_src
-            ):
+            points_at_log = points_at_action_log(resolved_src)
+            if points_at_log:
+                mark_denied(request)
+
+            if is_restricted_go2rtc_api_source(resolved_src) or points_at_log:
                 logger.warning(
                     "Rejected go2rtc stream '%s' with restricted source",
                     stream_name,
@@ -1416,6 +1419,8 @@ async def delete_camera(
     counts, export_paths = await asyncio.to_thread(
         cleanup_camera_db, camera_name, delete_exports
     )
+
+    set_finish_details(request, {"deleted": counts})
 
     # Clean up media files in background thread
     await asyncio.to_thread(

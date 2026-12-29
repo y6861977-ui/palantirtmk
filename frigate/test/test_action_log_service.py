@@ -118,8 +118,7 @@ class TestWhatMayWait(unittest.TestCase):
             if spec.type == STRICT:
                 with self.subTest(action=spec.action):
                     self.assertFalse(may_wait(strict(spec.action)))
-                    if spec.action not in ("camera.add", "camera.change"):
-                        self.assertFalse(may_wait(entry(spec.action)))
+                    self.assertFalse(may_wait(entry(spec.action)))
                     self.assertTrue(may_wait(entry(spec.action, phase="finish")))
 
     def test_table_of_the_design(self) -> None:
@@ -145,6 +144,9 @@ class TestWhatMayWait(unittest.TestCase):
         ):
             self.assertFalse(may_wait(entry(action, result="issued")), action)
         self.assertTrue(may_wait(entry("access.denied", result="denied")))
+        # part of a settings change that has its own start entry
+        self.assertTrue(may_wait(entry("camera.delete", request_id="a")))
+        self.assertFalse(may_wait(strict("camera.delete", request_id="a")))
         self.assertTrue(may_wait(strict("view.archive")))
         self.assertTrue(
             may_wait(strict("camera.command", via="mqtt", actor_kind="mqtt"))

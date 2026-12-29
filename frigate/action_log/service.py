@@ -105,9 +105,6 @@ _MILD_ACTIONS = (
     "auth.login_failed",
     "auth.logout",
     "log.view",
-    # written after the change, which has a start entry of its own
-    "camera.add",
-    "camera.change",
 }
 
 
@@ -124,7 +121,11 @@ def may_wait(entry: NewActionLogEntry) -> bool:
         return True
     if entry.action.startswith("view."):
         return True
-    return entry.phase == "single" and entry.action in _MILD_ACTIONS
+    if entry.phase != "single":
+        return False
+    # with a request id it follows a start entry that gave the permission,
+    # like the camera entries of a settings change
+    return entry.request_id is not None or entry.action in _MILD_ACTIONS
 
 
 def _now_ms() -> int:
@@ -418,6 +419,20 @@ class ActionLogService(ActionLog):
         if entries and all(may_wait(entry) for entry in entries):
             return [self._remember(entry)[0].answer() for entry in entries]
         return self._write(entries)
+
+    async def append_batch_async(
+        self, entries: list[NewActionLogEntry]
+    ) -> list[ActionLogEntry]:
+        """The same without blocking the event loop.
+
+        Entries that may wait never need a thread: all threads can be busy
+        with strict entries that wait for a locked log.
+        """
+        if len(entries) == 1:
+            return [await self.append_async(entries[0])]
+        if entries and all(may_wait(entry) for entry in entries):
+            return self.append_batch(entries)
+        return await asyncio.to_thread(self.append_batch, entries)
 
     def _remember(
         self, entry: NewActionLogEntry, on_done: Callable[[], object] | None = None

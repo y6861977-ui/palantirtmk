@@ -199,17 +199,16 @@ def _own_entry(
 
 async def _record_view(request: Request, entry: NewActionLogEntry) -> None:
     """Record reading once per group, so paging does not flood the log."""
-    grouping = get_view_grouping(request)
+    grouping = get_view_grouping(request.app)
     key = (entry.actor_kind, entry.actor, entry.ip, entry.action)
-    if not grouping.peek(key):
+    if not grouping.begin(key):
         return
     try:
         await request.app.action_log.append_async(entry)
     except ActionLogError as err:
         # the next request tries again
         logger.error("Unable to write action log entry: %s", err)
-        return
-    grouping.commit(key)
+        grouping.cancel(key)
 
 
 def _unavailable(err: ActionLogError) -> JSONResponse:
