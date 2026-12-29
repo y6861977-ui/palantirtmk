@@ -1138,7 +1138,7 @@
     },
     "model_size": {
       "label": "Modeliň ölçegi",
-      "description": "Ses wakalaryny internetsiz tekste öwürýän modeliň ölçegi."
+      "description": "Ses wakalaryny tekste öwürýän modeliň ölçegi."
     },
     "live_enabled": {
       "label": "Göni ýaýlymda tekste öwürmek",
@@ -1297,7 +1297,7 @@
       "description": "Soňky tanamalar sahypasy üçin saklanýan ýüz suratlarynyň sany."
     },
     "blur_confidence_filter": {
-      "label": "Bulaşyk suratlaryň takyklygyny peseltmek",
+      "label": "Bulaşyk suratlar üçin süzgüç",
       "description": "Hili pes ýüz suratlarynda ýalňyş tanamagy azaltmak üçin suratyň bulaşyklygyna görä takyklygy üýtgetmek."
     },
     "device": {
@@ -1487,7 +1487,7 @@
       },
       "zooming": {
         "label": "Ýakynlaşdyrmagyň tertibi",
-        "description": "Ýakynlaşdyrmagyň tertibi: disabled (diňe öwürmek), absolute (köp kamera laýyk) ýa-da relative (öwürmek we ýakynlaşdyrmak bir wagtda)."
+        "description": "Ýakynlaşdyrmagyň tertibi: disabled (diňe çepe-saga we ýokary-aşak öwürmek), absolute (köp kamera laýyk) ýa-da relative (çepe-saga, ýokary-aşak öwürmek we ýakynlaşdyrmak bir wagtda)."
       },
       "zoom_factor": {
         "label": "Ýakynlaşdyrma derejesi",

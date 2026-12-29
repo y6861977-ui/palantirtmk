@@ -83,14 +83,14 @@
 | `lpr.expire_time.description` | Время в секундах, после которого невидимый номер удаляется из трекера (только для выделенных LPR-камер). | Ulag belgisi şunça sekunt görünmese, yzarlamadan aýrylýar (diňe ulag belgisi üçin niýetlenen kameralarda). | 17 |
 | `motion.lightning_threshold.description` | Порог для обнаружения и игнорирования кратковременных всплесков освещения (ниже - более чувствительно, значения от 0,3 до 1,0). Обнаружение движения при этом не отключается полностью; порог лишь заставляет детектор прекратить анализ дополнительных кадров после превышения порога. Во время этих событий по-прежнему создаются записи на основе движения. | Ýyldyrym ýaly gysga ýagtylyk üýtgemesini anyklap, hasaba almazlygyň çägi (pes baha has duýgur, 0.3 bilen 1.0 aralygynda). Bu hereket anyklamagy doly öçürmeýär: çäkden geçilende diňe indiki kadrlar seljerilmeýär. Şeýle wagtda hem hereketli ýazgy döredilýär. | 5, 13 |
 | `motion.skip_motion_threshold.label` | Порог пропуска движения | Hereketi hasaba almazlyk çägi |  |
-| `motion.skip_motion_threshold.description` | Если задано значение от 0.0 до 1.0 и за один кадр изменяется большая доля изображения, детектор не вернет области движения и сразу выполнит повторную калибровку. Это снижает нагрузку на CPU и число ложных срабатываний во время молний, гроз и т. п., но может пропустить реальные события, например автотрекинг объекта PTZ-камерой. Компромисс состоит в выборе между потерей нескольких мегабайт записи и просмотром пары коротких клипов. Оставьте параметр незаданным (None), чтобы отключить эту функцию. | 0.0 bilen 1.0 aralygynda baha goýulsa we bir kadrda şekiliň şundan köp bölegi üýtgese, hereket hasaba alynmaýar we anyklama derrew täzeden sazlanýar. Bu ýyldyrym we tupan wagtynda prosessoryň ýüküni we ýalňyş anyklamany azaldyp biler, ýöne hakyky wakany sypdyrmak hem mümkin, mysal üçin PTZ kamera obýekti yzarlaýan wagty. Ýagny ýa birnäçe megabaýt ýazgy ýitýär, ýa-da birnäçe gysga wideo görmeli bolýar. Öçürmek üçin boş goýuň. | 3, 5, 13, 20 |
+| `motion.skip_motion_threshold.description` | Если задано значение от 0.0 до 1.0 и за один кадр изменяется большая доля изображения, детектор не вернет области движения и сразу выполнит повторную калибровку. Это снижает нагрузку на CPU и число ложных срабатываний во время молний, гроз и т. п., но может пропустить реальные события, например автотрекинг объекта PTZ-камерой. Компромисс состоит в выборе между потерей нескольких мегабайт записи и просмотром пары коротких клипов. Оставьте параметр незаданным (None), чтобы отключить эту функцию. | 0.0 bilen 1.0 aralygynda baha goýulsa we bir kadrda şekiliň şundan köp bölegi üýtgese, hereket hasaba alynmaýar we anyklama derrew täzeden sazlanýar. Bu ýyldyrym we tupan wagtynda prosessoryň ýüküni we ýalňyş anyklamany azaldyp biler, ýöne hakyky wakany sypdyrmak hem mümkin, mysal üçin PTZ kamera obýekti yzarlaýan wagty. Ýagny ýa birnäçe megabaýt ýazgy ýitýär, ýa-da birnäçe gysga wideo görmeli bolýar. Öçürmek üçin boş goýuň. | 3, 5, 13, 20, 26 |
 | `motion.mask.description` | Упорядоченные координаты x,y, определяющие многоугольник маски движения, используемый для включения/исключения областей. | Hereket maskasynyň köpburçlugynyň x,y koordinatalary, tertip boýunça. |  |
 | `motion.mqtt_off_delay.label` | MQTT задержка выключения | MQTT «off» ýagdaýynyň gijikmesi |  |
 | `motion.mqtt_off_delay.description` | Секунды ожидания после последнего движения перед публикацией состояния «выключено» MQTT. | Soňky hereketden näçe sekunt soň MQTT-e «off» ýagdaýynyň iberilýändigi. |  |
 | `motion.enabled_in_config.label` | Исходное состояние движения | Hereket anyklamagyň başdaky ýagdaýy | 5 |
 | `motion.enabled_in_config.description` | Указывает, было ли включено обнаружение движения в исходной статической конфигурации. | Konfigurasiýa faýlynda hereket anyklamagyň açyk bolandygyny görkezýär. | 5, 11 |
-| `objects.genai.prompt.label` | Промпт описания | Beýan üçin görkezme |  |
-| `objects.genai.prompt.description` | Шаблон промпта по умолчанию для генерации описаний с помощью GenAI. | Emeli aň beýan döredende ulanylýan adaty görkezme. |  |
+| `objects.genai.prompt.label` | Промпт описания | Beýan üçin görkezme | 29 |
+| `objects.genai.prompt.description` | Шаблон промпта по умолчанию для генерации описаний с помощью GenAI. | Emeli aň beýan döredende ulanylýan adaty görkezme. | 29 |
 | `objects.genai.object_prompts.label` | Промпты по объектам | Obýektler üçin görkezmeler | 20 |
 | `objects.genai.object_prompts.description` | Промпты для отдельных объектов, чтобы настроить вывод GenAI для конкретных меток. | Aýry-aýry obýektler üçin emeli aňa berilýän görkezmeler. | 20 |
 | `objects.genai.debug_save_thumbnails.description` | Сохранять миниатюры, отправляемые в GenAI, для отладки и просмотра. | Barlag üçin emeli aňa iberilen kiçi suratlary saklamak. | 14 |
@@ -123,7 +123,7 @@
 | `review.genai.frame_mode.description` | Как кадры передаются модели. 'frames': сначала промпт, затем кадры; подходит моделям, которые сами хорошо следят за последовательностью. 'annotated_frames': каждый кадр подписан, а между кадрами добавлены заметки об отслеживаемых объектах; помогает моделям, которые путаются, когда действие повторяется или идёт в обратную сторону. | Kadrlaryň modele nähili berilýändigi. «frames» ilki görkezmäni, soň kadrlary iberýär: bu kadrlaryň yzygiderliligine özi gowy düşünýän modellere laýyk. «annotated_frames» her kadry belgileýär we obýekt yzarlamasyndan alnan bellikleri goşýar: bu gaýtalanýan ýa-da yzyna gaýdýan hereketde ýalňyşýan modellere kömek edýär. | 20 |
 | `review.genai.response_style.label` | Стиль ответа | Jogabyň ýazuw usuly |  |
 | `review.genai.response_style.description` | Готовый стиль текста для описаний обзора. От него зависят тон и подробность заголовка, сводки и описания сцены, которые видит пользователь; 'default' оставляет встроенный промпт без изменений. | Emeli aň beýanlarynyň ýazuw usuly. Taýýar usullar sözbaşynyň, gysga mazmunyň we sahna beýanynyň äheňini we jikme-jikligini üýtgedýär. «default» içki görkezmäni üýtgetmeýär. |  |
-| `review.genai.activity_context_prompt.label` | Промпт контекста активности | Ýagdaý barada görkezme |  |
+| `review.genai.activity_context_prompt.label` | Промпт контекста активности | Ýagdaý barada görkezme | 29 |
 | `review.genai.activity_context_prompt.description` | Пользовательский промпт, описывающий, какая активность считается подозрительной, а какая нет, для контекста сводок GenAI. | Emeli aň dogry netije çykarar ýaly, nämäniň şübheli, nämäniň adaty hereketdigini düşündirýän öz görkezmäňiz. |  |
 | `semantic_search.triggers.description` | Действия и критерии соответствия для триггеров семантического поиска, специфичных для камеры. | Bu kameranyň many boýunça gözleg triggerleriniň hereketleri we şertleri. |  |
 | `semantic_search.triggers.friendly_name.description` | Необязательное понятное имя, отображаемое в пользовательском интерфейсе для этого триггера. | Triggeriň interfeýsde görünýän ady (hökman däl). |  |
@@ -166,9 +166,9 @@
 | `onvif.tls_insecure.description` | Пропустить проверку TLS и отключить дайджест-аутентификацию для ONVIF (небезопасно; использовать только в безопасных сетях). | ONVIF üçin TLS barlagyny we «digest» girişini öçürmek (howply: diňe ygtybarly torda ulanyň). |  |
 | `onvif.profile.label` | Профиль ONVIF | ONVIF profili |  |
 | `onvif.profile.description` | Конкретный медиа-профиль ONVIF, используемый для элемента управления PTZ, соответствующий токену или имени. Если этот параметр не установлен, автоматически выбирается первый профиль с действительной конфигурацией PTZ. | PTZ dolandyrmak üçin ulanylýan ONVIF media profili, tokeni ýa-da ady boýunça. Görkezilmese, PTZ sazlamasy dogry bolan birinji profil özi saýlanýar. |  |
-| `onvif.autotracking.calibrate_on_startup.label` | Калибровка при запуске | Işe girende kalibrlemek |  |
-| `onvif.autotracking.calibrate_on_startup.description` | Измерять скорость моторов PTZ при запуске, чтобы точнее отслеживать объекты. После калибровки Frigate запишет в конфигурацию movement_weights. | Yzarlama takyk bolar ýaly, işe girende PTZ hereketlendirijileriniň tizligini ölçemek. Kalibrlemeden soň Frigate konfigurasiýadaky movement_weights bahasyny özi täzeleýär. |  |
-| `onvif.autotracking.zooming.description` | Управляет масштабированием: отключено (только поворот и наклон), абсолютное (самый совместимый режим) или относительное (одновременный поворот, наклон и масштабирование). | Ýakynlaşdyrmagyň tertibi: disabled (diňe öwürmek), absolute (köp kamera laýyk) ýa-da relative (öwürmek we ýakynlaşdyrmak bir wagtda). |  |
+| `onvif.autotracking.calibrate_on_startup.label` | Калибровка при запуске | Işe girende kalibrlemek | 30 |
+| `onvif.autotracking.calibrate_on_startup.description` | Измерять скорость моторов PTZ при запуске, чтобы точнее отслеживать объекты. После калибровки Frigate запишет в конфигурацию movement_weights. | Yzarlama takyk bolar ýaly, işe girende PTZ hereketlendirijileriniň tizligini ölçemek. Kalibrlemeden soň Frigate konfigurasiýadaky movement_weights bahasyny özi täzeleýär. | 30 |
+| `onvif.autotracking.zooming.description` | Управляет масштабированием: отключено (только поворот и наклон), абсолютное (самый совместимый режим) или относительное (одновременный поворот, наклон и масштабирование). | Ýakynlaşdyrmagyň tertibi: disabled (diňe çepe-saga we ýokary-aşak öwürmek), absolute (köp kamera laýyk) ýa-da relative (çepe-saga, ýokary-aşak öwürmek we ýakynlaşdyrmak bir wagtda). |  |
 | `onvif.autotracking.zoom_factor.label` | Уровень масштабирования | Ýakynlaşdyrma derejesi |  |
 | `onvif.autotracking.zoom_factor.description` | Уровень зума на отслеживаемых объектах. Меньшие значения оставляют в кадре больше сцены; большие приближают сильнее, но могут потерять объект. Значения от 0.1 до 0.75. | Yzarlanýan obýektiň näçe ýakynlaşdyrylýandygy. Pes bahada sahnanyň köp bölegi görünýär. Ýokary bahada obýekt ýakyn görünýär, ýöne ony ýitirmek mümkin. Baha 0.1 bilen 0.75 aralygynda. | 20 |
 | `onvif.autotracking.return_preset.label` | Предустановка для возврата | Gaýdyp barmaly ýagdaý |  |
@@ -176,7 +176,7 @@
 | `onvif.autotracking.timeout.label` | Тайм-аут возврата | Gaýdyp barmazdan öň garaşmak |  |
 | `onvif.autotracking.timeout.description` | Подождите это количество секунд после потери отслеживания, прежде чем возвращать камеру в заданное положение. | Obýekt ýitenden soň kameranyň taýýar ýagdaýa gaýdyp barmazdan öň näçe sekunt garaşýandygy. | 20 |
 | `onvif.autotracking.movement_weights.label` | Вес движения | Hereket koeffisiýentleri |  |
-| `onvif.autotracking.movement_weights.description` | Калибровочные значения автоматически генерируются при калибровке камеры. Не вносите изменения вручную. | Kamera kalibrlenende özi döreýän bahalar. El bilen üýtgetmäň. |  |
+| `onvif.autotracking.movement_weights.description` | Калибровочные значения автоматически генерируются при калибровке камеры. Не вносите изменения вручную. | Kamera kalibrlenende özi döreýän bahalar. El bilen üýtgetmäň. | 30 |
 | `onvif.autotracking.enabled_in_config.label` | Исходное состояние автотрека | Awtomatik yzarlamanyň başdaky ýagdaýy |  |
 | `onvif.autotracking.enabled_in_config.description` | Внутреннее поле для отслеживания того, включено ли в конфигурации автоотслеживание. | Konfigurasiýada awtomatik yzarlamanyň açyk bolandygyny görkezýän içki meýdança. | 11 |
 | `onvif.ignore_time_mismatch.label` | Игнорировать несоответствие времени | Wagtyň tapawudyny hasaba almazlyk |  |
@@ -333,7 +333,7 @@
 | `audio_transcription.model.description` | Чем расшифровывать речь: 'whisper': встроенные локальные модели Frigate; либо имя провайдера GenAI с ролью transcribe. | Sesi tekste öwürýän ulgam: Frigate-iň içki modelleri üçin «whisper» ýa-da «transcribe» rolly emeli aň prowaýderiniň ady. |  |
 | `audio_transcription.device.label` | Устройство расшифровки | Tekste öwürýän enjam |  |
 | `audio_transcription.device.description` | Ключ устройства (CPU/GPU) для запуска модели расшифровки. В настоящее время для расшифровки поддерживаются только графические процессоры NVIDIA CUDA. | Tekste öwürýän modeliň işleýän enjamy (CPU/GPU). Häzir diňe NVIDIA CUDA wideokartalary goldanýar. |  |
-| `audio_transcription.model_size.description` | Размер модели, который будет использоваться для расшифровки аудиособытий в автономном режиме. | Ses wakalaryny internetsiz tekste öwürýän modeliň ölçegi. | 3 |
+| `audio_transcription.model_size.description` | Размер модели, который будет использоваться для расшифровки аудиособытий в автономном режиме. | Ses wakalaryny tekste öwürýän modeliň ölçegi. | 3 |
 | `classification.bird.label` | Конфигурация классификации птиц | Guşlaryň klassifikasiýasy |  |
 | `classification.bird.description` | Настройки, специфичные для моделей классификации птиц. | Guşlary tanaýan modeliň sazlamalary. |  |
 | `classification.bird.enabled.description` | Включить или отключить классификацию птиц. | Guşlaryň klassifikasiýasyny açmak ýa-da öçürmek. | 11 |
@@ -376,7 +376,7 @@
 | `face_recognition.min_faces.label` | Минимум лиц | Tanamalaryň iň az sany |  |
 | `face_recognition.min_faces.description` | Минимальное число распознаваний лица перед применением распознанной дополнительной метки к человеку. | Adama ýüz boýunça goşmaça bellik goýulmagy üçin ýüzüň iň az näçe gezek tanalmalydygy. |  |
 | `face_recognition.save_attempts.description` | Число попыток распознавания лиц, сохраняемых для UI недавнего распознавания. | Soňky tanamalar sahypasy üçin saklanýan ýüz suratlarynyň sany. | 14 |
-| `face_recognition.blur_confidence_filter.label` | Фильтр достоверности размытия | Bulaşyk suratlaryň takyklygyny peseltmek | 14 |
+| `face_recognition.blur_confidence_filter.label` | Фильтр достоверности размытия | Bulaşyk suratlar üçin süzgüç | 14, 15 |
 | `face_recognition.blur_confidence_filter.description` | Корректирует оценки уверенности с учётом размытия изображения, чтобы снизить ложные срабатывания на лицах низкого качества. | Hili pes ýüz suratlarynda ýalňyş tanamagy azaltmak üçin suratyň bulaşyklygyna görä takyklygy üýtgetmek. | 14 |
 | `lpr.model_size.description` | Размер модели для обнаружения и распознавания текста. Большинству пользователей подходит 'small'. | Teksti anyklaýan we tanaýan modeliň ölçegi. Köp ulanyjylara «small» laýyk. | 5 |
 | `lpr.detection_threshold.description` | Порог достоверности обнаружения для запуска OCR на предполагаемом номере. | Ulag belgisine meňzeş ýerde teksti okap başlamak üçin iň pes takyklyk. | 17 |
@@ -428,11 +428,9 @@
 
 | Ключ | Русский | Туркменский | Вопрос |
 | --- | --- | --- | --- |
-| `mantra` | Мантра | Mantra |  |
 | `synthetic_singing` | Синтетическое пение | Emeli aýdym sesi |  |
-| `rapping` | Рэп | Rep |  |
-| `humming` | Гудение | Hiňlenmek |  |
-| `groan` | Стон | Iňlemek |  |
+| `rapping` | Рэп | Rap |  |
+| `groan` | Стон | Iňňildi |  |
 | `throat_clearing` | Прочистка горла | Bokurdagy arassalamak |  |
 | `sniff` | Нюхание | Burnuny çekmek |  |
 | `shuffle` | Шаркание | Aýagyny süýremek |  |
@@ -468,46 +466,27 @@
 | `buzz` | Жужжание | Wyzzyldy |  |
 | `croak` | Кваканье | Gurbaganyň sesi |  |
 | `whale_vocalization` | Пение кита | Kitiň sesi |  |
-| `electric_guitar` | Электрогитара | Elektrogitara |  |
 | `bass_guitar` | Бас-гитара | Bas-gitara |  |
 | `acoustic_guitar` | Акустическая гитара | Akustiki gitara |  |
-| `banjo` | Банджо | Banjo |  |
-| `sitar` | Ситар | Sitar |  |
 | `mandolin` | Мандолина | Mandolina |  |
-| `ukulele` | Укулеле | Ukulele |  |
 | `keyboard` | Клавиатура | Klawişli saz guraly |  |
 | `electric_piano` | Электропианино | Elektrik pianino |  |
 | `organ` | Орган | Organ |  |
 | `electronic_organ` | Электроорган | Elektron organ |  |
-| `hammond_organ` | Орган Хаммонда | Hammond organy |  |
 | `synthesizer` | Синтезатор | Sintezator |  |
-| `harpsichord` | Клавесин | Klawesin |  |
-| `percussion` | Ударные инструменты | Kakylyp çalynýan saz guraly |  |
+| `percussion` | Ударные инструменты | Urlup çalynýan saz guraly |  |
 | `drum_kit` | Ударная установка | Deprekler toplumy |  |
 | `bass_drum` | Бас-барабан | Uly deprek |  |
-| `gong` | Гонг | Gong |  |
-| `marimba` | Маримба | Marimba |  |
-| `vibraphone` | Вибрафон | Wibrafon |  |
-| `french_horn` | Валторна | Waltorna |  |
-| `trombone` | Тромбон | Trombon |  |
-| `bowed_string_instrument` | Смычковый струнный инструмент | Ýaýly saz guraly |  |
-| `cello` | Виолончель | Wiolonçel |  |
 | `double_bass` | Контрабас | Kontrabas |  |
 | `wind_instrument` | Духовой инструмент | Üflenip çalynýan saz guraly |  |
 | `saxophone` | Саксофон | Saksofon |  |
 | `clarinet` | Кларнет | Klarnet |  |
 | `harp` | Арфа | Arfa |  |
 | `church_bell` | Церковный колокол | Buthananyň jaňy |  |
-| `tuning_fork` | Камертон | Kamerton |  |
 | `accordion` | Аккордеон | Akkordeon |  |
 | `pop_music` | Поп-музыка | Pop saz |  |
 | `hip_hop_music` | Хип-хоп | Hip-hop |  |
-| `beatboxing` | Битбоксинг | Bitboks |  |
 | `rock_music` | Рок-музыка | Rok saz |  |
-| `punk_rock` | Панк-рок | Pank-rok |  |
-| `progressive_rock` | Прогрессив-рок | Progressiw rok |  |
-| `rock_and_roll` | Рок-н-ролл | Rok-n-roll |  |
-| `psychedelic_rock` | Психоделический рок | Psihodeliki rok |  |
 | `country` | Кантри | Kantri |  |
 | `folk_music` | Фолк-музыка | Halk sazy |  |
 | `middle_eastern_music` | Ближневосточная музыка | Ýakyn Gündogaryň sazy |  |
@@ -516,18 +495,13 @@
 | `classical_music` | Классическая музыка | Klassyky saz |  |
 | `opera` | Опера | Opera |  |
 | `electronic_music` | Электронная музыка | Elektron saz |  |
-| `techno` | Техно | Tehno |  |
 | `electronic_dance_music` | Электронная танцевальная музыка | Elektron tans sazy |  |
 | `music_of_latin_america` | Латиноамериканская музыка | Latyn Amerikasynyň sazy |  |
-| `salsa_music` | Сальса | Salsa |  |
-| `flamenco` | Фламенко | Flamenko |  |
-| `blues` | Блюз | Blýuz |  |
 | `music_for_children` | Детская музыка | Çagalar üçin saz |  |
 | `vocal_music` | Вокальная музыка | Wokal saz |  |
 | `music_of_africa` | Африканская музыка | Afrikanyň sazy |  |
 | `christian_music` | Христианская музыка | Hristian sazy |  |
 | `music_of_asia` | Азиатская музыка | Aziýanyň sazy |  |
-| `music_of_bollywood` | Музыка Болливуда | Bolliwudyň sazy |  |
 | `traditional_music` | Традиционная музыка | Däp bolan saz |  |
 | `background_music` | Фоновая музыка | Fon sazy |  |
 | `soundtrack_music` | Саундтрек | Filmiň sazy |  |
@@ -566,7 +540,6 @@
 | `train_wheels_squealing` | Визг колес поезда | Otly tekerleriniň jygyldysy |  |
 | `aircraft_engine` | Двигатель воздушного судна | Uçaryň hereketlendirijisi |  |
 | `jet_engine` | Реактивный двигатель | Reaktiw hereketlendiriji |  |
-| `skateboard` | Скейтборд | Skeýtbord |  |
 | `light_engine` | Легкий двигатель | Kiçi hereketlendiriji |  |
 | `lawn_mower` | Газонокосилка | Ot orýan maşyn |  |
 | `chainsaw` | Цепная пила | Motorly byçgy |  |
@@ -581,7 +554,6 @@
 | `chopping` | Нарезание | Dogramak |  |
 | `frying` | Жарка | Gowurmak |  |
 | `microwave_oven` | Микроволновка | Mikrotolkunly peç |  |
-| `blender` | Блендер | Blender |  |
 | `water_tap` | Водопроводный кран | Suw krany |  |
 | `bathtub` | Ванна | Wanna |  |
 | `hair_dryer` | Фен | Saç guradyjy |  |
@@ -603,12 +575,10 @@
 | `mechanisms` | Механизмы | Mehanizmler |  |
 | `mechanical_fan` | Механический вентилятор | Wentilýator |  |
 | `sawing` | Распиловка | Byçgylamak |  |
-| `filing` | Звук напильника | Egelemek |  |
 | `power_tool` | Электроинструмент | Elektrik gural |  |
 | `fusillade` | Оружейная очередь | Yzygider ok atylmagy |  |
 | `artillery_fire` | Артиллерийский огонь | Top atylmagy |  |
 | `cap_gun` | Игрушечный пистолет | Oýunjak sapança |  |
-| `firecracker` | Петарда | Petarda |  |
 | `boom` | Бум | Gümmürdi |  |
 | `sound_effect` | Звуковой эффект | Ses effekti |  |
 | `environmental_noise` | Шум окружающей среды | Daşky galmagal |  |
@@ -621,7 +591,6 @@
 | `pump` | Насос | Nasos |  |
 | `stir` | Перемешивание | Garmak |  |
 | `boiling` | Кипение | Gaýnamak |  |
-| `sonar` | Сонар | Sonar |  |
 | `arrow` | Стрела | Ýaý oky |  |
 | `basketball_bounce` | Отскок баскетбольного мяча | Basketbol topunyň sesi |  |
 | `slap` | Шлепок | Şapbat |  |
@@ -651,13 +620,12 @@
 | `views/settings.json` `cameraManagement.clone.toast.successMulti_other` | Sazlamalar {{count}} kamera göçürildi | Sazlamalar göçürildi: {{count}} kamera |  |
 | `views/settings.json` `cameraManagement.clone.toast.successMultiWithRestart_one` | Sazlamalar {{count}} kamera göçürildi. Üýtgeşmeleriň hemmesiniň güýje girmegi üçin Frigate-i täzeden işlediň. | Sazlamalar göçürildi: {{count}} kamera. Üýtgeşmeleriň hemmesiniň güýje girmegi üçin Frigate-i täzeden işlediň. |  |
 | `views/settings.json` `cameraManagement.clone.toast.successMultiWithRestart_other` | Sazlamalar {{count}} kamera göçürildi. Üýtgeşmeleriň hemmesiniň güýje girmegi üçin Frigate-i täzeden işlediň. | Sazlamalar göçürildi: {{count}} kamera. Üýtgeşmeleriň hemmesiniň güýje girmegi üçin Frigate-i täzeden işlediň. |  |
-| `views/settings.json` `configMessages.review.genaiImageSourceRecordingsRecordDisabled` | Suratyň çeşmesi hökmünde «recordings» saýlanan, ýöne ýazgy öçük. Frigate deslapky görnüşiň suratlaryny ulanar. | Suratyň çeşmesi hökmünde «recordings» saýlanan, ýöne ýazgy öçük. Frigate gysga wideolaryň kadrlaryny ulanar. | 13, 14 |
-| `views/settings.json` `configMessages.review.genaiImageSourceRecordingsRecordRuntimeDisabled` | Suratyň çeşmesi hökmünde «recordings» saýlanan, ýöne ýazgy konfigurasiýada açyk bolsa-da, häzir bu kamerada öçürilen. Frigate deslapky görnüşiň suratlaryny ulanar. | Suratyň çeşmesi hökmünde «recordings» saýlanan, ýöne ýazgy konfigurasiýada açyk bolsa-da, häzir bu kamerada öçürilen. Frigate gysga wideolaryň kadrlaryny ulanar. | 11, 13, 14 |
-| `common.json` `button.reset` | Arassalamak | Başa gaýtarmak | 1 |
-| `components/player.json` `noPreviewFound` | Deslapky görnüş tapylmady | Gysga wideo tapylmady |  |
-| `components/player.json` `noPreviewFoundFor` | Deslapky görnüş tapylmady: {{cameraName}} | Gysga wideo tapylmady: {{cameraName}} |  |
-| `views/chat.json` `settings.always_allow.reset` | Arassalamak | Başa gaýtarmak | 1 |
-| `views/motionSearch.json` `polygonControls.reset` | Köpburçlugy arassalamak | Köpburçlugy başa gaýtarmak | 1 |
+| `views/settings.json` `configMessages.review.genaiImageSourceRecordingsRecordDisabled` | Suratyň çeşmesi hökmünde «recordings» saýlanan, ýöne ýazgy öçük. Frigate deslapky görnüşiň suratlaryny ulanar. | Suratyň çeşmesi hökmünde «recordings» saýlanan, ýöne ýazgy öçük. Frigate gysga wideolaryň kadrlaryny ulanar. | 13, 14, 26 |
+| `views/settings.json` `configMessages.review.genaiImageSourceRecordingsRecordRuntimeDisabled` | Suratyň çeşmesi hökmünde «recordings» saýlanan, ýöne ýazgy konfigurasiýada açyk bolsa-da, häzir bu kamerada öçürilen. Frigate deslapky görnüşiň suratlaryny ulanar. | Suratyň çeşmesi hökmünde «recordings» saýlanan, ýöne ýazgy konfigurasiýada açyk bolsa-da, häzir bu kamerada öçürilen. Frigate gysga wideolaryň kadrlaryny ulanar. | 11, 13, 14, 26 |
+| `common.json` `button.reset` | Arassalamak | Başa gaýtarmak | 1, 25 |
+| `components/player.json` `noPreviewFound` | Deslapky görnüş tapylmady | Gysga wideo tapylmady | 26 |
+| `components/player.json` `noPreviewFoundFor` | Deslapky görnüş tapylmady: {{cameraName}} | Gysga wideo tapylmady: {{cameraName}} | 26 |
+| `views/chat.json` `settings.always_allow.reset` | Arassalamak | Başa gaýtarmak | 1, 25 |
 
 ## Где слово выбрано с сомнением
 
@@ -668,8 +636,7 @@
 - «gysga wideo» для превью: описание вместо термина.
 - «kalibrlemek» (калибровать), «sözbaşy» (заголовок HTTP), «Hereket koeffisiýentleri» (веса движения PTZ).
 - «sahna» для вида съемки, например тепловизора.
-- Звуки: «Hiňlenmek» (напевать), «Iňlemek» (стонать), «Mälemek» (блеять), «Egelemek» (работать напильником) есть в орфографическом словаре, но смысл мы по источнику не подтвердили.
-- Инструменты и стили музыки вроде «Wibrafon», «Tehno», «Skeýtbord» взяты как заимствования, в словарях их нет.
+- Названия звуков сверены со словарями (источники 16-18 в словаре терминов) и туркменской Википедией. Слова, которых там нет, возвращены к русскому тексту.
 
 ## Осталось без перевода
 
@@ -736,6 +703,6 @@
 - `config/global.json` `motion.frame_alpha.label`: Frame alpha
 - `config/global.json` `motion.frame_alpha.description`: Alpha value used when blending frames for motion preprocessing.
 
-### Звуки: нет слова, в котором мы уверены (160)
+### Звуки: нет слова, которое подтверждено словарем или текстом (191)
 
-Babbling, Bellow, Whoop, Snicker, Yodeling, Chant, Grunt, Wheeze, Gasp, Pant, Snort, Stomach Rumble, Hiccup, Fart, Finger Snapping, Heart Murmur, Chatter, Yip, Hiss, Caterwaul, Squawk, Coo, Patter, Cricket, Rattle, Plucked String Instrument, Steel Guitar, Tapping, Strum, Zither, Sampler, Drum Machine, Snare Drum, Rimshot, Drum Roll, Timpani, Tabla, Cymbal, Hi-Hat, Wood Block, Tambourine, Maraca, Tubular Bells, Mallet Percussion, Glockenspiel, Steelpan, Brass Instrument, Trumpet, String Section, Pizzicato, Jingle Bell, Chime, Wind Chime, Harmonica, Bagpipes, Didgeridoo, Theremin, Singing Bowl, Scratching, Heavy Metal, Grunge, Rhythm and Blues, Soul Music, Reggae, Swing Music, Bluegrass, Funk, House Music, Dubstep, Drum and Bass, Electronica, Ambient Music, Trance Music, New Age Music, A Capella, Afrobeat, Gospel Music, Carnatic Music, Ska, Independent Music, Theme Music, Jingle, Rustling Leaves, Rain on Surface, Gurgling, Toot, Air Horn, Propeller, Fixed-Wing Aircraft, Dental Drill, Engine Knocking, Ding-Dong, Tap, Squeak, Drawer Open or Close, Sink, Zipper, Buzzer, Foghorn, Steam Whistle, Ratchet, Tick, Tick-Tock, Gears, Pulleys, Single-Lens Reflex Camera, Jackhammer, Sanding, Burst, Eruption, Chop, Splinter, Crack, Chink, Static, White Noise, Pink Noise, Field Recording, Chird, Change Ringing, Shofar, Slosh, Squish, Trickle, Gush, Whoosh, Thump, Thunk, Electronic Tuner, Effects Unit, Chorus Effect, Bang, Whack, Smash, Bouncing, Flap, Scratch, Scrape, Crumpling, Ping, Ding, Clang, Squeal, Rustle, Whir, Clatter, Sizzle, Clicking, Clickety Clack, Plop, Zing, Boing, Crunch, Sine Wave, Harmonic, Chirp Tone, Pulse, Sidetone, Cacophony, Throbbing.
+Babbling, Bellow, Whoop, Snicker, Yodeling, Chant, Mantra, Humming, Grunt, Wheeze, Gasp, Pant, Snort, Stomach Rumble, Hiccup, Fart, Finger Snapping, Heart Murmur, Chatter, Yip, Hiss, Caterwaul, Squawk, Coo, Patter, Cricket, Rattle, Plucked String Instrument, Electric Guitar, Steel Guitar, Tapping, Strum, Banjo, Sitar, Zither, Ukulele, Hammond Organ, Sampler, Harpsichord, Drum Machine, Snare Drum, Rimshot, Drum Roll, Timpani, Tabla, Cymbal, Hi-Hat, Wood Block, Tambourine, Maraca, Gong, Tubular Bells, Mallet Percussion, Marimba, Glockenspiel, Vibraphone, Steelpan, Brass Instrument, French Horn, Trumpet, Trombone, Bowed String Instrument, String Section, Pizzicato, Cello, Jingle Bell, Tuning Fork, Chime, Wind Chime, Harmonica, Bagpipes, Didgeridoo, Theremin, Singing Bowl, Scratching, Beatboxing, Heavy Metal, Punk Rock, Grunge, Progressive Rock, Rock and Roll, Psychedelic Rock, Rhythm and Blues, Soul Music, Reggae, Swing Music, Bluegrass, Funk, House Music, Techno, Dubstep, Drum and Bass, Electronica, Ambient Music, Trance Music, Salsa Music, Flamenco, Blues, New Age Music, A Capella, Afrobeat, Gospel Music, Carnatic Music, Music of Bollywood, Ska, Independent Music, Theme Music, Jingle, Rustling Leaves, Rain on Surface, Gurgling, Toot, Air Horn, Propeller, Fixed-Wing Aircraft, Skateboard, Dental Drill, Engine Knocking, Ding-Dong, Tap, Squeak, Drawer Open or Close, Blender, Sink, Zipper, Buzzer, Foghorn, Steam Whistle, Ratchet, Tick, Tick-Tock, Gears, Pulleys, Single-Lens Reflex Camera, Jackhammer, Filing, Sanding, Firecracker, Burst, Eruption, Chop, Splinter, Crack, Chink, Static, White Noise, Pink Noise, Field Recording, Chird, Change Ringing, Shofar, Slosh, Squish, Trickle, Gush, Sonar, Whoosh, Thump, Thunk, Electronic Tuner, Effects Unit, Chorus Effect, Bang, Whack, Smash, Bouncing, Flap, Scratch, Scrape, Crumpling, Ping, Ding, Clang, Squeal, Rustle, Whir, Clatter, Sizzle, Clicking, Clickety Clack, Plop, Zing, Boing, Crunch, Sine Wave, Harmonic, Chirp Tone, Pulse, Sidetone, Cacophony, Throbbing.

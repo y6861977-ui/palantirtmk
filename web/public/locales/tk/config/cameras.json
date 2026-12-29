@@ -886,7 +886,7 @@
       },
       "zooming": {
         "label": "Ýakynlaşdyrmagyň tertibi",
-        "description": "Ýakynlaşdyrmagyň tertibi: disabled (diňe öwürmek), absolute (köp kamera laýyk) ýa-da relative (öwürmek we ýakynlaşdyrmak bir wagtda)."
+        "description": "Ýakynlaşdyrmagyň tertibi: disabled (diňe çepe-saga we ýokary-aşak öwürmek), absolute (köp kamera laýyk) ýa-da relative (çepe-saga, ýokary-aşak öwürmek we ýakynlaşdyrmak bir wagtda)."
       },
       "zoom_factor": {
         "label": "Ýakynlaşdyrma derejesi",
