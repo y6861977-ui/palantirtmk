@@ -654,11 +654,7 @@ export default function AuthenticationView({
                   roles.map((roleData) => (
                     <TableRow key={roleData.name} className="group">
                       <TableCell className="font-medium">
-                        {roleData.name === "admin" ||
-                        roleData.name === "site_owner" ||
-                        roleData.name === "viewer"
-                          ? t(`role.${roleData.name}`, { ns: "common" })
-                          : roleData.name}
+                        {roleData.name}
                       </TableCell>
                       <TableCell>
                         {roleData.cameras.length === 0 ? (
@@ -695,7 +691,6 @@ export default function AuthenticationView({
                         <TooltipProvider>
                           <div className="flex items-center justify-end gap-2">
                             {roleData.name !== "admin" &&
-                              roleData.name !== "site_owner" &&
                               roleData.name !== "viewer" && (
                                 <>
                                   <Tooltip>

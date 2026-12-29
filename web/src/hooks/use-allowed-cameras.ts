@@ -12,7 +12,6 @@ export function useAllowedCameras() {
 
   if (
     auth.user?.role === "viewer" ||
-    auth.user?.role === "site_owner" ||
     auth.user?.role === "admin" ||
     !auth.isAuthenticated // anonymous internal port
   ) {

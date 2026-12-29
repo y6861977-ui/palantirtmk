@@ -74,7 +74,6 @@ from .classification import (
     SemanticSearchModelEnum,
 )
 from .database import DatabaseConfig
-from .installation import InstallationConfig
 from .logger import LoggerConfig
 from .mqtt import MqttConfig
 from .network import NetworkingConfig
@@ -568,11 +567,6 @@ class FrigateConfig(FrigateBaseModel):
         default_factory=AuthConfig,
         title="Authentication",
         description="Authentication and session-related settings including cookie and rate limit options.",
-    )
-    installation: InstallationConfig = Field(
-        default_factory=InstallationConfig,
-        title="Installation",
-        description="Properties of this installation, such as whether it runs on an ordinary PC.",
     )
     database: DatabaseConfig = Field(
         default_factory=DatabaseConfig,
