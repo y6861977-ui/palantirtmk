@@ -114,10 +114,37 @@ else
 
     "${gen[@]}" mkdir -p "$cert_path"
 
+    # marker so we only ever regenerate a certificate we made ourselves; a
+    # certificate a customer dropped into /config/tls is left untouched
+    selfsigned_subject="/O=FRIGATE DEFAULT CERT/CN=*"
+    # ~10 years: this runs only at startup, so a long life avoids the cert
+    # expiring mid-run between restarts; renewal below still covers a clock
+    # that was wrong at first boot and is later corrected
+    selfsigned_days=3650
+    # renew once less than this is left (or it has already expired)
+    selfsigned_renew_slack=$((30 * 24 * 3600))
+
+    need_cert=0
     if [ ! \( -f "$cert_path/privkey.pem" -a -f "$cert_path/fullchain.pem" \) ]; then
         echo "[INFO] No TLS certificate found. Generating a self signed certificate..."
-        "${gen[@]}" openssl req -new -newkey rsa:4096 -days 365 -nodes -x509 \
-            -subj "/O=FRIGATE DEFAULT CERT/CN=*" \
+        need_cert=1
+    elif openssl x509 -noout -subject -in "$cert_path/fullchain.pem" 2>/dev/null \
+        | grep -q "FRIGATE DEFAULT CERT"; then
+        # our own self-signed cert: renew it before it runs out. Works offline
+        # (no CA or OCSP involved) and needs no correct clock on the first run,
+        # since the first cert is generated with whatever time is set and is
+        # valid from that moment; this only triggers once the clock, corrected
+        # later, shows the cert within the renewal window or past its end.
+        if ! "${gen[@]}" openssl x509 -checkend "$selfsigned_renew_slack" -noout \
+            -in "$cert_path/fullchain.pem" >/dev/null 2>&1; then
+            echo "[INFO] Self signed certificate is near or past expiry. Renewing..."
+            need_cert=1
+        fi
+    fi
+
+    if [ "$need_cert" -eq 1 ]; then
+        "${gen[@]}" openssl req -new -newkey rsa:4096 -days "$selfsigned_days" -nodes \
+            -x509 -subj "$selfsigned_subject" \
             -keyout "$cert_path/privkey.pem" -out "$cert_path/fullchain.pem" 2>/dev/null
         "${gen[@]}" chmod 600 "$cert_path/privkey.pem"
         "${gen[@]}" chmod 644 "$cert_path/fullchain.pem"
