@@ -1,0 +1,73 @@
+{
+  "search": "Gözleg",
+  "savedSearches": "Ýatda saklanan gözlegler",
+  "searchFor": "Gözlemek: {{inputValue}}",
+  "button": {
+    "clear": "Gözlegi arassalamak",
+    "save": "Gözlegi ýatda saklamak",
+    "delete": "Ýatda saklanan gözlegi pozmak",
+    "filterInformation": "Süzgüçler barada",
+    "filterActive": "Süzgüç açyk"
+  },
+  "trackedObjectId": "Obýektiň ID-si",
+  "filter": {
+    "label": {
+      "cameras": "Kameralar",
+      "labels": "Bellikler",
+      "zones": "Zolaklar",
+      "sub_labels": "Goşmaça bellikler",
+      "attributes": "Alamatlar",
+      "search_type": "Gözlegiň görnüşi",
+      "time_range": "Wagt aralygy",
+      "before": "Şu wagtdan öň",
+      "after": "Şu wagtdan soň",
+      "min_score": "Iň pes takyklyk",
+      "max_score": "Iň ýokary takyklyk",
+      "min_speed": "Iň pes tizlik",
+      "max_speed": "Iň ýokary tizlik",
+      "recognized_license_plate": "Tanalan ulag belgisi",
+      "has_clip": "Wideosy bar",
+      "has_snapshot": "Suraty bar"
+    },
+    "searchType": {
+      "thumbnail": "Kiçi surat",
+      "description": "Beýan"
+    },
+    "toast": {
+      "error": {
+        "beforeDateBeLaterAfter": "«before» senesi «after» senesinden soň bolmaly.",
+        "afterDatebeEarlierBefore": "«after» senesi «before» senesinden öň bolmaly.",
+        "minScoreMustBeLessOrEqualMaxScore": "«min_score» «max_score» bahasyndan uly bolmaly däl.",
+        "maxScoreMustBeGreaterOrEqualMinScore": "«max_score» «min_score» bahasyndan kiçi bolmaly däl.",
+        "minSpeedMustBeLessOrEqualMaxSpeed": "«min_speed» «max_speed» bahasyndan uly bolmaly däl.",
+        "maxSpeedMustBeGreaterOrEqualMinSpeed": "«max_speed» «min_speed» bahasyndan kiçi bolmaly däl."
+      }
+    },
+    "tips": {
+      "title": "Tekst süzgüçlerini nähili ulanmaly",
+      "desc": {
+        "text": "Süzgüçler gözlegiň netijesini daraltmaga kömek edýär. Olary gözleg setirinde şeýle ulanyň:",
+        "step1": "Süzgüjiň adyny we iki nokat ýazyň (mysal üçin, \"cameras:\").",
+        "step2": "Teklip edilýän bahany saýlaň ýa-da özüňiz ýazyň.",
+        "step3": "Birnäçe süzgüç ulanmak üçin olary boşluk bilen yzly-yzyna ýazyň.",
+        "step4": "Sene süzgüçleriniň (before: we after:) görnüşi: {{DateFormat}}.",
+        "step5": "Wagt aralygynyň görnüşi: {{exampleTime}}.",
+        "step6": "Süzgüji aýyrmak üçin ýanyndaky «x» belgisine basyň.",
+        "exampleLabel": "Mysal:"
+      }
+    },
+    "header": {
+      "currentFilterType": "Süzgüjiň bahalary",
+      "noFilters": "Süzgüçler",
+      "activeFilters": "Açyk süzgüçler"
+    }
+  },
+  "similaritySearch": {
+    "title": "Meňzeşlik boýunça gözleg",
+    "active": "Meňzeşlik boýunça gözleg açyk",
+    "clear": "Meňzeşlik boýunça gözlegi arassalamak"
+  },
+  "placeholder": {
+    "search": "Gözläň…"
+  }
+}

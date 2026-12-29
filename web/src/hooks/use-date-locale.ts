@@ -47,6 +47,7 @@ const localeMap: Record<string, () => Promise<Locale>> = {
   "sr-Latn": () =>
     import("date-fns/locale/sr-Latn").then((module) => module.srLatn),
   sl: () => import("date-fns/locale/sl").then((module) => module.sl),
+  tk: () => import("@/lib/date-locale/tk").then((module) => module.tk),
 };
 
 export function useDateLocale(): Locale {

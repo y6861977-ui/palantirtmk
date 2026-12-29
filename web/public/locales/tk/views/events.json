@@ -1,0 +1,96 @@
+{
+  "alerts": "Duýduryşlar",
+  "detections": "Anyklamalar",
+  "motion": {
+    "label": "Hereket",
+    "only": "Diňe hereket"
+  },
+  "allCameras": "Ähli kameralar",
+  "empty": {
+    "alert": "Täze duýduryş ýok",
+    "detection": "Täze anyklama ýok",
+    "motion": "Hereket barada maglumat tapylmady",
+    "recordingsDisabled": {
+      "title": "Ýazgy açyk bolmaly",
+      "description": "Kamerada wakalaryň döremegi üçin şol kameranyň ýazgysy açyk bolmaly."
+    }
+  },
+  "timeline": {
+    "label": "Wagt çyzygy",
+    "aria": "Wagt çyzygyny saýlamak"
+  },
+  "zoomIn": "Ýakynlaşdyrmak",
+  "zoomOut": "Daşlaşdyrmak",
+  "subOnlyQuality": "Bu wagt aralygynda diňe pes hilli ýazgy bar",
+  "events": {
+    "label": "Wakalar",
+    "aria": "Wakalary saýlamak",
+    "noFoundForTimePeriod": "Bu döwürde waka tapylmady."
+  },
+  "detail": {
+    "label": "Jikme-jik",
+    "noDataFound": "Görkezere jikme-jik maglumat ýok",
+    "aria": "Jikme-jik görnüşi açmak ýa-da ýapmak",
+    "trackedObject_one": "{{count}} obýekt",
+    "trackedObject_other": "{{count}} obýekt",
+    "noObjectDetailData": "Obýekt barada jikme-jik maglumat ýok.",
+    "settings": "Jikme-jik görnüşiň sazlamalary",
+    "alwaysExpandActive": {
+      "title": "Häzirki wakany hemişe giň açmak",
+      "desc": "Maglumat bar bolsa, häzirki wakanyň obýektlerini hemişe jikme-jik görkezmek."
+    }
+  },
+  "objectTrack": {
+    "trackedPoint": "Yzarlanan nokat",
+    "clickToSeek": "Şu wagta geçmek üçin basyň"
+  },
+  "documentTitle": "Wakalar - Frigate",
+  "recordings": {
+    "documentTitle": "Ýazgylar - Frigate",
+    "invalidSharedLink": "Ýazgynyň salgysy nädogry, açyp bolmady.",
+    "invalidSharedCamera": "Ýazgynyň salgysyny açyp bolmady: kamera näbelli ýa-da oňa rugsadyňyz ýok."
+  },
+  "calendarFilter": {
+    "last24Hours": "Soňky 24 sagat"
+  },
+  "markAsReviewed": "Görlen diýip bellemek",
+  "markTheseItemsAsReviewed": "Bu wakalary görlen diýip bellemek",
+  "newReviewItems": {
+    "label": "Täze wakalary görmek",
+    "button": "Täze wakalar bar"
+  },
+  "selected_one": "{{count}} saýlandy",
+  "selected_other": "{{count}} saýlandy",
+  "select_all": "Ählisi",
+  "camera": "Kamera",
+  "detected": "anyklandy",
+  "normalActivity": "Adaty",
+  "needsReview": "Barlamak gerek",
+  "securityConcern": "Howp bolmagy mümkin",
+  "motionSearch": {
+    "menuItem": "Hereket gözlegi",
+    "openMenu": "Kameranyň hereketleri"
+  },
+  "motionPreviews": {
+    "menuItem": "Hereketiň gysga wideolaryny görmek",
+    "title": "Hereketiň gysga wideolary: {{camera}}",
+    "mobileSettingsTitle": "Gysga wideolaryň sazlamalary",
+    "mobileSettingsDesc": "Tizligi, garaňkylatmagy we kesmegi sazlaň, diňe hereketli wideolary görmek üçin sene saýlaň.",
+    "dim": "Garaňkylatmak",
+    "dimAria": "Garaňkylatmagyň derejesini sazlamak",
+    "dimDesc": "Hereket bolan ýeriň gowy görünmegi üçin garaňkylatmagy artdyryň.",
+    "speed": "Tizlik",
+    "speedAria": "Oýnatmagyň tizligini saýlamak",
+    "speedDesc": "Gysga wideolaryň oýnalýan tizligini saýlaň.",
+    "back": "Yza",
+    "empty": "Gysga wideo ýok",
+    "noPreview": "Gysga wideo elýeterli däl",
+    "seekAria": "Pleýeri şu wagta geçirmek: {{camera}}, {{time}}",
+    "filter": "Süzgüç",
+    "filterDesc": "Diňe saýlanan ýerlerinde hereket bolan wideolary görkezmek üçin ýerleri saýlaň.",
+    "filterClear": "Arassalamak",
+    "crop": "Süzgüç boýunça kesmek",
+    "cropAria": "Wideolary saýlanan ýerler boýunça kesmegi açmak ýa-da öçürmek",
+    "cropDesc": "Doly kadryň ýerine saýlanan ýerleri ulaldyp görkezmek."
+  }
+}

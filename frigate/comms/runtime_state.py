@@ -25,6 +25,7 @@ class RuntimeStatePersistence:
     TRACKED_TOPICS: dict[str, str] = {
         "enabled": "enabled",
         "detect": "detect.enabled",
+        "motion": "motion.enabled",
         "snapshots": "snapshots.enabled",
         "recordings": "record.enabled",
         "audio": "audio.enabled",

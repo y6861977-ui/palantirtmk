@@ -48,6 +48,17 @@ class TestRuntimeStatePersistence(unittest.TestCase):
             },
         )
 
+    def test_motion_is_tracked_and_cleared_by_its_yaml_key(self) -> None:
+        self.store.set("front_door", "motion", False)
+        self.assertEqual(self.store.load(), {"front_door": {"motion": False}})
+
+        # another motion setting leaves the switch alone
+        self.store.clear_for_yaml_keys(["cameras.front_door.motion.threshold"])
+        self.assertEqual(self.store.load(), {"front_door": {"motion": False}})
+
+        self.store.clear_for_yaml_keys(["cameras.front_door.motion.enabled"])
+        self.assertEqual(self.store.load(), {})
+
     def test_set_with_untracked_topic_is_noop(self) -> None:
         self.store.set("front_door", "ptz_autotracker", True)
         self.assertEqual(self.store.load(), {})
