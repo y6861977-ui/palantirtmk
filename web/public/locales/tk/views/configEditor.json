@@ -1,0 +1,19 @@
+{
+  "documentTitle": "Konfigurasiýa redaktory - Frigate",
+  "configEditor": "Konfigurasiýa redaktory",
+  "safeConfigEditor": "Konfigurasiýa redaktory (howpsuz tertip)",
+  "safeModeDescription": "Konfigurasiýada ýalňyşlyk bolany üçin Frigate howpsuz tertipde işleýär.",
+  "copyConfig": "Konfigurasiýany göçürmek",
+  "saveAndRestart": "Ýatda saklap, täzeden işletmek",
+  "saveOnly": "Diňe ýatda saklamak",
+  "confirm": "Ýatda saklaman çykmalymy?",
+  "toast": {
+    "success": {
+      "copyToClipboard": "Konfigurasiýa alyş-çalyş buferine göçürildi.",
+      "saved": "Konfigurasiýa ýatda saklandy."
+    },
+    "error": {
+      "savingError": "Konfigurasiýany ýatda saklap bolmady"
+    }
+  }
+}

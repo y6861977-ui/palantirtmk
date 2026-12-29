@@ -31,7 +31,8 @@ i18n
   .use(initReactI18next)
   .use(HttpBackend)
   .init({
-    fallbackLng: "en", // use en if detected lng is not available
+    // use en if detected lng is not available; readers of Turkmen know Russian
+    fallbackLng: { tk: ["ru", "en"], default: ["en"] },
 
     backend: {
       loadPath: `${baseUrl}locales/{{lng}}/{{ns}}.json?v=${import.meta.env.VITE_GIT_COMMIT_HASH || "unknown"}`,

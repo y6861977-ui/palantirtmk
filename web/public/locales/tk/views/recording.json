@@ -1,0 +1,12 @@
+{
+  "export": "Eksport",
+  "calendar": "Senenama",
+  "filter": "Süzgüç",
+  "filters": "Süzgüçler",
+  "toast": {
+    "error": {
+      "noValidTimeSelected": "Dogry wagt aralygy saýlanmady",
+      "endTimeMustAfterStartTime": "Gutarýan wagty başlanýan wagtyndan soň bolmaly"
+    }
+  }
+}

@@ -1,0 +1,115 @@
+{
+  "setupWizard": {
+    "steps": {
+      "welcome": "Başlangyç",
+      "account": "Hasap",
+      "camera": "Kamera goşmak",
+      "hwaccel": "Tizleşdirme",
+      "detector": "Anyklama",
+      "recording": "Ýazgy",
+      "complete": "Taýýar"
+    },
+    "welcome": {
+      "title": "Frigate-e hoş geldiňiz",
+      "description": "Geliň, gözegçilik kameralaryňyzy sazlalyň. Kamera birikdirmegi, enjam sazlamalaryny we ýazgyny ädimme-ädim geçeris.",
+      "getStarted": "Başlamak",
+      "skipSetup": "Bu ädimleri geçip, özüm sazlajak"
+    },
+    "account": {
+      "title": "Hasabyňyzy goraň",
+      "descriptionSignedIn": "Siz {{username}} ady we Frigate-iň žurnalyndaky wagtlaýyn parol bilen girdiňiz. Ýadyňyzda galjak parol goýuň.",
+      "descriptionAnonymous": "Siz Frigate-e parol soramaýan port arkaly girdiňiz. Goragly portdan girip biler ýaly administrator hasabyna parol goýuň.",
+      "passwordSet": "Parol goýuldy",
+      "changePassword": "Paroly çalyşmak",
+      "addUser": "Ulanyjy goşmak",
+      "usersFailed": "Ulanyjylaryň sanawyny ýükläp bolmady. Administrator paroly goýup bilersiňiz.",
+      "userFailed": "Ulanyjyny goşup bolmady. Gaýtadan synanyşyň."
+    },
+    "camera": {
+      "title": "Ilkinji kameraňyzy goşuň",
+      "description": "Gözegçiligi başlamak üçin kamera birikdiriň. Beýleki kameralary soň sazlamalarda goşup bilersiňiz.",
+      "addCamera": "Kamera goşmak",
+      "addAnother": "Ýene bir kamera goşmak",
+      "cameraAdded": "Kamera goşuldy",
+      "retry": "Gaýtadan synanyşmak"
+    },
+    "hwaccel": {
+      "title": "Enjam tizleşdirmesi",
+      "description": "Wideony wideokartaňyzyň kömegi bilen çalt açmak.",
+      "detecting": "Enjamyňyz barlanýar…",
+      "auto": "Awtomatik",
+      "autoResolved": "Kameralaryňyz üçin ulanyljak: {{family}}.",
+      "autoNone": "Goldanýan wideokarta tapylmady. Frigate işe girende özi saýlar.",
+      "recommendFailed": "Enjamy barlap bolmady. Frigate işe girende özi saýlar.",
+      "families": {
+        "nvidia": "CUDA (NVIDIA)",
+        "vaapi": "VAAPI (Intel/AMD)",
+        "intel-qsv": "QuickSync (Intel)",
+        "rkmpp": "RKMPP (Rockchip)",
+        "jetson": "NVIDIA Jetson",
+        "rpi": "V4L2 (Raspberry Pi)",
+        "apple-silicon": "Media engine (Apple Silicon)",
+        "none": "Ýok (diňe prosessor)"
+      }
+    },
+    "detector": {
+      "title": "Obýekt anyklama",
+      "description": "Adamlary we obýektleri anyklamak üçin Frigate-iň ulanjak enjamyny saýlaň.",
+      "detecting": "Anyklama enjamlary gözlenýär…",
+      "probeFailed": "Enjamy barlap bolmady. Anyklamagy soň sazlamalarda sazlap bilersiňiz.",
+      "recommended": "Maslahat berilýär",
+      "modelRequired": "{{name}} işlär ýaly anyklama modeli gerek. Frigate+ modelini saýlaň ýa-da sazlamagy tamamlap, modeli «Sazlamalar > Anyklama modelleri» bölüminde goşuň.",
+      "plusModelPlaceholder": "Frigate+ modelini saýlaň",
+      "continueWithout": "Anyklamasyz dowam etmek"
+    },
+    "recording": {
+      "title": "Ýazgylar",
+      "description": "Kameralaryň wideosyny soň görmek üçin ýatda saklaň.",
+      "enableRecording": "Ýazgyny açmak",
+      "retentionDays": "Ýazgynyň saklanýan möhleti (gün)",
+      "storageEstimate": "Boş ýer: {{free}} GB. {{cameras}} kamera gije-gündiz ýazsa, disk takmynan {{days}} günde dolar.",
+      "noCameras": "Heniz kamera goşmadyňyz. Sazlamalarda kamera goşanyňyzdan soň ýazgy başlar.",
+      "modeLabel": "Näme ýazmaly",
+      "modes": {
+        "events": {
+          "label": "Diňe bir zat anyklananda",
+          "description": "Adam, awtoulag we Frigate-iň anyklaýan beýleki obýektleri görnende wideo ýazylýar. Diskde has az ýer tutýar."
+        },
+        "continuous": {
+          "label": "Hemişe",
+          "description": "Wideo gije-gündiz ýazylýar, islendik pursada dolanyp bilersiňiz. Diskde has köp ýer tutýar."
+        }
+      },
+      "retentionHint": {
+        "events": "Anyklanan zatlaryň wideosy şu möhletde saklanýar, soň özi pozulýar.",
+        "continuous": "Ähli wideo şu möhletde saklanýar, soň özi pozulýar."
+      }
+    },
+    "complete": {
+      "title": "Taýýar!",
+      "description": "Frigate ulgamyňyz sazlandy. Edilen işler:",
+      "configured": "Sazlandy",
+      "notConfigured": "Sazlanmady",
+      "configureInSettings": "Sazlamalarda sazlamak",
+      "camera": "Kamera",
+      "hwaccel": "Enjam tizleşdirmesi",
+      "detector": "Obýekt anyklama",
+      "recording": "Ýazgy",
+      "goToLiveView": "Göni ýaýlyma geçmek",
+      "applyAndRestart": "Ulanyp, täzeden işletmek",
+      "restartNotice": "Sazlamalaryň güýje girmegi üçin Frigate täzeden işledilmeli. Bu 30 sekunt çemesi wagt alýar.",
+      "nextSteps": "Indiki ädimler: sazlamalarda hereket maskalaryny, zolaklary we bildirişleri sazlaň.",
+      "restarting": "Frigate işe girizilýär…",
+      "restartingDescription": "Bu 30 sekunt çemesi wagt alýar."
+    },
+    "actions": {
+      "next": "Indiki",
+      "back": "Yza",
+      "skip": "Geçmek",
+      "saving": "Ýatda saklanýar…"
+    },
+    "errors": {
+      "saveFailed": "Konfigurasiýany ýatda saklap bolmady. Gaýtadan synanyşyň."
+    }
+  }
+}

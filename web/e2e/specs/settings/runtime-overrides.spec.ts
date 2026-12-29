@@ -26,18 +26,24 @@ const CONFIG_SCHEMA = JSON.parse(
 const CAMERA = "front_door";
 const TRANSCRIPTION_URL = `/settings?page=cameraAudioTranscription&camera=${CAMERA}`;
 const AUDIO_URL = `/settings?page=cameraAudioEvents&camera=${CAMERA}`;
+const MOTION_URL = `/settings?page=cameraMotion&camera=${CAMERA}`;
 
 const CONFIG_DISABLED = /Audio detection is not enabled for this camera/;
 const RUNTIME_DISABLED =
   /Audio detection is enabled in your config, but it is currently turned off/;
 
-type AudioState = { enabled: boolean; enabled_in_config: boolean };
+type ToggleState = { enabled: boolean; enabled_in_config: boolean };
 
-async function installRoutes(page: Page, audio: AudioState) {
+async function installRoutes(
+  page: Page,
+  audio: ToggleState,
+  motion: ToggleState = { enabled: true, enabled_in_config: true },
+) {
   const config = configFactory({
     cameras: {
       [CAMERA]: {
         audio,
+        motion,
         // audio detection only runs on a stream carrying the audio role
         ffmpeg: {
           inputs: [
@@ -113,5 +119,30 @@ test.describe("runtime overrides @medium", () => {
     await expect(
       frigateApp.page.getByText("Overridden (Live)").filter({ visible: true }),
     ).toHaveCount(0);
+  });
+
+  test("motion turned off live is marked in the motion settings", async ({
+    frigateApp,
+  }) => {
+    const audio = { enabled: false, enabled_in_config: false };
+    const marker = frigateApp.page
+      .getByText("Overridden (Live)")
+      .filter({ visible: true });
+    const motionSwitch = frigateApp.page.getByRole("switch", {
+      name: "Enable motion detection",
+    });
+
+    await installRoutes(frigateApp.page, audio, {
+      enabled: false,
+      enabled_in_config: true,
+    });
+    await frigateApp.goto(MOTION_URL);
+    await expect(motionSwitch).toHaveAttribute("data-state", "checked");
+    await expect(marker).toHaveCount(1);
+
+    await installRoutes(frigateApp.page, audio);
+    await frigateApp.goto(MOTION_URL);
+    await expect(motionSwitch).toHaveAttribute("data-state", "checked");
+    await expect(marker).toHaveCount(0);
   });
 });

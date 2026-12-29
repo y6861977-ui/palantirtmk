@@ -1,0 +1,73 @@
+{
+  "audio": {
+    "global": {
+      "detection": "Umumy anyklama",
+      "sensitivity": "Umumy duýgurlyk"
+    },
+    "cameras": {
+      "detection": "Anyklama",
+      "sensitivity": "Duýgurlyk"
+    }
+  },
+  "timestamp_style": {
+    "global": {
+      "appearance": "Umumy görnüş"
+    },
+    "cameras": {
+      "appearance": "Görnüş"
+    }
+  },
+  "motion": {
+    "global": {
+      "sensitivity": "Umumy duýgurlyk",
+      "algorithm": "Umumy algoritm"
+    },
+    "cameras": {
+      "sensitivity": "Duýgurlyk",
+      "algorithm": "Algoritm"
+    }
+  },
+  "snapshots": {
+    "global": {
+      "display": "Umumy görkeziliş"
+    },
+    "cameras": {
+      "display": "Görkeziliş"
+    }
+  },
+  "detect": {
+    "global": {
+      "resolution": "Şekiliň umumy ölçegi",
+      "tracking": "Umumy yzarlama"
+    },
+    "cameras": {
+      "resolution": "Şekiliň ölçegi",
+      "tracking": "Yzarlama"
+    }
+  },
+  "objects": {
+    "global": {
+      "tracking": "Umumy yzarlama",
+      "filtering": "Umumy süzmek"
+    },
+    "cameras": {
+      "tracking": "Yzarlama",
+      "filtering": "Süzmek"
+    }
+  },
+  "record": {
+    "global": {
+      "retention": "Umumy saklanyş möhleti",
+      "events": "Umumy wakalar"
+    },
+    "cameras": {
+      "retention": "Saklanyş möhleti",
+      "events": "Wakalar"
+    }
+  },
+  "ffmpeg": {
+    "cameras": {
+      "cameraFfmpeg": "Şu kameranyň FFmpeg parametrleri"
+    }
+  }
+}

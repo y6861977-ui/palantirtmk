@@ -1,0 +1,381 @@
+{
+  "documentTitle": {
+    "cameras": "Kameralaryň görkezijileri - Frigate",
+    "storage": "Disk ýeriniň görkezijileri - Frigate",
+    "general": "Umumy görkezijiler - Frigate",
+    "enrichments": "Akylly funksiýalaryň görkezijileri - Frigate",
+    "logs": {
+      "frigate": "Frigate žurnaly - Frigate",
+      "go2rtc": "Go2RTC žurnaly - Frigate",
+      "nginx": "Nginx žurnaly - Frigate",
+      "websocket": "Habarlar žurnaly - Frigate"
+    },
+    "health": "Ýagdaý - Frigate"
+  },
+  "title": "Ulgam",
+  "metrics": "Ulgamyň görkezijileri",
+  "showAllTabs": "Ähli bölümleri görkezmek",
+  "showLessTabs": "Azaltmak",
+  "health": {
+    "title": "Ýagdaý",
+    "notices": {
+      "title": "Habarnamalar",
+      "empty": "Frigate kadaly işleýär",
+      "acknowledge": "Düşnükli",
+      "acknowledgeHint": "Gaýtalanýança gizlemek",
+      "mute": "Hemişelik gizlemek",
+      "muteHint": "Muny indi görkezmezlik",
+      "unmute": "Gizlinden çykarmak",
+      "showAgain": "Ýene görkezmek",
+      "openSettings": "Sazlamalary açmak",
+      "openLink": "Salgyny açmak",
+      "noMatches": "Süzgüje gabat gelýän habarnama ýok",
+      "hiddenTitle": "Gizlenen",
+      "noneHidden": "Gizlenen habarnama ýok",
+      "showAll": "Ählisini ýene görkezmek",
+      "showAllTitle": "Gizlenen habarnamalaryň ählisini görkezmelimi?",
+      "showAllDesc": "Gizlenen habarnamalaryň hemmesi sanawa gaýdyp geler, şol sanda konfigurasiýa we akym barlaglary-da.",
+      "occurred_one": "Wagty: {{time}}",
+      "occurred_other": "Soňky gezek: {{lastTime}} · {{time}} wagtdan bäri {{count}} gezek",
+      "acknowledgedAt": "Görlen wagty: {{time}}",
+      "mutedAt": "Gizlenen wagty: {{time}}",
+      "filter": {
+        "showHidden": "Gizlenenleri görkezmek",
+        "severity": "Möhümligi",
+        "error": "Ýalňyşlyk",
+        "warning": "Üns beriň",
+        "info": "Maglumat"
+      },
+      "kinds": {
+        "detector_stuck": "{{detector}} detektory jogap bermänsoň, täzeden işledildi",
+        "model_download_failed": "{{model}} üçin {{file}} faýlyny ýükläp bolmady: {{error}}",
+        "skipped_detections": "Anyklama ýetişmedi: bir minutdan gowrak wagtlap kadrlaryň {{pct}}% bölegi goýberildi",
+        "ffmpeg_high_cpu": "FFmpeg prosessory köp ýükleýär (ortaça {{cpu}}%)",
+        "detect_high_cpu": "Anyklama prosessory köp ýükleýär (ortaça {{cpu}}%)",
+        "recording_audio_dropout": "Ýazgylarda wideo bar, ýöne ses diýen ýaly ýok, şonuň üçin «Taryh» sahypasynda oýnatmak saklanyp biler. Kameranyň sesini ýa-da go2rtc-däki ses öwrülişini barlaň ýa-da «Record (Generic, no audio)» sazlamasy bilen sessiz ýazyň",
+        "shm_too_low": "/dev/shm göwrümini ({{total}} MB) azyndan {{min}} MB çenli artdyrmaly",
+        "object_processing_behind": "Obýektleri işlemek ýetişmedi, şonuň üçin kameranyň käbir kadrlary ýitirildi. Prosessoryň ýüküni, şeýle hem konteýneriň ýa-da wirtual maşynyň Frigate üçin ýeterlik prosessor güýjüni berýändigini barlaň",
+        "failed_login_one": "Girip bilmedik ulanyjy: {{user}}",
+        "failed_login_other": "Birnäçe gezek girip bilmedik ulanyjy: {{user}}",
+        "update_available": "Frigate {{version}} çykdy",
+        "analytics_prompt": "Işläp düzüjilere Frigate-i gowulandyrmaga kömek etmek üçin anonim ulanyş maglumatyny paýlaşyp bilersiňiz"
+      },
+      "streamPrefix": "Akym {{index}}: {{message}}",
+      "streamPrefixRestream": "Akym {{index}} (go2rtc arkaly): {{message}}",
+      "streamProbeFailed": "Akym {{index}} barlanmady: {{error}}",
+      "cameraProbeFailed": "Akymlary barlap bolmady: {{error}}"
+    },
+    "hardware": {
+      "title": "Enjam",
+      "objectDetection": "Obýekt anyklama",
+      "hardwareAcceleration": "Enjam tizleşdirmesi",
+      "enrichments": {
+        "title": "Akylly funksiýalar",
+        "semantic_search": "Many boýunça gözleg",
+        "face_recognition": "Ýüz tanamak",
+        "lpr": "Ulag belgisini tanamak",
+        "audio_transcription": "Sesi tekste öwürmek"
+      },
+      "cameraConnections": "Kameralaryň baglanyşygy",
+      "allCamerasExcellent": "Ähli kameralaryň baglanyşygy örän gowy.",
+      "fps": "{{camera}} / {{expected}} kadr/s",
+      "nothingConfigured": "Hiç zat sazlanmadyk",
+      "allCameras": "Ähli kameralar",
+      "probeUnavailable": "Enjamy barlap bolmady",
+      "justStarted": "Frigate ýaňy işe girdi",
+      "deviceNotFound": "Bu ulgamda tapylmady: {{devices}}",
+      "detectorNotRunning": "Detektor işlemeýär",
+      "inferenceVerySlow": "Anyklama örän haýal ({{speed}} ms)",
+      "inferenceSlow": "Anyklama haýal ({{speed}} ms)",
+      "inferenceMs": "{{speed}} ms",
+      "customArgs": "ffmpeg üçin özboluşly parametrler",
+      "customArgsNotVerified": "ffmpeg üçin özboluşly parametrler, barlanmadyk",
+      "hwaccelNotConfigured": "Wideo diňe prosessorda açylýar, ýöne {{family}} elýeterli. Ony ffmpeg sazlamalarynda saýlaň",
+      "hwaccelHardwareMissing": "{{family}} sazlanan, ýöne enjam barlagynda tapylmady",
+      "unrecognizedDevice": "Görkezilen enjam tanalmady, barlanmadyk",
+      "decoderUsage": "dekoder {{usage}}",
+      "remoteProvider": "Daşky prowaýder",
+      "acceleratorMissing": "{{device}} saýlanan, ýöne laýyk tizleşdiriji tapylmady",
+      "modelNotRunYet": "Model heniz işlemedi, enjam ilkinji ulanylyşdan soň barlanýar",
+      "fellBackToCpu": "{{device}} saýlanan, ýöne prosessorda işleýär",
+      "cpuDespiteAccelerator": "Tizleşdiriji bar bolsa-da, prosessorda işleýär",
+      "probed": "Barlandy",
+      "probing": "Barlanýar…",
+      "recheck": "Enjamy täzeden barlamak",
+      "cameraStreams": "Kameralaryň akymlary",
+      "streamsNotChecked": "Heniz barlanmady",
+      "streamsChecking": "Barlanýar: {{done}} / {{total}}",
+      "streamsClean": "Akymlarda näsazlyk ýok",
+      "checked": "Barlandy",
+      "runAgain": "Täzeden barlamak",
+      "runStreamChecks": "Akymlary barlamak",
+      "streamsChecked_one": "{{count}} kamera barlandy",
+      "streamsChecked_other": "{{count}} kamera barlandy",
+      "streamsFlagged_one": "Näsaz: {{count}}, «Habarnamalar» sanawynda görkezilen",
+      "streamsFlagged_other": "Näsaz: {{count}}, «Habarnamalar» sanawynda görkezilen"
+    }
+  },
+  "logs": {
+    "websocket": {
+      "label": "Habarlar",
+      "pause": "Duruzmak",
+      "resume": "Dowam etmek",
+      "clear": "Arassalamak",
+      "filter": {
+        "all": "Ähli temalar",
+        "topics": "Temalar",
+        "events": "Wakalar",
+        "reviews": "Synlar (reviews)",
+        "classification": "Klassifikasiýa",
+        "face_recognition": "Ýüz tanamak",
+        "lpr": "LPR",
+        "camera_activity": "Kameranyň işjeňligi",
+        "system": "Ulgam",
+        "camera": "Kamera",
+        "all_cameras": "Ähli kameralar",
+        "cameras_count_one": "{{count}} kamera",
+        "cameras_count_other": "{{count}} kamera"
+      },
+      "empty": "Heniz habar ýok",
+      "count_one": "{{count}} habar",
+      "count_other": "{{count}} habar",
+      "expanded": {
+        "payload": "Mazmuny"
+      }
+    },
+    "download": {
+      "label": "Žurnaly ýükläp almak"
+    },
+    "copy": {
+      "label": "Alyş-çalyş buferine göçürmek",
+      "success": "Žurnal alyş-çalyş buferine göçürildi",
+      "error": "Žurnaly göçürip bolmady"
+    },
+    "type": {
+      "label": "Görnüşi",
+      "timestamp": "Sene we wagt",
+      "tag": "Teg",
+      "message": "Habar"
+    },
+    "tips": "Žurnal serwerden göni gelýär",
+    "toast": {
+      "error": {
+        "fetchingLogsFailed": "Žurnaly alyp bolmady: {{errorMessage}}",
+        "whileStreamingLogs": "Žurnal gelýän wagty ýalňyşlyk ýüze çykdy: {{errorMessage}}"
+      }
+    }
+  },
+  "general": {
+    "title": "Umumy",
+    "detector": {
+      "title": "Detektorlar",
+      "inferenceSpeed": "Detektoryň tizligi",
+      "temperature": "Detektoryň temperaturasy",
+      "cpuUsage": "Detektoryň prosessor ýüki",
+      "cpuUsageInformation": "Bu anyklama modeli üçin maglumaty taýýarlamaga sarp edilýän prosessor güýji. Wideokarta ýa-da tizleşdiriji ulanylsa-da, modeliň öz ýüki muňa girmeýär.",
+      "memoryUsage": "Detektoryň operatiw ýady"
+    },
+    "hardwareInfo": {
+      "title": "Enjam barada maglumat",
+      "gpuUsage": "Wideokartanyň ýüki",
+      "gpuMemory": "Wideokartanyň ýady",
+      "gpuEncoder": "Wideokartanyň kodlaýjysy",
+      "gpuCompute": "Wideokarta: hasaplama / kodlama",
+      "gpuDecoder": "Wideokartanyň dekoderi",
+      "gpuTemperature": "Wideokartanyň temperaturasy",
+      "gpuInfo": {
+        "vainfoOutput": {
+          "title": "Vainfo netijesi",
+          "returnCode": "Gaýtaryş kody: {{code}}",
+          "processOutput": "Prosesiň netijesi:",
+          "processError": "Prosesiň ýalňyşlygy:"
+        },
+        "nvidiaSMIOutput": {
+          "title": "Nvidia SMI netijesi",
+          "name": "Ady: {{name}}",
+          "driver": "Draýwer: {{driver}}",
+          "cudaComputerCapability": "CUDA hasaplama derejesi: {{cuda_compute}}",
+          "vbios": "VBios maglumaty: {{vbios}}"
+        },
+        "closeInfo": {
+          "label": "Wideokarta baradaky maglumaty ýapmak"
+        },
+        "copyInfo": {
+          "label": "Wideokarta baradaky maglumaty göçürmek"
+        },
+        "toast": {
+          "success": "Wideokarta baradaky maglumat göçürildi"
+        }
+      },
+      "npuUsage": "NPU ýüki",
+      "npuMemory": "NPU ýady",
+      "npuTemperature": "NPU temperaturasy"
+    },
+    "otherProcesses": {
+      "title": "Beýleki prosesler",
+      "processCpuUsage": "Prosesiň prosessor ýüki",
+      "processMemoryUsage": "Prosesiň operatiw ýady",
+      "series": {
+        "go2rtc": "go2rtc",
+        "recording": "ýazgy",
+        "review_segment": "waka bölegi",
+        "embeddings": "embedding",
+        "audio_detector": "ses detektory"
+      }
+    }
+  },
+  "storage": {
+    "title": "Disk",
+    "overview": "Umumy syn",
+    "recordings": {
+      "title": "Ýazgylar",
+      "tips": "Bu san Frigate-iň maglumat binýadyndaky ýazgylaryň tutýan jemi ýerini görkezýär. Diskdäki beýleki faýllar hasaba alynmaýar.",
+      "earliestRecording": "Iň köne ýazgy:"
+    },
+    "shm": {
+      "title": "SHM (umumy ýat) göwrümi",
+      "warning": "Häzirki SHM göwrümi ({{total}} MB) gaty kiçi. Ony azyndan {{min_shm}} MB çenli artdyryň.",
+      "frameLifetime": {
+        "title": "Kadryň saklanýan wagty",
+        "description": "Umumy ýatda her kamera üçin {{frames}} kadrlyk ýer bar. Iň çalt kameranyň tizliginde her kadr üstünden ýazylýança takmynan {{lifetime}} sek saklanýar."
+      }
+    },
+    "cameraStorage": {
+      "title": "Kameralaryň tutýan ýeri",
+      "camera": "Kamera",
+      "unusedStorageInformation": "Boş ýer barada",
+      "storageUsed": "Tutýan ýeri",
+      "percentageOfTotalUsed": "Jemi göterimi",
+      "bandwidth": "Tizlik",
+      "unused": {
+        "title": "Boş",
+        "tips": "Diskde Frigate-iň ýazgylaryndan başga faýl bar bolsa, bu san hakyky boş ýerden tapawutlanyp biler. Frigate diňe öz ýazgylaryny hasaba alýar."
+      },
+      "subStream": {
+        "information": "Goşmaça akymyň tutýan ýeri barada",
+        "tips": "Goşmaça akymy hem ýazýan kameralarda asyl we pes hilli ýazgylaryň tutýan ýeri aýratyn görkezilýär. Pes hilli ýazgylar saklanyş möhleti gutarýança diskde galýar, şonuň üçin goşmaça akymyň ýazgysy öçürilenden soň-da bu maglumat görnüp biler."
+      }
+    }
+  },
+  "cameras": {
+    "title": "Kameralar",
+    "overview": "Umumy syn",
+    "info": {
+      "aspectRatio": "taraplaryň gatnaşygy",
+      "cameraProbeInfo": "Kameranyň barlagy: {{camera}}",
+      "streamDataFromFFPROBE": "Akym barada maglumat <code>ffprobe</code> arkaly alynýar.",
+      "fetching": "Kamera barada maglumat alynýar",
+      "stream": "Akym {{idx}}",
+      "video": "Wideo:",
+      "codec": "Kodek:",
+      "resolution": "Şekiliň ölçegi:",
+      "fps": "Kadr/s:",
+      "unknown": "Näbelli",
+      "audio": "Ses:",
+      "error": "Ýalňyşlyk: {{error}}",
+      "tips": {
+        "title": "Kameranyň barlagy barada"
+      },
+      "keyframes": {
+        "title": "Açar kadrlaryň seljermesi",
+        "analyzing": "Açar kadrlar seljerilýär… {{seconds}} sekunt galdy",
+        "stillAnalyzing": "Açar kadrlar henizem seljerilýär…",
+        "recordStream": "Ýazgy akymy:",
+        "keyframeCount": "Tapylan açar kadr:",
+        "observedDuration": "Seljerilen wagt:",
+        "gap": "Açar kadrlaryň aralygy (iň az / ortaça / iň köp):",
+        "segmentLength": "Ýazgy böleginiň dowamlylygy:",
+        "ok": "Açar kadrlar her ~{{seconds}} sek gelýär: ýazgy we oýnatmak üçin gowy.",
+        "warningFixed": "Açar kadrlar deň aralykda, ýöne seýrek gelýär (her ~{{seconds}} sek). Ýazgy işleýär, emma göni ýaýlym we ýazgynyň içinde geçmek haýalrak başlanýar. Kamerada I-frame (açar kadr) aralygyny kadr tizligine deňläň.",
+        "warningVariable": "Açar kadrlaryň aralygy deň däl ({{minSeconds}} sek - {{maxSeconds}} sek). Köplenç munuň sebäbi «akylly» kodek (H.264+/H.265+) bolýar. Ony ulanmak maslahat berilmeýär.",
+        "errorFixed": "Açar kadrlaryň aralygy (~{{seconds}} sek) ýazgy böleginden ({{segmentTime}} sek) uzyn, şonuň üçin käbir bölekler açylmaz. Kamerada I-frame (açar kadr) aralygyny kadr tizligine deňläp gysgaldyň.",
+        "errorVariable": "Açar kadrlaryň aralygy ~{{seconds}} sek ýetýär we ýazgy böleginden ({{segmentTime}} sek) uzyn. Käbir bölekler açylmaz. Kamerada «akylly» (+) kodegi öçüriň ýa-da açar kadr aralygyny gysgaldyň.",
+        "unknown": "Açar kadrlaryň aralygyny kesgitläp bolmady.",
+        "recordDisabled": "Bu kamerada ýazgy öçük."
+      }
+    },
+    "framesAndDetections": "Kadrlar / Anyklamalar",
+    "noCameras": {
+      "title": "Kamera tapylmady"
+    },
+    "label": {
+      "camera": "kamera",
+      "detect": "anyklama",
+      "skipped": "goýberilen",
+      "ffmpeg": "FFmpeg",
+      "capture": "kadr alyş",
+      "overallFramesPerSecond": "jemi kadr/s",
+      "overallDetectionsPerSecond": "jemi anyklama/s",
+      "overallSkippedDetectionsPerSecond": "jemi goýberilen anyklama/s",
+      "cameraFfmpeg": "{{camName}}: FFmpeg",
+      "cameraCapture": "{{camName}}: kadr alyş",
+      "cameraDetect": "{{camName}}: anyklama",
+      "cameraGpu": "{{camName}}: wideokarta",
+      "cameraFramesPerSecond": "{{camName}}: kadr/s",
+      "cameraDetectionsPerSecond": "{{camName}}: anyklama/s",
+      "cameraSkippedDetectionsPerSecond": "{{camName}}: goýberilen anyklama/s"
+    },
+    "connectionQuality": {
+      "title": "Baglanyşygyň hili",
+      "excellent": "Örän gowy",
+      "fair": "Kanagatlanarly",
+      "poor": "Pes",
+      "unusable": "Ýaramsyz",
+      "fps": "Kadr/s",
+      "expectedFps": "Garaşylýan kadr/s",
+      "reconnectsLastHour": "Täzeden birikme (soňky 1 sagat)",
+      "stallsLastHour": "Akymyň saklanmagy (soňky 1 sagat)"
+    },
+    "toast": {
+      "success": {
+        "copyToClipboard": "Barlag maglumaty göçürildi."
+      },
+      "error": {
+        "unableToProbeCamera": "Kamerany barlap bolmady: {{errorMessage}}"
+      }
+    }
+  },
+  "lastRefreshed": "Täzelenen wagty: ",
+  "stats": {
+    "cameraSkippedDetections": "{{camera}}: kadrlaryň {{pct}}% böleginde anyklama goýberilýär",
+    "healthy": "Ulgam kadaly işleýär",
+    "systemNotices_one": "{{count}} ulgam habarnamasy",
+    "systemNotices_other": "{{count}} ulgam habarnamasy",
+    "moreMessages_one": "+{{count}}",
+    "moreMessages_other": "+{{count}}",
+    "reindexingEmbeddings": "Embedding maglumatlary täzeden indekslenýär ({{processed}}% taýýar)",
+    "reindexEmbeddingsFailed": "Embedding maglumatlaryny täzeden indeksläp bolmady, žurnaly barlaň",
+    "cameraIsOffline": "Kamera jogap bermeýär: {{camera}}",
+    "detectIsSlow": "{{detect}} haýal işleýär ({{speed}} ms)",
+    "detectIsVerySlow": "{{detect}} örän haýal işleýär ({{speed}} ms)",
+    "retentionUnmet": "Diskde ýer açmak üçin ýazgylar saklanyş möhleti gutarmanka pozulýar",
+    "debugReplayActive": "Ýazgyda barlag dowam edýär"
+  },
+  "enrichments": {
+    "title": "Akylly funksiýalar",
+    "infPerSecond": "Sekuntda hasaplama",
+    "averageInf": "Ortaça hasaplama wagty",
+    "embeddings": {
+      "image_embedding": "Surat embeddingi",
+      "text_embedding": "Tekst embeddingi",
+      "face_recognition": "Ýüz tanamak",
+      "plate_recognition": "Ulag belgisini tanamak",
+      "image_embedding_speed": "Surat embeddinginiň tizligi",
+      "face_embedding_speed": "Ýüz embeddinginiň tizligi",
+      "face_recognition_speed": "Ýüz tanamagyň tizligi",
+      "plate_recognition_speed": "Ulag belgisini tanamagyň tizligi",
+      "text_embedding_speed": "Tekst embeddinginiň tizligi",
+      "yolov9_plate_detection_speed": "YOLOv9 ulag belgisini anyklama tizligi",
+      "yolov9_plate_detection": "YOLOv9 ulag belgisini anyklama",
+      "review_description": "Wakanyň beýany",
+      "review_description_speed": "Wakany beýan etmegiň tizligi",
+      "review_description_events_per_second": "Wakanyň beýany",
+      "object_description": "Obýektiň beýany",
+      "object_description_speed": "Obýekti beýan etmegiň tizligi",
+      "object_description_events_per_second": "Obýektiň beýany",
+      "classification": "Klassifikasiýa: {{name}}",
+      "classification_speed": "Klassifikasiýanyň tizligi: {{name}}",
+      "classification_events_per_second": "Sekuntda klassifikasiýa: {{name}}"
+    }
+  }
+}

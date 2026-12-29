@@ -1,0 +1,10 @@
+{
+  "button": {
+    "downloadVideo": {
+      "label": "Wideony ýükläp almak",
+      "toast": {
+        "success": "Wakanyň wideosy ýüklenip başlady."
+      }
+    }
+  }
+}
