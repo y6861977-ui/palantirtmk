@@ -34,6 +34,7 @@ class TestGo2RtcAddStreamSubstitution(unittest.TestCase):
     def _call_route(self, src: str) -> str:
         """Invoke go2rtc_add_stream and return the substituted src param."""
         from frigate.api import camera as camera_api
+        from frigate.api.defs.request.app_body import Go2rtcStreamBody
 
         captured = {}
 
@@ -47,7 +48,9 @@ class TestGo2RtcAddStreamSubstitution(unittest.TestCase):
 
         with patch.object(camera_api.requests, "put", side_effect=fake_put):
             camera_api.go2rtc_add_stream(
-                request=MagicMock(), stream_name="cam1", src=src
+                request=MagicMock(),
+                stream_name="cam1",
+                body=Go2rtcStreamBody(src=src),
             )
         return captured["params"]["src"]
 

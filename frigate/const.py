@@ -132,6 +132,20 @@ _CREDENTIAL_QUERY_KEYS = (
 )
 REGEX_CREDENTIAL_QUERY_KEY = rf"(?i)[?&]{_CREDENTIAL_QUERY_KEYS}="
 REGEX_CREDENTIAL_QUERY_PARAM = rf"(?i)([?&]{_CREDENTIAL_QUERY_KEYS}=)[^&\s]*"
+# The same two forms inside a percent-encoded query value, such as the src of a
+# go2rtc call in a requests error
+REGEX_ENCODED_URL_USERINFO = r"(?i)(%3A%2F%2F)(?:(?!%3A%2F%2F)[^\s&\"'])*%40"
+REGEX_ENCODED_CREDENTIAL_QUERY_PARAM = (
+    rf"(?i)((?:%3F|%26){_CREDENTIAL_QUERY_KEYS}%3D)(?:(?!%26)[^\s&\"'])*"
+)
+# "password": "value" in a logged dict. Lowercase only, so the generated admin
+# password ("Password: ...") that Frigate logs on first start stays readable.
+REGEX_CREDENTIAL_DICT_VALUE = (
+    r"""(['"](?:password|passwd|pwd|api_key)['"]\s*:\s*)"""
+    r"""(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[^\s,}\]]+)"""
+)
+# WS-Security token of an ONVIF request, logged by zeep at debug level
+REGEX_WSSE_PASSWORD = r"(<(?:[\w.-]+:)?Password\b[^<>]*>)[^<]*"
 REGEX_MASKED_CREDENTIAL = rf"(?i)://\*:\*@|[?&]{_CREDENTIAL_QUERY_KEYS}=\*(?![^&\s])"
 REGEX_JSON = re.compile(r"^\s*\{")
 
