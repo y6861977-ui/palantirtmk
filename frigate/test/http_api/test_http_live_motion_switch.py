@@ -23,9 +23,9 @@ from frigate.config.camera.updater import CameraConfigUpdateTopic
 from frigate.config.profile_manager import ProfileManager
 from frigate.models import Event, Recordings, ReviewSegment
 from frigate.test.http_api.base_http_test import (
-    open_test_action_log,
     AuthTestClient,
     BaseTestHttp,
+    open_test_action_log,
 )
 
 CAMERA = "front_door"

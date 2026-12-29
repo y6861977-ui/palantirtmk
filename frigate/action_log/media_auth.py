@@ -25,6 +25,7 @@ from frigate.action_log import (
     ActionLogError,
     NewActionLogEntry,
 )
+from frigate.action_log.api import request_ip
 
 logger = logging.getLogger(__name__)
 
@@ -184,7 +185,7 @@ def log_media_auth(
         actor_kind=actor_kind,
         actor=actor,
         role=role,
-        ip=client_address_from_headers(request.headers),
+        ip=request_ip(request),
         via="nginx",
         action=media.action,
         phase="single",

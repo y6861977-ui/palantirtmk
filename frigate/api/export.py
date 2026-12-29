@@ -22,6 +22,7 @@ from peewee import DatabaseError, DoesNotExist, IntegrityError, fn
 from playhouse.shortcuts import model_to_dict
 
 from frigate.action_log.api import FINISH_DETAILS_STATE_KEY
+from frigate.action_log.media_auth import log_api_download
 from frigate.api.auth import (
     allow_any_authenticated,
     get_allowed_cameras_for_filter,
@@ -59,7 +60,6 @@ from frigate.api.defs.response.export_response import (
     StartExportResponse,
 )
 from frigate.api.defs.response.generic_response import GenericResponse
-from frigate.action_log.media_auth import log_api_download
 from frigate.api.defs.tags import Tags
 from frigate.api.media_auth import deny_response_for_media_uri
 from frigate.const import CLIPS_DIR, EXPORT_DIR

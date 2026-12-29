@@ -24,12 +24,12 @@ from pathvalidate import sanitize_filename
 from peewee import DoesNotExist, fn
 from tzlocal import get_localzone_name
 
+from frigate.action_log.media_auth import log_api_download
 from frigate.api.auth import (
     allow_any_authenticated,
     require_camera_access,
     require_role,
 )
-from frigate.action_log.media_auth import log_api_download
 from frigate.api.defs.query.media_query_parameters import (
     Extension,
     MediaEventsSnapshotQueryParams,
