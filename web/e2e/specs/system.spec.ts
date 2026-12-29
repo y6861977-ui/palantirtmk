@@ -178,22 +178,22 @@ test.describe("System — tabs @medium", () => {
 test.describe("System — RestartDialog @medium", () => {
   test.skip(
     ({ frigateApp }) => frigateApp.isMobile,
-    "Sidebar menu is desktop-only",
+    "Top bar menu is desktop-only",
   );
 
   test("cancelling restart leaves body interactive", async ({ frigateApp }) => {
     // Migrated from radix-overlay-regressions.spec.ts.
     await frigateApp.goto("/");
 
-    const sidebarTriggers = frigateApp.page
-      .locator('[role="complementary"] [aria-haspopup="menu"]')
-      .or(frigateApp.page.locator('aside [aria-haspopup="menu"]'));
-    const triggerCount = await sidebarTriggers.count();
+    const menuTriggers = frigateApp.page
+      .getByTestId("topbar")
+      .locator('[aria-haspopup="menu"]');
+    const triggerCount = await menuTriggers.count();
     expect(triggerCount).toBeGreaterThan(0);
 
     let opened = false;
     for (let i = 0; i < triggerCount; i++) {
-      const trigger = sidebarTriggers.nth(i);
+      const trigger = menuTriggers.nth(i);
       await trigger.click().catch(() => {});
       const restartItem = frigateApp.page
         .getByRole("menuitem", { name: /restart/i })
@@ -218,7 +218,7 @@ test.describe("System — RestartDialog @medium", () => {
     await waitForBodyInteractive(frigateApp.page);
     await expectBodyInteractive(frigateApp.page);
 
-    const postCancelTrigger = sidebarTriggers.first();
+    const postCancelTrigger = menuTriggers.first();
     await postCancelTrigger.click();
     await expect(
       frigateApp.page

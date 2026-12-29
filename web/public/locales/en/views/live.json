@@ -245,5 +245,39 @@
       "description": "This camera group has no assigned or enabled cameras.",
       "buttonText": "Manage Groups"
     }
+  },
+  "layout": {
+    "grid": "Two cameras in a row",
+    "list": "One camera in a row"
+  },
+  "cameraStatus": {
+    "working": "Working",
+    "offline": "Not responding",
+    "off": "Turned off",
+    "unknown": "Connecting"
+  },
+  "summary": {
+    "title": "Cameras",
+    "all_one": "{{count}} camera is working",
+    "all_other": "All {{count}} cameras are working",
+    "some_one": "{{count}} of {{total}} cameras is working",
+    "some_other": "{{count}} of {{total}} cameras are working",
+    "none": "No cameras are working",
+    "quoted": "“{{name}}”",
+    "offline_one": "{{names}} is not responding",
+    "offline_other": "Not responding: {{names}}",
+    "offlineMore_one": "and {{count}} more",
+    "offlineMore_other": "and {{count}} more",
+    "addCamera": "Add camera",
+    "help": {
+      "button": "What to check",
+      "title": "The camera is not responding",
+      "power": "Check that the camera has power: its light is on and the power supply is plugged in.",
+      "cable": "Check the network cable at the camera and at the switch or router.",
+      "restart": "Unplug the camera, wait 10 seconds and plug it in again. It takes a minute or two to come back.",
+      "admin": "If this does not help, open the system health page.",
+      "health": "System health",
+      "callAdmin": "If this does not help, contact your administrator."
+    }
   }
 }

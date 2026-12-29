@@ -9,6 +9,10 @@
 
 import { test, expect } from "../fixtures/frigate-test";
 import { LivePage } from "../pages/live.page";
+import {
+  restrictedProfile,
+  viewerProfile,
+} from "../fixtures/mock-data/profile";
 import { installWsFrameCapture, waitForWsFrame } from "../helpers/ws-frames";
 import {
   expectBodyInteractive,
@@ -242,12 +246,12 @@ test.describe("Live PTZ preset dropdown @critical", () => {
 });
 
 test.describe("Live mobile layout @critical @mobile", () => {
-  test("mobile dashboard has no sidebar and renders cameras", async ({
+  test("mobile dashboard has no top bar and renders cameras", async ({
     frigateApp,
   }) => {
     test.skip(!frigateApp.isMobile, "Mobile-only");
     await frigateApp.goto("/");
-    await expect(frigateApp.page.locator("aside")).toHaveCount(0);
+    await expect(frigateApp.page.getByTestId("topbar")).toHaveCount(0);
     const live = new LivePage(frigateApp.page, false);
     await expect(live.cameraCard("front_door")).toBeVisible({
       timeout: 10_000,
@@ -300,9 +304,135 @@ test.describe("Live camera groups @medium", () => {
       },
     });
     await frigateApp.goto("/");
+    if (frigateApp.isMobile) {
+      // a phone shows the groups that fit and the rest behind a button
+      await frigateApp.page
+        .getByRole("button", { name: "Show all camera groups" })
+        .click({ timeout: 10_000 });
+    }
     const group = frigateApp.page
-      .locator('[aria-label="Camera Groups"]:not([inert] *)')
-      .first();
+      .getByRole("button", { name: "outdoor" })
+      .last();
     await expect(group.locator("svg")).toBeVisible({ timeout: 10_000 });
+  });
+});
+
+test.describe("Live summary and captions @high @mobile", () => {
+  const ONE_OFFLINE = { cameras: { garage: { camera_fps: 0 } } };
+
+  test("all cameras working", async ({ frigateApp }) => {
+    await frigateApp.goto("/");
+    await expect(
+      frigateApp.page.getByRole("heading", {
+        name: "All 3 cameras are working",
+      }),
+    ).toBeVisible({ timeout: 10_000 });
+    await expect(
+      frigateApp.page.getByTestId("camera-caption-front_door"),
+    ).toHaveText("Front DoorWorking");
+    await expect(
+      frigateApp.page.getByRole("button", { name: "What to check" }),
+    ).toHaveCount(0);
+  });
+
+  test("an offline camera is named, with advice on what to check", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.installDefaults({ stats: ONE_OFFLINE });
+    await frigateApp.goto("/");
+    const summary = frigateApp.page.getByTestId("live-summary");
+    await expect(summary.getByRole("heading")).toHaveText(
+      "2 of 3 cameras are working",
+      { timeout: 10_000 },
+    );
+    await expect(summary).toContainText("“Garage” is not responding");
+    await expect(
+      frigateApp.page.getByTestId("camera-caption-garage"),
+    ).toHaveText("GarageNot responding");
+
+    await summary.getByRole("button", { name: "What to check" }).click();
+    await expect(
+      frigateApp.page.getByRole("link", { name: "System health" }),
+    ).toHaveAttribute("href", "/system#health");
+  });
+
+  test("a camera switched off is not reported as broken", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.goto("/");
+    const caption = frigateApp.page.getByTestId("camera-caption-garage");
+    await expect(caption).toHaveAttribute("data-status", "working", {
+      timeout: 10_000,
+    });
+    frigateApp.ws.send("garage/enabled/state", "OFF");
+    await expect(caption).toHaveText("GarageTurned off");
+    const summary = frigateApp.page.getByTestId("live-summary");
+    await expect(summary.getByRole("heading")).toHaveText(
+      "2 of 3 cameras are working",
+    );
+    await expect(summary).not.toContainText("not responding");
+  });
+
+  test("a viewer gets no admin links", async ({ frigateApp }) => {
+    await frigateApp.installDefaults({
+      stats: ONE_OFFLINE,
+      profile: viewerProfile(),
+    });
+    await frigateApp.goto("/");
+    const summary = frigateApp.page.getByTestId("live-summary");
+    await summary
+      .getByRole("button", { name: "What to check" })
+      .click({ timeout: 10_000 });
+    await expect(
+      frigateApp.page.getByText("contact your administrator"),
+    ).toBeVisible();
+    await expect(
+      frigateApp.page.getByRole("link", { name: "System health" }),
+    ).toHaveCount(0);
+    await expect(summary.getByRole("link", { name: "Add camera" })).toHaveCount(
+      0,
+    );
+    await expect(
+      frigateApp.page.getByRole("button", { name: "Edit Camera Groups" }),
+    ).toHaveCount(0);
+  });
+
+  test("a custom role sees and counts only its own cameras", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.installDefaults({
+      stats: ONE_OFFLINE,
+      config: { auth: { roles: { shop: ["front_door"] } } },
+      profile: restrictedProfile(["front_door"], { role: "shop" }),
+    });
+    await frigateApp.goto("/");
+    const summary = frigateApp.page.getByTestId("live-summary");
+    await expect(summary.getByRole("heading")).toHaveText(
+      "1 camera is working",
+      { timeout: 10_000 },
+    );
+    await expect(summary).not.toContainText("Garage");
+    await expect(
+      frigateApp.page.getByTestId("camera-caption-garage"),
+    ).toHaveCount(0);
+  });
+
+  test("a tile opens from the keyboard", async ({ frigateApp }) => {
+    test.skip(frigateApp.isMobile, "Keyboard use is a desktop concern");
+    await frigateApp.goto("/");
+    await frigateApp.page
+      .getByRole("button", { name: "Open camera Front Door" })
+      .focus();
+    await frigateApp.page.keyboard.press("Enter");
+    await expect(frigateApp.page).toHaveURL(/#front_door/);
+  });
+
+  test("the light theme is the default, whatever the system prefers", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.page.emulateMedia({ colorScheme: "dark" });
+    await frigateApp.goto("/");
+    await expect(frigateApp.page.locator("html")).toHaveClass(/\blight\b/);
+    await expect(frigateApp.page.locator("html")).not.toHaveClass(/\bdark\b/);
   });
 });

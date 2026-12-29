@@ -1,7 +1,7 @@
 /**
  * Base page object with viewport-aware navigation helpers.
  *
- * Desktop: clicks sidebar NavLink elements.
+ * Desktop: clicks top bar NavLink elements.
  * Mobile: clicks bottombar NavLink elements.
  */
 
@@ -17,16 +17,14 @@ export class BasePage {
     return !this.isDesktop;
   }
 
-  /** The sidebar (desktop only) */
-  get sidebar(): Locator {
-    return this.page.locator("aside");
+  /** The top bar (desktop only) */
+  get topbar(): Locator {
+    return this.page.getByTestId("topbar");
   }
 
   /** The bottombar (mobile only) */
   get bottombar(): Locator {
-    return this.page
-      .locator('[data-bottombar="true"]')
-      .or(this.page.locator(".absolute.inset-x-4.bottom-0").first());
+    return this.page.locator('[data-bottombar="true"]');
   }
 
   /** The main page content area */
@@ -43,7 +41,7 @@ export class BasePage {
     // force: true bypasses actionability checks that fail when React
     // detaches and reattaches nav elements during re-renders.
     const selector = this.isDesktop
-      ? `aside a[href="${path}"]`
+      ? `[data-testid="topbar"] a[href="${path}"]`
       : `a[href="${path}"]`;
     // Use dispatchEvent to bypass actionability checks that fail when
     // React tooltip wrappers detach/reattach nav elements during re-renders

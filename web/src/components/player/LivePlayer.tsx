@@ -40,6 +40,8 @@ type LivePlayerProps = {
   preferredLiveMode: LivePlayerMode;
   showStillWithoutActivity?: boolean;
   alwaysShowCameraName?: boolean;
+  /** The name and status are shown next to the player, not over the picture. */
+  captioned?: boolean;
   useWebGL: boolean;
   windowVisible?: boolean;
   playAudio?: boolean;
@@ -69,6 +71,7 @@ export default function LivePlayer({
   preferredLiveMode,
   showStillWithoutActivity = true,
   alwaysShowCameraName = false,
+  captioned = false,
   useWebGL = false,
   windowVisible = true,
   playAudio = false,
@@ -406,10 +409,25 @@ export default function LivePlayer({
           ((showStillWithoutActivity && !liveReady) || liveReady)
           ? "shadow-severity_alert outline-[3px] outline-severity_alert"
           : "outline-0 outline-background",
-        "transition-all duration-500",
+        "transition-all duration-500 focus-visible:ring-4 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
         className,
       )}
+      role={onClick ? "button" : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      aria-label={
+        onClick ? t("openCamera", { cameraName: cameraName }) : undefined
+      }
       onClick={onClick}
+      onKeyDown={(e) => {
+        if (
+          onClick &&
+          e.target === e.currentTarget &&
+          (e.key === "Enter" || e.key === " ")
+        ) {
+          e.preventDefault();
+          onClick();
+        }
+      }}
       onAuxClick={(e) => {
         if (e.button === 1) {
           window.open(`${baseUrl}#${cameraConfig.name}`, "_blank")?.focus();
@@ -498,6 +516,7 @@ export default function LivePlayer({
       <div
         className={cn(
           "absolute inset-0 w-full",
+          offline && inDashboard && "grayscale",
           showStillWithoutActivity &&
             !liveReady &&
             !isReEnabling &&
@@ -518,24 +537,13 @@ export default function LivePlayer({
 
       {offline && inDashboard && (
         <>
-          <div className="absolute inset-0 bg-black/50" />
-          <div className="absolute inset-0 left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center">
-            <div className="flex flex-col items-center justify-center gap-2 rounded-lg bg-background/50 p-3 text-center">
-              <div>{t("streamOffline.title")}</div>
-              <TbExclamationCircle className="size-6" />
-              {!isCompact && (
-                <p className="text-center text-sm">
-                  <Trans
-                    ns="components/player"
-                    values={{
-                      cameraName: cameraName,
-                    }}
-                  >
-                    streamOffline.desc
-                  </Trans>
-                </p>
-              )}
-            </div>
+          <div className="absolute inset-0 bg-black/60" />
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-3 text-center font-medium text-white">
+            <TbExclamationCircle
+              className={isCompact ? "size-6" : "size-9"}
+              aria-hidden
+            />
+            {t("streamOffline.title")}
           </div>
         </>
       )}
@@ -573,15 +581,16 @@ export default function LivePlayer({
       )}
 
       <div className="absolute right-2 top-2 flex items-center gap-3">
-        {(alwaysShowCameraName ||
-          (offline && showStillWithoutActivity) ||
-          !cameraEnabled) && (
-          <Chip
-            className={`z-0 flex items-start justify-between space-x-1 bg-gray-500 bg-gradient-to-br from-gray-400 to-gray-500 text-xs capitalize`}
-          >
-            {cameraName}
-          </Chip>
-        )}
+        {!captioned &&
+          (alwaysShowCameraName ||
+            (offline && showStillWithoutActivity) ||
+            !cameraEnabled) && (
+            <Chip
+              className={`z-0 flex items-start justify-between space-x-1 bg-gray-500 bg-gradient-to-br from-gray-400 to-gray-500 text-xs capitalize`}
+            >
+              {cameraName}
+            </Chip>
+          )}
         {autoLive &&
           !offline &&
           activeMotion &&
