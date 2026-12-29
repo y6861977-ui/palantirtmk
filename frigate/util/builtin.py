@@ -22,11 +22,15 @@ import numpy as np
 from ruamel.yaml import YAML
 
 from frigate.const import (
+    REGEX_CREDENTIAL_DICT_VALUE,
     REGEX_CREDENTIAL_QUERY_KEY,
     REGEX_CREDENTIAL_QUERY_PARAM,
+    REGEX_ENCODED_CREDENTIAL_QUERY_PARAM,
+    REGEX_ENCODED_URL_USERINFO,
     REGEX_MASKED_CREDENTIAL,
     REGEX_RTSP_CAMERA_USER_PASS,
     REGEX_URL_USERINFO,
+    REGEX_WSSE_PASSWORD,
     STREAM_TYPE_MAIN,
     STREAM_TYPE_SUB,
 )
@@ -129,6 +133,19 @@ def clean_camera_user_pass(line: str) -> str:
 
     line = re.sub(REGEX_URL_USERINFO, _mask_userinfo, line)
     return re.sub(REGEX_CREDENTIAL_QUERY_PARAM, r"\1*", line)
+
+
+def clean_log_secrets(text: str) -> str:
+    """Mask camera credentials in log output.
+
+    Covers what clean_camera_user_pass does, plus the forms that only show up in
+    logs: percent-encoded URLs, dumped dicts and ONVIF request bodies.
+    """
+    text = clean_camera_user_pass(text)
+    text = re.sub(REGEX_ENCODED_URL_USERINFO, r"\1*%3A*%40", text)
+    text = re.sub(REGEX_ENCODED_CREDENTIAL_QUERY_PARAM, r"\1*", text)
+    text = re.sub(REGEX_CREDENTIAL_DICT_VALUE, r"\1'*'", text)
+    return re.sub(REGEX_WSSE_PASSWORD, r"\1*", text)
 
 
 def scope_stats_for_non_admin(
@@ -347,6 +364,8 @@ def update_yaml_file_bulk(file_path: str, updates: dict[str, Any]):
         )
         return
 
+    changed = False
+
     # Apply all updates
     for key_path_str, new_value in updates.items():
         key_path = split_config_key_path(key_path_str)
@@ -357,7 +376,17 @@ def update_yaml_file_bulk(file_path: str, updates: dict[str, Any]):
                 key_path.pop(i - 1)
             except ValueError:
                 pass
+
+        # nothing to clear, and update_yaml would create the missing parents
+        if new_value == "" and not _yaml_path_exists(data, key_path):
+            continue
+
         data = update_yaml(data, key_path, new_value)
+        changed = True
+
+    # dumping reformats the file, so leave it alone when nothing was applied
+    if not changed:
+        return
 
     try:
         with open(file_path, "w") as f:
@@ -383,6 +412,24 @@ def clear_orphaned_comments(collection, parent, parent_key) -> None:
     collection.ca.comment = None
     if parent is not None and hasattr(parent, "ca"):
         parent.ca.items.pop(parent_key, None)
+
+
+def _yaml_path_exists(data, key_path) -> bool:
+    """Whether every segment of an update_yaml key path is in the document."""
+    node = data
+    for key in key_path:
+        if isinstance(key, tuple):
+            if not isinstance(node, dict) or key[0] not in node:
+                return False
+            sequence = node[key[0]]
+            if not isinstance(sequence, list) or len(sequence) <= key[1]:
+                return False
+            node = sequence[key[1]]
+        else:
+            if not isinstance(node, dict) or key not in node:
+                return False
+            node = node[key]
+    return True
 
 
 def update_yaml(data, key_path, new_value):

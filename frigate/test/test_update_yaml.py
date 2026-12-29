@@ -199,6 +199,54 @@ class TestUpdateYaml(unittest.TestCase):
         assert data["cameras"] == {}
         assert data["version"] == "0.18-0"
 
+    def test_clearing_missing_keys_leaves_the_file_untouched(self):
+        """Clearing absent keys must not raise, add sections or reformat."""
+        # list indentation and quotes that a dump would rewrite
+        text = (
+            "cameras:\n"
+            "  cam1:\n"
+            "    detect:\n"
+            "      fps: 4\n"
+            "    zones: {}\n"
+            "    review:\n"
+            "    objects:\n"
+            "      track:\n"
+            "      - 'person'\n"
+        )
+        for path in (
+            "cameras.cam1.detect.max_disappeared",
+            "cameras.cam1.snapshots.enabled",
+            "cameras.cam1.review.alerts.labels",
+            "cameras.cam1.objects.track.3",
+            "cameras.cam1.detect.fps.more",
+            "cameras.cam2.detect.enabled",
+            "mqtt.host",
+        ):
+            with self.subTest(path=path):
+                self._write(text)
+                update_yaml_file_bulk(self.config_path, {path: ""})
+                assert self._read() == text
+
+    def test_clearing_missing_key_keeps_the_other_updates(self):
+        """A clear with nothing to do does not stop the rest of the save."""
+        self._write("cameras:\n  cam1:\n    detect:\n      fps: 4\n")
+        update_yaml_file_bulk(
+            self.config_path,
+            {
+                "cameras.cam1.snapshots.enabled": "",
+                "cameras.cam1.detect.fps": 5,
+            },
+        )
+        assert self._load() == {"cameras": {"cam1": {"detect": {"fps": 5}}}}
+
+    def test_value_through_a_scalar_path_still_raises(self):
+        """A real value whose path crosses a scalar is a caller error."""
+        text = "cameras:\n  cam1:\n    detect:\n      fps: 4\n"
+        self._write(text)
+        with self.assertRaises(TypeError):
+            update_yaml_file_bulk(self.config_path, {"cameras.cam1.detect.fps.more": 5})
+        assert self._read() == text
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

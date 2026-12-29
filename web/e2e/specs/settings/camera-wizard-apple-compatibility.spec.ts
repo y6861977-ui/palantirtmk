@@ -68,8 +68,8 @@ async function mockFfprobe(
   codecByUri: Record<string, string | null>,
 ) {
   await page.route("**/api/ffprobe**", (route) => {
-    const paths = new URL(route.request().url()).searchParams.get("paths");
-    const match = Object.keys(codecByUri).find((uri) => paths?.includes(uri));
+    const { paths } = route.request().postDataJSON();
+    const match = Object.keys(codecByUri).find((uri) => paths.includes(uri));
     const codec = match ? codecByUri[match] : null;
     return route.fulfill({
       json: codec

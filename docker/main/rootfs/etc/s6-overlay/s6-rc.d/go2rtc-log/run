@@ -1,6 +1,11 @@
 #!/command/with-contenv bash
 # shellcheck shell=bash
 
+# go2rtc puts whole source URLs, camera password included, in its errors, so mask
+# them before the lines reach the log file and the container output. The filter
+# ends when go2rtc closes the pipe, and the logger ends after it.
+exec < <(exec sed -u -E -f /usr/local/go2rtc/mask_secrets.sed)
+
 if [[ "$(id -u)" -eq 0 ]]; then
     # logutil-service drops to nobody and applies S6_LOGGING_SCRIPT
     exec logutil-service /dev/shm/logs/go2rtc

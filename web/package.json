@@ -7,7 +7,7 @@
     "dev": "vite --host",
     "postinstall": "patch-package",
     "build": "tsc && vite build --base=/BASE_PATH/",
-    "lint": "eslint . && npm run e2e:lint",
+    "lint": "eslint . && npm run i18n:check-ru && npm run e2e:lint",
     "e2e:lint": "node e2e/scripts/lint-specs.mjs",
     "lint:fix": "eslint --fix .",
     "preview": "vite preview",
@@ -18,7 +18,8 @@
     "e2e:headed": "playwright test --config e2e/playwright.config.ts --headed",
     "i18n:extract": "i18next-cli extract",
     "i18n:extract:ci": "i18next-cli extract --ci",
-    "i18n:status": "i18next-cli status"
+    "i18n:status": "i18next-cli status",
+    "i18n:check-ru": "node scripts/check-ru-locale.mjs"
   },
   "dependencies": {
     "@cycjimmy/jsmpeg-player": "^7.0.0",
