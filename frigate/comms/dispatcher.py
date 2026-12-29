@@ -525,6 +525,15 @@ class Dispatcher:
         for comm in self.comms:
             comm.stop()
 
+    @staticmethod
+    def _in_replay_order(features: dict[str, bool]) -> list[tuple[str, bool]]:
+        """Order one camera's overrides so that motion comes after detect.
+
+        Motion can only be turned off while detect is off, so the detect
+        override has to be in place before the motion override is judged.
+        """
+        return sorted(features.items(), key=lambda item: item[0] == "motion")
+
     def apply_runtime_state(self) -> dict[str, dict[str, bool]]:
         """Replay persisted runtime overrides through the camera settings handlers.
 
@@ -547,7 +556,7 @@ class Dispatcher:
             if camera_name not in self.config.cameras:
                 continue
 
-            for topic, value in features.items():
+            for topic, value in self._in_replay_order(features):
                 handler = self._camera_settings_handlers.get(topic)
 
                 if handler is None:
@@ -577,6 +586,11 @@ class Dispatcher:
         broadcasts are not dropped by ZMQ PUB/SUB.
         """
         for camera_name, features in self.apply_runtime_state().items():
+            # reapply_runtime_state_to_config() already turned detect and with
+            # it motion on, so the detect handler saw no change to announce
+            if features.get("detect") and "motion" not in features:
+                self._publish_motion_settings(camera_name)
+
             for topic, value in features.items():
                 logger.info(
                     "Restored runtime state: %s.%s=%s",
@@ -620,8 +634,9 @@ class Dispatcher:
         config, the worker processes still hold the live toggle values and the
         overrides are already on disk, so only the in-process config object is
         out of date. Unlike apply_runtime_state (used at startup, where workers
-        must be told), this makes no ZMQ, MQTT, or disk writes, it just corrects
-        the config the API and dispatcher read.
+        must be told), this makes no ZMQ or MQTT writes, it just corrects the
+        config the API and dispatcher read. The one disk write drops a stored
+        "motion off" that detect being on has made invalid.
 
         The field mutations and gates mirror the _on_*_command handlers; keep
         the two in sync if a tracked toggle is added or its gate changes.
@@ -634,7 +649,7 @@ class Dispatcher:
             if camera is None:
                 continue
 
-            for topic, value in features.items():
+            for topic, value in self._in_replay_order(features):
                 if topic == "enabled":
                     if value and not camera.enabled_in_config:
                         continue
@@ -644,6 +659,18 @@ class Dispatcher:
                     # detection requires motion, mirror the handler coupling
                     if value and not camera.motion.enabled:
                         camera.motion.enabled = True
+                elif topic == "motion":
+                    if not value and camera.detect.enabled:
+                        # detect was turned on in the config after motion was
+                        # turned off by hand. Detection requires motion, so
+                        # motion comes back on, and the override must not
+                        # return the next time detect is turned off
+                        camera.motion.enabled = True
+                        self._runtime_state.clear_for_yaml_keys(
+                            [f"cameras.{camera_name}.motion.enabled"]
+                        )
+                        continue
+                    camera.motion.enabled = value
                 elif topic == "snapshots":
                     camera.snapshots.enabled = value
                 elif topic == "recordings":
@@ -654,6 +681,35 @@ class Dispatcher:
                     if value and not camera.audio.enabled_in_config:
                         continue
                     camera.audio.enabled = value
+
+    def publish_motion_changes(self, previous: dict[str, bool]) -> None:
+        """Tell the workers about motion switches that a config swap changed.
+
+        A save announces only the section it names, but motion can also change
+        through another one: turning detect on in the config turns motion on.
+
+        Args:
+            previous: Whether motion was enabled before the swap, by camera.
+        """
+        for camera_name, camera in self.config.cameras.items():
+            if previous.get(camera_name, camera.motion.enabled) != (
+                camera.motion.enabled
+            ):
+                self._publish_motion_settings(camera_name)
+
+    def _publish_motion_settings(self, camera_name: str) -> None:
+        """Send a camera's motion settings to the workers and its switch state."""
+        motion_settings = self.config.cameras[camera_name].motion
+
+        self.config_updater.publish_update(
+            CameraConfigUpdateTopic(CameraConfigUpdateEnum.motion, camera_name),
+            motion_settings,
+        )
+        self.publish(
+            f"{camera_name}/motion/state",
+            "ON" if motion_settings.enabled else "OFF",
+            retain=True,
+        )
 
     def _on_detect_command(self, camera_name: str, payload: str) -> None:
         """Callback for detect topic."""
@@ -670,13 +726,8 @@ class Dispatcher:
                         f"Turning on motion for {camera_name} due to detection being enabled."
                     )
                     motion_settings.enabled = True
-                    self.config_updater.publish_update(
-                        CameraConfigUpdateTopic(
-                            CameraConfigUpdateEnum.motion, camera_name
-                        ),
-                        motion_settings,
-                    )
-                    self.publish(f"{camera_name}/motion/state", payload, retain=True)
+                    self._runtime_state.set(camera_name, "motion", True)
+                    self._publish_motion_settings(camera_name)
         elif payload == "OFF":
             if detect_settings.enabled:
                 logger.info(f"Turning off detection for {camera_name}")
@@ -738,6 +789,7 @@ class Dispatcher:
             CameraConfigUpdateTopic(CameraConfigUpdateEnum.motion, camera_name),
             motion_settings,
         )
+        self._runtime_state.set(camera_name, "motion", motion_settings.enabled)
         self.publish(f"{camera_name}/motion/state", payload, retain=True)
 
     def _on_motion_improve_contrast_command(
