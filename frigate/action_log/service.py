@@ -211,11 +211,14 @@ class _Outage:
         if self.lost:
             details["lost_from_ms"] = self.lost_from_ms
             details["lost_to_ms"] = self.lost_to_ms
-            details["lost_groups"] = len(self.lost_by)
             details["lost_by"] = [
                 [*key, count]
                 for key, count in self.lost_by.most_common(_LOST_GROUPS_IN_DETAILS)
             ]
+            # say so when the list above does not hold all of them
+            details["lost_by_is_complete"] = self.lost == sum(
+                count for *_, count in details["lost_by"]
+            )
         if self.refused:
             details["refused"] = dict(self.refused.most_common(30))
         return details

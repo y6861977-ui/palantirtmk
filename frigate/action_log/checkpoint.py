@@ -20,6 +20,7 @@ from hashlib import sha256
 from typing import Any
 
 from frigate.const import BASE_DIR
+from frigate.util.ownership import get_runtime_ids
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +139,7 @@ class CheckpointFile:
                 self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600
             )
             try:
+                self._own(fd)
                 end = _SLOT_OFFSETS[-1] + _SLOT_BYTES
                 if os.fstat(fd).st_size < end:
                     # take all the space at once, while there is some
@@ -155,3 +157,17 @@ class CheckpointFile:
             return False
         self._turn = turn
         return True
+
+    def _own(self, fd: int) -> None:
+        """Let the user the services run as read it after a start as root."""
+        ids = get_runtime_ids()
+        if ids is None:
+            return
+        stat = os.fstat(fd)
+        if (stat.st_uid, stat.st_gid) == ids:
+            return
+        try:
+            os.fchown(fd, *ids)
+        except OSError as err:
+            # some network shares do not know owners
+            logger.warning("Unable to set ownership of %s: %s", self.path, err)

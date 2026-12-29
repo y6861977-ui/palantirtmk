@@ -769,15 +769,17 @@ class TestOwnership(ServiceTestCase):
     def test_folder_belongs_to_the_runtime_user_after_a_root_start(self) -> None:
         outside = Path(self.root, "outside")
         outside.write_text("root only")
-        with mock.patch.object(
-            service_module, "get_runtime_ids", return_value=(1234, 1235)
+        ids = mock.Mock(return_value=(1234, 1235))
+        with (
+            mock.patch.object(service_module, "get_runtime_ids", ids),
+            mock.patch("frigate.action_log.checkpoint.get_runtime_ids", ids),
         ):
             log = self.make()
             log.append(strict())
             os.symlink(outside, os.path.join(os.path.dirname(self.db_path), "link"))
             log._keep_reserve()
         folder = Path(self.db_path).parent
-        for path in (folder, *folder.iterdir()):
+        for path in (Path(self.head_path), folder, *folder.iterdir()):
             stat = path.lstat()
             self.assertEqual((stat.st_uid, stat.st_gid), (1234, 1235), path)
         # a planted link does not hand over other files
