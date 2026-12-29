@@ -10,6 +10,7 @@ from typing import Any, cast
 
 from peewee import SQL, Case, fn
 
+from frigate import notices
 from frigate.config import FrigateConfig
 from frigate.config.camera.updater import (
     CameraConfigUpdateEnum,
@@ -44,6 +45,7 @@ class StorageMaintainer(threading.Thread):
 
         # read by stats; true while maintenance has to delete retained recordings
         self.retention_unmet = False
+        self._notices_checked = False
         self.config_subscriber = CameraConfigUpdateSubscriber(
             self.config,
             self.config.cameras,
@@ -229,16 +231,70 @@ class StorageMaintainer(threading.Thread):
 
         return usages
 
-    def check_storage_needs_cleanup(self) -> bool:
+    def check_storage_needs_cleanup(self, free_mb: float | None = None) -> bool:
         """Return if storage needs cleanup."""
         # currently runs cleanup if less than 1 hour of space is left
         # disk_usage should not spin up disks
         hourly_bandwidth = self.expected_hourly_bandwidth()
-        remaining_storage = round(shutil.disk_usage(RECORD_DIR).free / pow(2, 20), 1)
+
+        if free_mb is None:
+            free_mb = round(shutil.disk_usage(RECORD_DIR).free / pow(2, 20), 1)
+
         logger.debug(
-            f"Storage cleanup check: {hourly_bandwidth} hourly with remaining storage: {remaining_storage}."
+            f"Storage cleanup check: {hourly_bandwidth} hourly with remaining storage: {free_mb}."
         )
-        return remaining_storage < float(hourly_bandwidth)
+        return free_mb < float(hourly_bandwidth)
+
+    def configured_retention_days(self) -> float:
+        """The longest continuous-retention setting among recording cameras."""
+        days = [
+            camera.record.continuous.days
+            for camera in self.config.cameras.values()
+            if camera.record.enabled
+        ]
+        return max(days, default=self.config.record.continuous.days)
+
+    def _update_storage_notices(self, free_mb: float, hourly_bandwidth: float) -> None:
+        """Raise or resolve the disk space and retention fit warnings.
+
+        The first tick resolves rows a previous run left behind, so a fixed
+        disk goes quiet without waiting for the condition to repeat.
+        """
+        if not self._notices_checked:
+            notices.resolve_kind("storage_space_low")
+            notices.resolve_kind("storage_retention_short")
+            self._notices_checked = True
+
+        if hourly_bandwidth <= 0:
+            # no rate sample yet, so hours and days of headroom are unknown
+            return
+
+        hours_free = free_mb / hourly_bandwidth
+
+        if hours_free < 1:
+            notices.raise_notice(
+                "storage_space_low",
+                params={
+                    "hours": round(max(hours_free, 0.1), 1),
+                    "free": round(free_mb),
+                },
+            )
+        else:
+            notices.resolve_notice("storage_space_low")
+
+        days_free = hours_free / 24
+        days_configured = self.configured_retention_days()
+
+        if days_free < days_configured:
+            notices.raise_notice(
+                "storage_retention_short",
+                params={
+                    "days": round(days_free, 1),
+                    "configured": days_configured,
+                },
+            )
+        else:
+            notices.resolve_notice("storage_retention_short")
 
     def reduce_storage_consumption(self) -> None:
         """Remove oldest hour of recordings."""
@@ -273,6 +329,11 @@ class StorageMaintainer(threading.Thread):
             except FileNotFoundError:
                 # this file was not found so we must assume no space was cleaned up
                 pass
+            except OSError as e:
+                # a read-only or failing disk must not kill the maintainer
+                # thread; without it nothing would ever be cleaned up again
+                logger.error(f"Unable to delete recording {recording.path}: {e}")
+                break
 
         if deleted_segments_size < hourly_bandwidth:
             logger.error(
@@ -362,7 +423,17 @@ class StorageMaintainer(threading.Thread):
             self.calculate_camera_bandwidth()
             logger.debug(f"Default camera bandwidths: {self.camera_storage_stats}.")
 
-        if self.check_storage_needs_cleanup():
+        hourly_bandwidth = self.expected_hourly_bandwidth()
+
+        try:
+            free_mb = round(shutil.disk_usage(RECORD_DIR).free / pow(2, 20), 1)
+        except (FileNotFoundError, OSError):
+            # without the recordings directory there is nothing to write to
+            free_mb = 0.0
+
+        self._update_storage_notices(free_mb, hourly_bandwidth)
+
+        if self.check_storage_needs_cleanup(free_mb):
             logger.info(
                 "Less than 1 hour of recording space left, running storage maintenance..."
             )

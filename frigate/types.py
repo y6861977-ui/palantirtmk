@@ -1,4 +1,4 @@
-from enum import Enum
+from enum import Enum, IntEnum
 from typing import TYPE_CHECKING, TypedDict
 
 from frigate.camera import CameraMetrics
@@ -18,6 +18,20 @@ class StatsTrackingTypes(TypedDict):
     last_updated: int
     processes: dict[str, int]
     storage_maintainer: "StorageMaintainer | None"
+
+
+class RecordingErrorReason(IntEnum):
+    """Why a camera's recordings are not reaching the archive disk.
+
+    Stored as an int in shared camera metrics; the name is the i18n key
+    suffix for the reason shown in the notice.
+    """
+
+    none = 0
+    disk_full = 1
+    disk_read_only = 2
+    disk_missing = 3
+    other = 4
 
 
 class ModelStatusTypesEnum(str, Enum):

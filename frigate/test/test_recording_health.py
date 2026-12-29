@@ -1,0 +1,178 @@
+"""Tests for per-camera recording failure state and its stats mapping."""
+
+import errno
+import unittest
+from collections import defaultdict
+from unittest.mock import MagicMock, patch
+
+from frigate.record.maintainer import RecordingMaintainer
+from frigate.stats.util import recording_health
+from frigate.types import RecordingErrorReason
+
+
+def _build_maintainer() -> RecordingMaintainer:
+    """Build a maintainer without the IPC scaffolding."""
+    maintainer = RecordingMaintainer.__new__(RecordingMaintainer)
+    maintainer.camera_metrics = {}
+    maintainer.record_dir_device = None
+    maintainer.recording_errors = {}
+    maintainer.end_time_cache = {}
+    maintainer.object_recordings_info = defaultdict(list)
+    maintainer.audio_recordings_info = defaultdict(list)
+    return maintainer
+
+
+def _metrics(code: int = 0, since: float = 0) -> MagicMock:
+    metrics = MagicMock()
+    metrics.record_error.value = code
+    metrics.record_error_since.value = since
+    return metrics
+
+
+class TestClassifyRecordingError(unittest.TestCase):
+    def setUp(self):
+        self.maintainer = _build_maintainer()
+        self.stat_patch = patch("frigate.record.maintainer.os.stat")
+        self.stat = self.stat_patch.start()
+        self.addCleanup(self.stat_patch.stop)
+        self.stat.return_value.st_dev = 100
+        self.ismount_patch = patch(
+            "frigate.record.maintainer.os.path.ismount", return_value=False
+        )
+        self.ismount_patch.start()
+        self.addCleanup(self.ismount_patch.stop)
+
+    def test_learns_the_device_and_then_detects_a_change(self):
+        self.assertEqual(
+            self.maintainer._classify_recording_error(None, b""),
+            RecordingErrorReason.other,
+        )
+        # same device: no disk_missing verdict
+        self.assertEqual(
+            self.maintainer._classify_recording_error(None, b"unknown failure"),
+            RecordingErrorReason.other,
+        )
+
+        self.stat.return_value.st_dev = 200
+
+        self.assertEqual(
+            self.maintainer._classify_recording_error(None, b""),
+            RecordingErrorReason.disk_missing,
+        )
+
+    def test_a_mount_that_appears_later_is_adopted_not_flagged(self):
+        with patch(
+            "frigate.record.maintainer.os.path.ismount", return_value=True
+        ):
+            self.assertFalse(self.maintainer._recording_device_changed())
+            self.stat.return_value.st_dev = 200
+            # the disk attached after startup: adopt it as the new baseline
+            self.assertFalse(self.maintainer._recording_device_changed())
+            self.assertEqual(self.maintainer.record_dir_device, 200)
+
+    def test_errno_mapping(self):
+        for err, reason in (
+            (errno.ENOSPC, RecordingErrorReason.disk_full),
+            (errno.EROFS, RecordingErrorReason.disk_read_only),
+            (errno.ENOENT, RecordingErrorReason.disk_missing),
+            (errno.EIO, RecordingErrorReason.other),
+        ):
+            with self.subTest(err=err):
+                self.assertEqual(
+                    self.maintainer._classify_recording_error(
+                        OSError(err, "msg"), None
+                    ),
+                    reason,
+                )
+
+    def test_stderr_mapping(self):
+        self.assertEqual(
+            self.maintainer._classify_recording_error(
+                None, b"Could not write header: No space left on device"
+            ),
+            RecordingErrorReason.disk_full,
+        )
+        self.assertEqual(
+            self.maintainer._classify_recording_error(
+                None, b"Error opening output files: Read-only file system"
+            ),
+            RecordingErrorReason.disk_read_only,
+        )
+        self.assertEqual(
+            self.maintainer._classify_recording_error(
+                None, b"/media/frigate/recordings: No such file or directory"
+            ),
+            RecordingErrorReason.disk_missing,
+        )
+
+
+class TestRecordingErrorState(unittest.TestCase):
+    def setUp(self):
+        self.raise_patch = patch("frigate.record.maintainer.raise_notice")
+        self.resolve_patch = patch("frigate.record.maintainer.resolve_notice")
+        self.raise_notice = self.raise_patch.start()
+        self.resolve_notice = self.resolve_patch.start()
+        self.addCleanup(self.raise_patch.stop)
+        self.addCleanup(self.resolve_patch.stop)
+
+    def test_error_raises_the_notice_once_per_transition(self):
+        maintainer = _build_maintainer()
+        maintainer.camera_metrics = {"cam": _metrics()}
+
+        maintainer._set_recording_error("cam", RecordingErrorReason.disk_full)
+        maintainer._set_recording_error("cam", RecordingErrorReason.disk_full)
+
+        self.raise_notice.assert_called_once_with(
+            "recording_failed", scope="cam", params={"reason": "disk_full"}
+        )
+        self.assertEqual(
+            maintainer.camera_metrics["cam"].record_error.value,
+            int(RecordingErrorReason.disk_full),
+        )
+        self.assertGreater(maintainer.camera_metrics["cam"].record_error_since.value, 0)
+
+    def test_a_new_reason_raises_again(self):
+        maintainer = _build_maintainer()
+
+        maintainer._set_recording_error("cam", RecordingErrorReason.disk_full)
+        maintainer._set_recording_error("cam", RecordingErrorReason.disk_read_only)
+
+        self.assertEqual(self.raise_notice.call_count, 2)
+        self.assertEqual(
+            maintainer.recording_errors["cam"], RecordingErrorReason.disk_read_only
+        )
+
+    def test_recovery_resolves_the_notice(self):
+        maintainer = _build_maintainer()
+        maintainer.camera_metrics = {"cam": _metrics()}
+
+        maintainer._set_recording_error("cam", RecordingErrorReason.disk_full)
+        maintainer._clear_recording_error("cam")
+        maintainer._clear_recording_error("cam")
+
+        self.resolve_notice.assert_called_once_with("recording_failed", "cam")
+        self.assertEqual(maintainer.camera_metrics["cam"].record_error.value, 0)
+        self.assertNotIn("cam", maintainer.recording_errors)
+
+
+class TestRecordingHealthStats(unittest.TestCase):
+    def test_healthy_camera(self):
+        self.assertEqual(recording_health(_metrics()), {"status": "recording"})
+
+    def test_error_carries_reason_and_since(self):
+        since = 1798572915.33
+        health = recording_health(
+            _metrics(int(RecordingErrorReason.disk_read_only), since)
+        )
+        self.assertEqual(
+            health,
+            {"status": "error", "reason": "disk_read_only", "since": since},
+        )
+
+    def test_unknown_code_maps_to_other(self):
+        health = recording_health(_metrics(99, 1.0))
+        self.assertEqual(health["reason"], "other")
+
+
+if __name__ == "__main__":
+    unittest.main()

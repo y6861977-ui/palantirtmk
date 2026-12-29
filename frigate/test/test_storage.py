@@ -4,7 +4,7 @@ import logging
 import os
 import tempfile
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from peewee import DoesNotExist, SqliteDatabase
 from peewee_migrate import Router
@@ -594,6 +594,167 @@ class TestHttp(unittest.TestCase):
             storage._maintain_once()
 
         self.assertFalse(storage.retention_unmet)
+
+
+class TestStorageNotices(unittest.TestCase):
+    def setUp(self):
+        # setup clean database for each test run
+        migrate_db = SqliteDatabase(TEST_DB, pragmas=TEST_DB_PRAGMAS)
+        del logging.getLogger("peewee_migrate").handlers[:]
+        router = Router(migrate_db)
+        router.run()
+        migrate_db.close()
+        self.db = SqliteQueueDatabase(TEST_DB, pragmas=TEST_DB_PRAGMAS)
+        models = [Event, Recordings]
+        self.db.bind(models)
+        self.test_dir = tempfile.mkdtemp()
+
+        # the maintainers are never stopped, so a real subscriber leaks a zmq
+        # context whose garbage collection can hang a later test in term()
+        subscriber_patch = patch("frigate.storage.CameraConfigUpdateSubscriber")
+        subscriber_patch.start()
+        self.addCleanup(subscriber_patch.stop)
+
+        raise_patch = patch("frigate.storage.notices.raise_notice")
+        resolve_patch = patch("frigate.storage.notices.resolve_notice")
+        resolve_kind_patch = patch("frigate.storage.notices.resolve_kind")
+        self.raise_notice = raise_patch.start()
+        self.resolve_notice = resolve_patch.start()
+        self.resolve_kind = resolve_kind_patch.start()
+        self.addCleanup(raise_patch.stop)
+        self.addCleanup(resolve_patch.stop)
+        self.addCleanup(resolve_kind_patch.stop)
+
+        self.config = FrigateConfig(
+            **{
+                "mqtt": {"host": "mqtt"},
+                "record": {"continuous": {"days": 7}},
+                "cameras": {
+                    "front_door": {
+                        "ffmpeg": {
+                            "inputs": [
+                                {
+                                    "path": "rtsp://10.0.0.1:554/video",
+                                    "roles": ["detect", "record"],
+                                }
+                            ]
+                        },
+                        "detect": {"height": 1080, "width": 1920, "fps": 5},
+                        "record": {"enabled": True},
+                    }
+                },
+            }
+        )
+        self.storage = StorageMaintainer(self.config, MagicMock())
+
+    def tearDown(self):
+        if not self.db.is_closed():
+            self.db.close()
+
+        try:
+            for file in TEST_DB_CLEANUPS:
+                os.remove(file)
+        except OSError:
+            pass
+
+    def test_first_tick_clears_rows_a_previous_run_left(self):
+        self.storage._update_storage_notices(100000, 100)
+
+        self.resolve_kind.assert_any_call("storage_space_low")
+        self.resolve_kind.assert_any_call("storage_retention_short")
+        self.raise_notice.assert_not_called()
+
+    def test_less_than_an_hour_free_raises_space_low(self):
+        self.storage._update_storage_notices(50, 100)
+
+        self.raise_notice.assert_any_call(
+            "storage_space_low", params={"hours": 0.5, "free": 50}
+        )
+
+    def test_fewer_days_than_configured_raises_retention_short(self):
+        # 100 MB/hr is 2400 MB/day, so 10000 MB fits about 4.2 days
+        self.storage._update_storage_notices(10000, 100)
+
+        self.raise_notice.assert_any_call(
+            "storage_retention_short", params={"days": 4.2, "configured": 7}
+        )
+
+    def test_plenty_of_space_resolves_both_notices(self):
+        self.storage._update_storage_notices(50, 100)
+        self.raise_notice.reset_mock()
+        self.storage._update_storage_notices(100000, 100)
+
+        self.resolve_notice.assert_any_call("storage_space_low")
+        self.resolve_notice.assert_any_call("storage_retention_short")
+        self.raise_notice.assert_not_called()
+
+    def test_no_bandwidth_sample_raises_nothing(self):
+        self.storage._update_storage_notices(1, 0)
+
+        self.raise_notice.assert_not_called()
+
+    def test_configured_days_come_from_the_recording_cameras(self):
+        config = FrigateConfig(
+            **{
+                "mqtt": {"host": "mqtt"},
+                "record": {"continuous": {"days": 3}},
+                "cameras": {
+                    "front_door": {
+                        "ffmpeg": {
+                            "inputs": [
+                                {
+                                    "path": "rtsp://10.0.0.1:554/video",
+                                    "roles": ["detect", "record"],
+                                }
+                            ]
+                        },
+                        "detect": {"height": 1080, "width": 1920, "fps": 5},
+                        "record": {
+                            "enabled": True,
+                            "continuous": {"days": 30},
+                        },
+                    }
+                },
+            }
+        )
+        storage = StorageMaintainer(config, MagicMock())
+
+        self.assertEqual(storage.configured_retention_days(), 30)
+
+    def test_read_only_delete_error_does_not_escape_cleanup(self):
+        """A disk that refuses deletions must not kill the maintainer thread."""
+        time_keep = datetime.datetime.now().timestamp()
+        _insert_mock_recording(
+            "1234567.frontdoor",
+            os.path.join(self.test_dir, "ro.tmp"),
+            time_keep,
+            time_keep + 10,
+        )
+
+        with (
+            patch.object(self.storage, "expected_hourly_bandwidth", return_value=100.0),
+            patch(
+                "frigate.storage.clear_and_unlink",
+                side_effect=OSError(30, "Read-only file system"),
+            ),
+        ):
+            self.storage.reduce_storage_consumption()
+
+        self.assertTrue(self.storage.retention_unmet)
+
+    def test_repeat_uses_the_latest_values(self):
+        self.storage._update_storage_notices(10, 100)
+        self.storage._update_storage_notices(5, 100)
+
+        space_low = [
+            c
+            for c in self.raise_notice.call_args_list
+            if c.args[0] == "storage_space_low"
+        ]
+        self.assertEqual(
+            space_low[-1],
+            call("storage_space_low", params={"hours": 0.1, "free": 5}),
+        )
 
 
 def _insert_mock_event(

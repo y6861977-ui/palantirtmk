@@ -58,7 +58,16 @@
         "failed_login_one": "Failed login attempt for {{user}}",
         "failed_login_other": "Failed login attempts for {{user}}",
         "update_available": "Frigate {{version}} is available",
-        "analytics_prompt": "Consider sharing anonymous usage statistics to help the developers improve Frigate"
+        "analytics_prompt": "Consider sharing anonymous usage statistics to help the developers improve Frigate",
+        "storage_space_low": "Less than {{hours}} hours of recording space left ({{free}} MB free). The oldest video is being deleted early to keep recording; add disk space or shorten the retention days",
+        "storage_retention_short": "At the current recording rate the disk holds about {{days}} days of video, fewer than the {{configured}} days configured. The oldest video will be deleted before its retention runs out",
+        "recording_failed": "Recordings are not being saved: {{reason}}. Video is being lost until this is fixed"
+      },
+      "reasons": {
+        "disk_full": "the disk is full",
+        "disk_read_only": "the disk is read-only",
+        "disk_missing": "the recordings disk is not the one mounted, so video is landing on the system disk",
+        "other": "a storage error"
       },
       "streamPrefix": "Stream {{index}}: {{message}}",
       "streamPrefixRestream": "Stream {{index}} (via go2rtc): {{message}}",

@@ -80,6 +80,28 @@ _KINDS = (
         link="/settings?page=cameraFfmpeg&camera={camera}",
     ),
     NoticeKind("shm_too_low", NoticeSeverity.warning, "system", link="/system#storage"),
+    # less than an hour of recording space left; oldest video is being deleted
+    NoticeKind(
+        "storage_space_low",
+        NoticeSeverity.error,
+        "system",
+        link="/system#storage",
+    ),
+    # the disk holds fewer days than the configured retention
+    NoticeKind(
+        "storage_retention_short",
+        NoticeSeverity.warning,
+        "system",
+        link="/system#storage",
+    ),
+    # recordings of one camera are not reaching the archive disk
+    NoticeKind(
+        "recording_failed",
+        NoticeSeverity.error,
+        "camera",
+        link="/system#cameras",
+        counts_repeats=False,
+    ),
     NoticeKind(
         "object_processing_behind",
         NoticeSeverity.warning,

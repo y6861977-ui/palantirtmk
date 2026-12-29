@@ -43,6 +43,9 @@ def _build_chaining_maintainer(
 
     maintainer = RecordingMaintainer.__new__(RecordingMaintainer)
     maintainer.config = config
+    maintainer.camera_metrics = {}
+    maintainer.record_dir_device = None
+    maintainer.recording_errors = {}
     maintainer.end_time_cache = {}
     maintainer.object_recordings_info = defaultdict(list)
     maintainer.audio_recordings_info = defaultdict(list)

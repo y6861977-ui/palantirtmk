@@ -2,6 +2,7 @@
 
 import asyncio
 import datetime
+import errno
 import logging
 import os
 import random
@@ -41,8 +42,9 @@ from frigate.const import (
     SUB_CACHE_TAG,
 )
 from frigate.models import Recordings, ReviewSegment
-from frigate.notices import raise_notice
+from frigate.notices import raise_notice, resolve_notice
 from frigate.review.types import SeverityEnum
+from frigate.types import RecordingErrorReason
 from frigate.util.media import REMUX_FFMPEG_PATH, get_playback_index
 from frigate.util.ownership import chown_to_runtime
 from frigate.util.services import get_video_properties
@@ -171,7 +173,12 @@ class RecordingMaintainer(threading.Thread):
     # first event loop that contends it, and every cycle runs in a new loop
     probe_semaphore = asyncio.Semaphore(MAX_CONCURRENT_SEGMENT_PROBES)
 
-    def __init__(self, config: FrigateConfig, stop_event: MpEvent):
+    def __init__(
+        self,
+        config: FrigateConfig,
+        stop_event: MpEvent,
+        camera_metrics: Any | None = None,
+    ):
         super().__init__(name="recording_maintainer")
         self.config = config
 
@@ -186,6 +193,12 @@ class RecordingMaintainer(threading.Thread):
         self.recordings_publisher = RecordingsDataPublisher()
 
         self.stop_event = stop_event
+        self.camera_metrics = camera_metrics or {}
+        # device of the archive filesystem, learned on the first segment so a
+        # change later means recordings are landing somewhere else
+        self.record_dir_device: int | None = None
+        # camera -> why its recordings are not reaching the archive disk
+        self.recording_errors: dict[str, RecordingErrorReason] = {}
         self.object_recordings_info: dict[str, list] = defaultdict(list)
         self.audio_recordings_info: dict[str, list] = defaultdict(list)
         # cache_path -> (end_time, duration, has_audio, audio_rate,
@@ -210,6 +223,94 @@ class RecordingMaintainer(threading.Thread):
         # length of each (camera, stream_type)'s current run of segments
         # with almost no audio
         self.audio_dropout_seconds: dict[tuple[str, str], float] = {}
+
+    def _recording_device_changed(self) -> bool:
+        """Return whether RECORD_DIR now lives on a different filesystem.
+
+        The device is learned on the first call: if the archive disk later
+        disappears, RECORD_DIR turns into a directory on the system disk and
+        this returns True while recordings silently land in the wrong place.
+        A disk that appears after a startup without one is adopted instead:
+        its mount makes the path a mount point again, so it becomes the new
+        baseline rather than a false alarm.
+        """
+        try:
+            device = os.stat(RECORD_DIR).st_dev
+        except OSError:
+            return False
+
+        if getattr(self, "record_dir_device", None) is None:
+            self.record_dir_device = device
+            return False
+
+        if device == self.record_dir_device:
+            return False
+
+        if os.path.ismount(RECORD_DIR):
+            self.record_dir_device = device
+            return False
+
+        return True
+
+    def _classify_recording_error(
+        self, exc: BaseException | None, stderr: bytes | None
+    ) -> RecordingErrorReason:
+        """Map a failed segment move to the reason a user can act on."""
+        if self._recording_device_changed():
+            return RecordingErrorReason.disk_missing
+
+        if isinstance(exc, OSError):
+            if exc.errno == errno.ENOSPC:
+                return RecordingErrorReason.disk_full
+            if exc.errno == errno.EROFS:
+                return RecordingErrorReason.disk_read_only
+            if exc.errno == errno.ENOENT:
+                return RecordingErrorReason.disk_missing
+
+        text = (stderr or b"").decode(errors="replace")
+        if "No space left on device" in text:
+            return RecordingErrorReason.disk_full
+        if "Read-only file system" in text:
+            return RecordingErrorReason.disk_read_only
+        if "No such file or directory" in text:
+            return RecordingErrorReason.disk_missing
+        return RecordingErrorReason.other
+
+    def _set_recording_error(self, camera: str, reason: RecordingErrorReason) -> None:
+        """Mark a camera's recordings as failing and raise its notice once."""
+        metrics = getattr(self, "camera_metrics", None)
+        metrics = metrics.get(camera) if metrics else None
+
+        if metrics is not None and metrics.record_error.value != int(reason):
+            metrics.record_error.value = int(reason)
+            metrics.record_error_since.value = time.time()
+
+        errors = getattr(self, "recording_errors", None)
+        if errors is None:
+            errors = self.recording_errors = {}
+
+        if errors.get(camera) != reason:
+            errors[camera] = reason
+            raise_notice(
+                "recording_failed", scope=camera, params={"reason": reason.name}
+            )
+
+    def _clear_recording_error(self, camera: str) -> None:
+        """Mark a camera's recordings as healthy again and drop its notice."""
+        metrics = getattr(self, "camera_metrics", None)
+        metrics = metrics.get(camera) if metrics else None
+
+        if metrics is not None and metrics.record_error.value != 0:
+            metrics.record_error.value = 0
+            metrics.record_error_since.value = 0
+
+        errors = getattr(self, "recording_errors", None)
+        if errors is None:
+            errors = self.recording_errors = {}
+
+        if camera in errors:
+            del errors[camera]
+            resolve_notice("recording_failed", camera)
 
     def _get_last_segment_end(self, camera: str, stream_type: str) -> float | None:
         """Return the last known capture end time for a camera stream.
@@ -1059,8 +1160,12 @@ class RecordingMaintainer(threading.Thread):
 
                 if p.returncode != 0:
                     logger.error(f"Unable to convert {cache_path} to {file_path}")
-                    if p.stderr:
-                        logger.error((await p.stderr.read()).decode("ascii"))
+                    stderr = await p.stderr.read() if p.stderr else b""
+                    if stderr:
+                        logger.error(stderr.decode("ascii", errors="replace"))
+                    self._set_recording_error(
+                        camera, self._classify_recording_error(None, stderr)
+                    )
                     Path(file_path).unlink(missing_ok=True)
                     return None
                 else:
@@ -1069,6 +1174,14 @@ class RecordingMaintainer(threading.Thread):
                     )
 
                 chown_to_runtime(file_path)
+                if self._recording_device_changed():
+                    # the move succeeded but not onto the archive disk, so
+                    # recordings are landing on the system disk
+                    self._set_recording_error(
+                        camera, RecordingErrorReason.disk_missing
+                    )
+                else:
+                    self._clear_recording_error(camera)
 
                 try:
                     # get the segment size of the cache file
@@ -1107,8 +1220,17 @@ class RecordingMaintainer(threading.Thread):
                     Recordings.keyframes.name: keyframes,
                     Recordings.audio_duration.name: audio_duration,
                 }
-        except Exception:
+        except Exception as e:
             logger.exception(f"Unable to store recording segment {cache_path}")
+            self._set_recording_error(camera, self._classify_recording_error(e, None))
+
+        else:
+            # the segment is already stored, so recording is healthy unless
+            # it is landing on the wrong disk
+            if self._recording_device_changed():
+                self._set_recording_error(camera, RecordingErrorReason.disk_missing)
+            else:
+                self._clear_recording_error(camera)
 
         self.drop_segment(cache_path)
         return None

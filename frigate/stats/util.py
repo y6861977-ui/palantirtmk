@@ -11,12 +11,13 @@ from typing import TYPE_CHECKING, Any
 import requests
 from requests.exceptions import RequestException
 
+from frigate.camera import CameraMetrics
 from frigate.config import FrigateConfig
 from frigate.const import CACHE_DIR, CLIPS_DIR, RECORD_DIR
 from frigate.data_processing.types import DataProcessorMetrics
 from frigate.object_detection.base import ObjectDetectProcess
 from frigate.stats.hardware import HardwareStats, get_hardware_temperatures
-from frigate.types import StatsTrackingTypes
+from frigate.types import RecordingErrorReason, StatsTrackingTypes
 from frigate.util.services import (
     calculate_shm_requirements,
     get_bandwidth_stats,
@@ -243,6 +244,25 @@ def frame_percent(fps: float, camera_fps: float, enabled: bool) -> float:
     return round(fps / camera_fps * 100, 1)
 
 
+def recording_health(camera_stats: CameraMetrics) -> dict[str, Any]:
+    """Per-camera recording state: fine, or not saved with the reason and since."""
+    code = camera_stats.record_error.value
+
+    if code == int(RecordingErrorReason.none):
+        return {"status": "recording"}
+
+    try:
+        reason = RecordingErrorReason(code).name
+    except ValueError:
+        reason = RecordingErrorReason.other.name
+
+    return {
+        "status": "error",
+        "reason": reason,
+        "since": round(camera_stats.record_error_since.value, 2),
+    }
+
+
 def get_go2rtc_pid(cpu_usages: dict[str, dict[str, Any]]) -> int | None:
     """Find the pid of the running go2rtc process in the cpu usages."""
     for pid, usage in cpu_usages.items():
@@ -330,6 +350,7 @@ def stats_snapshot(
             "ffmpeg_pid": ffmpeg_pid,
             "audio_rms": round(camera_stats.audio_rms.value, 4),
             "audio_dBFS": round(camera_stats.audio_dBFS.value, 4),
+            "record": recording_health(camera_stats),
             **connection_quality,
         }
 
