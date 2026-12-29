@@ -199,9 +199,11 @@ def create_fastapi_app(
 
         app.jwt_token = OctKey.import_key(key_bytes)
         app.user_sessions = auth.load_user_sessions()
+        app.revoked_sessions = auth.load_revoked_sessions()
     else:
         app.jwt_token = None
         app.user_sessions = {}
+        app.revoked_sessions = {}
 
     # Always-on throttle for failed logins and current-password checks.
     app.login_throttle = auth.LoginThrottle(

@@ -42,7 +42,7 @@ from frigate.const import (
     PASSWORD_HASH_ALGORITHM,
     REPLAY_CAMERA_PREFIX,
 )
-from frigate.models import User
+from frigate.models import RevokedToken, User
 from frigate.notices import raise_notice
 from frigate.util.live_streams import is_transcode_stream_name
 from frigate.util.origin import origin_allowed
@@ -617,12 +617,67 @@ def validate_password_strength(
     return True, None
 
 
-def create_encoded_jwt(user, role, expiration, secret):
+def create_encoded_jwt(user, role, expiration, secret, sid=None, session_start=None):
+    """Encode a session JWT.
+
+    Every token carries a random session id (``sid``) so a single session can
+    be signed out server-side, and the session start time (``sst``) so an
+    absolute maximum lifetime can be enforced that refreshing cannot exceed.
+    A refresh passes the existing ``sid``/``session_start`` through; a brand
+    new session leaves them unset and gets fresh values.
+    """
+    if sid is None:
+        sid = secrets.token_hex(16)
+    if session_start is None:
+        session_start = int(time.time())
     return jwt.encode(
         {"alg": "HS256"},
-        {"sub": user, "role": role, "exp": expiration, "iat": int(time.time())},
+        {
+            "sub": user,
+            "role": role,
+            "exp": expiration,
+            "iat": int(time.time()),
+            "sid": sid,
+            "sst": int(session_start),
+        },
         secret,
     )
+
+
+def load_revoked_sessions() -> dict[str, int]:
+    """Load unexpired signed-out session ids, pruning any that have expired."""
+    now = int(time.time())
+    try:
+        RevokedToken.delete().where(RevokedToken.expires_at <= now).execute()
+        return {row.sid: row.expires_at for row in RevokedToken.select()}
+    except Exception as e:
+        logger.warning("Could not load revoked sessions: %s", e)
+        return {}
+
+
+def revoke_session(request: Request, sid: str, expires_at: int) -> None:
+    """Record a session id as signed out until its token would expire.
+
+    Kept both in memory (checked on every /auth) and in the database (so it
+    survives a restart). Expired entries are pruned on every write, so the
+    set and the table stay bounded by the number of recent sign-outs.
+    """
+    now = int(time.time())
+    revoked = getattr(request.app, "revoked_sessions", None)
+    if revoked is None:
+        revoked = request.app.revoked_sessions = {}
+
+    revoked[sid] = expires_at
+    for stale in [s for s, exp in revoked.items() if exp <= now]:
+        revoked.pop(stale, None)
+
+    try:
+        RevokedToken.delete().where(RevokedToken.expires_at <= now).execute()
+        RevokedToken.insert(
+            sid=sid, expires_at=expires_at
+        ).on_conflict_replace().execute()
+    except Exception as e:
+        logger.warning("Could not persist revoked session: %s", e)
 
 
 def _user_session(user: User) -> tuple[str, int | None]:
@@ -989,6 +1044,21 @@ def auth(request: Request):
             logger.debug("jwt token issued before password change")
             return fail_response
 
+        # Tokens issued before the session id (``sid``) and start time (``sst``)
+        # were added are grandfathered: they stay valid until their own ``exp``
+        # (at most one session length, so the window is short), but cannot be
+        # signed out server-side or capped. A refresh upgrades them to a tracked
+        # session with a fresh ``sid``/``sst``.
+        sid = token.claims.get("sid")
+        session_start = token.claims.get("sst")
+        is_legacy_session = sid is None or session_start is None
+
+        if not is_legacy_session and sid in getattr(
+            request.app, "revoked_sessions", {}
+        ):
+            logger.debug("jwt session %s was signed out", sid)
+            return fail_response
+
         if role not in auth_config.roles:
             logger.debug(
                 "jwt user %s has role %s, which is not in the config", user, role
@@ -1012,12 +1082,31 @@ def auth(request: Request):
             logger.debug("jwt token expired")
             return fail_response
 
+        # absolute maximum lifetime: refreshing can never carry a session past
+        # this point from when the user first signed in (tracked sessions only)
+        absolute_deadline: int | None = None
+        if not is_legacy_session:
+            absolute_deadline = int(session_start) + auth_config.session_max_length
+            if current_time >= absolute_deadline:
+                logger.debug("jwt session reached its absolute maximum lifetime")
+                return fail_response
+
         # if the jwt cookie is expiring soon
         if jwt_source == "cookie" and expiration - JWT_REFRESH <= current_time:
             logger.debug("jwt token expiring soon, refreshing cookie")
             new_expiration = current_time + JWT_SESSION_LENGTH
+            if absolute_deadline is not None:
+                # never refresh past the absolute deadline
+                new_expiration = min(new_expiration, absolute_deadline)
+            # a legacy token (sid/session_start None) is upgraded here to a
+            # tracked session with a fresh sid/sst
             new_encoded_jwt = create_encoded_jwt(
-                user, role, new_expiration, request.app.jwt_token
+                user,
+                role,
+                new_expiration,
+                request.app.jwt_token,
+                sid=sid,
+                session_start=session_start,
             )
             set_jwt_cookie(
                 success_response,
@@ -1110,6 +1199,26 @@ def logout(request: Request):
     auth_config: AuthConfig = request.app.frigate_config.auth
     base_path = request.headers.get("x-ingress-path", "").rstrip("/")
     response = RedirectResponse(f"{base_path}/login", status_code=303)
+
+    # Revoke just this session on the server so a copied token stops working at
+    # once, while the user's other devices (different session ids) stay signed
+    # in. The token comes from the cookie or a Bearer header.
+    encoded_token = request.cookies.get(auth_config.cookie_name)
+    if encoded_token is None:
+        authorization = request.headers.get("authorization", "")
+        if authorization.startswith("Bearer "):
+            encoded_token = authorization[len("Bearer ") :]
+
+    if encoded_token is not None and request.app.jwt_token is not None:
+        try:
+            claims = jwt.decode(encoded_token, request.app.jwt_token).claims
+            sid = claims.get("sid")
+            expiration = int(claims.get("exp", 0))
+            if sid and expiration > int(time.time()):
+                revoke_session(request, sid, expiration)
+        except Exception as e:
+            logger.debug("Could not revoke session on logout: %s", e)
+
     response.delete_cookie(auth_config.cookie_name)
     return response
 

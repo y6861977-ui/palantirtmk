@@ -172,6 +172,19 @@ class User(Model):
         return [cam for cam in allowed if cam in all_camera_names]
 
 
+class RevokedToken(Model):
+    """A signed-out JWT session, kept until the token would expire anyway.
+
+    Sign-out is otherwise invisible to the stateless JWT check, so a copied
+    cookie would stay valid until it expired. Each session carries a random
+    `sid`; sign-out records that sid here, /auth refuses it, and the row is
+    pruned once `expires_at` passes, so the table cannot grow without bound.
+    """
+
+    sid = CharField(null=False, primary_key=True, max_length=64)
+    expires_at = IntegerField(null=False)
+
+
 class Trigger(Model):
     camera = CharField(max_length=20)
     name = CharField()
