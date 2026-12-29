@@ -7,7 +7,6 @@ export interface UserProfile {
   role: string;
   allowed_cameras: string[] | null;
   full_camera_access: boolean;
-  may_read_action_log?: boolean;
 }
 
 export function adminProfile(overrides?: Partial<UserProfile>): UserProfile {

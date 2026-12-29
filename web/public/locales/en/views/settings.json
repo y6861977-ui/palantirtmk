@@ -1143,13 +1143,10 @@
         "roleInfo": {
           "intro": "Select the appropriate role for this user:",
           "admin": "Admin",
-          "adminDesc": "Full access to all features, including everything the owner can do.",
-          "ownerDesc": "Live and archived video with rewind, export and download for the cameras they may access, and reading the action log. No user, camera, or settings management.",
+          "adminDesc": "Full access to all features.",
           "viewer": "Viewer",
           "viewerDesc": "Limited to Live dashboards, Review, Explore, and Exports only.",
-          "customDesc": "Custom role with specific camera access.",
-          "site_owner": "Installation owner",
-          "site_ownerDesc": "Live and archived video with rewind, export and download for the cameras they may access, and reading the action log once it exists. No user, camera, or settings management."
+          "customDesc": "Custom role with specific camera access."
         }
       }
     }
@@ -1800,8 +1797,7 @@
     "defaultRole": {
       "admin": "Admin",
       "viewer": "Viewer",
-      "none": "None (deny access)",
-      "site_owner": "Installation owner"
+      "none": "None (deny access)"
     },
     "audioTranscriptionModel": {
       "placeholder": "Select model…",
