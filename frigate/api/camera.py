@@ -43,9 +43,11 @@ from frigate.config.camera.updater import (
 )
 from frigate.models import User
 from frigate.util.builtin import (
+    atomic_write_file,
     clean_camera_user_pass,
     clear_orphaned_comments,
     get_record_segment_time,
+    save_last_good_config,
 )
 from frigate.util.camera_cleanup import cleanup_camera_db, cleanup_camera_files
 from frigate.util.config import find_config_file
@@ -1348,8 +1350,11 @@ async def delete_camera(
                     for role_name in empty_roles:
                         del auth["roles"][role_name]
 
-                with open(config_file, "w") as f:
-                    yaml.dump(data, f)
+                from io import StringIO
+
+                buffer = StringIO()
+                yaml.dump(data, buffer)
+                atomic_write_file(config_file, buffer.getvalue())
 
                 with open(config_file) as f:
                     new_raw_config = f.read()
@@ -1357,8 +1362,7 @@ async def delete_camera(
                 try:
                     config = FrigateConfig.parse(new_raw_config)
                 except Exception:
-                    with open(config_file, "w") as f:
-                        f.write(old_raw_config)
+                    atomic_write_file(config_file, old_raw_config)
                     logger.exception(
                         "Config error after removing camera %s",
                         camera_name,
@@ -1384,6 +1388,7 @@ async def delete_camera(
 
             # rebind every collaborator to the new config and re-layer runtime
             # toggles for the surviving cameras, same as /api/config/set
+            save_last_good_config(config_file)
             swap_runtime_config(request.app, config)
 
             # drop the deleted camera's persisted overrides so a camera later

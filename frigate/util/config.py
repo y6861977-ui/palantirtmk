@@ -1,14 +1,13 @@
 """configuration utils."""
 
 import asyncio
-import contextlib
-import errno
 import ipaddress
 import logging
 import os
 import re
 import shutil
 from functools import cache
+from io import StringIO
 from typing import Any
 
 from ruamel.yaml import YAML
@@ -22,7 +21,10 @@ from frigate.const import (
     INCLUDED_FFMPEG_VERSIONS,
     REDACTED_CREDENTIAL_SENTINEL,
 )
-from frigate.util.builtin import deep_merge
+from frigate.util.builtin import (
+    atomic_write_file,
+    deep_merge,
+)
 from frigate.util.services import get_video_properties
 
 logger = logging.getLogger(__name__)
@@ -227,25 +229,9 @@ def find_config_file() -> str:
 
 
 def _write_config(config_file: str, yaml: YAML, config: dict[str, Any]) -> None:
-    config_file = os.path.realpath(config_file)
-    st = os.stat(config_file)
-    tmp_file = f"{config_file}.tmp"
-    with open(tmp_file, "w") as f:
-        yaml.dump(config, f)
-    os.chmod(tmp_file, st.st_mode)
-
-    with contextlib.suppress(PermissionError):
-        os.chown(tmp_file, st.st_uid, st.st_gid)
-
-    try:
-        os.replace(tmp_file, config_file)
-    except OSError as e:
-        if e.errno != errno.EBUSY:
-            raise
-
-        # a file bind mount can't be renamed over, so write it in place
-        shutil.copyfile(tmp_file, config_file)
-        os.remove(tmp_file)
+    buffer = StringIO()
+    yaml.dump(config, buffer)
+    atomic_write_file(config_file, buffer.getvalue())
 
 
 def migrate_frigate_config(config_file: str):

@@ -1,6 +1,7 @@
 import argparse
 import faulthandler
 import multiprocessing as mp
+import os
 import signal
 import sys
 import threading
@@ -115,6 +116,13 @@ def main() -> None:
         try:
             config = FrigateConfig.load(install=True, safe_load=True)
             print("Starting Frigate in safe mode.")
+
+            last_good = f"{find_config_file()}.last_good"
+            if os.path.exists(last_good):
+                print("*************************************************************")
+                print(f"*** A last good config is saved at {last_good}")
+                print("*** The setup page can restore it (GET /config/last_good).")
+                print("*************************************************************")
         except ValidationError:
             print("Unable to start Frigate in safe mode.")
             sys.exit(1)

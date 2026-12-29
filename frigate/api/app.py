@@ -60,12 +60,15 @@ from frigate.plus import PlusKeyStatus, PlusRateLimitError, load_plus_model_info
 from frigate.stats.prometheus import get_metrics, update_metrics
 from frigate.types import JobStatusTypesEnum
 from frigate.util.builtin import (
+    atomic_write_file,
     clean_camera_user_pass,
     deep_merge,
     flatten_config_data,
     is_masked_camera_path,
+    last_good_config_path,
     load_labels,
     process_config_query_string,
+    save_last_good_config,
     scope_stats_for_non_admin,
     split_config_key_path,
     update_yaml_file_bulk,
@@ -682,6 +685,25 @@ def _restricted_go2rtc_response(
     )
 
 
+@router.get("/config/last_good", dependencies=[Depends(require_role(["admin"]))])
+def config_last_good() -> JSONResponse:
+    """The last config that validated, offered for restoring a corrupted file.
+
+    Saved automatically after every config change that passed validation, so
+    a power cut that corrupts config.yml never means silent loss of settings.
+    """
+    config_file = find_config_file()
+    path = last_good_config_path(config_file)
+
+    try:
+        with open(path) as f:
+            content = f.read()
+    except OSError:
+        return JSONResponse(content={"exists": False, "content": ""})
+
+    return JSONResponse(content={"exists": True, "content": content})
+
+
 @router.post("/config/save", dependencies=[Depends(require_role(["admin"]))])
 def config_save(save_option: str, body: Any = Body(media_type="text/plain")):
     new_config = body.decode()
@@ -772,9 +794,8 @@ def config_save(save_option: str, body: Any = Body(media_type="text/plain")):
 
     # Save the config to file
     try:
-        with open(config_file, "w") as f:
-            f.write(new_config)
-            f.close()
+        atomic_write_file(config_file, new_config)
+        save_last_good_config(config_file)
     except Exception:
         return JSONResponse(
             content=(
@@ -1203,9 +1224,7 @@ def config_set(request: Request, body: AppConfigSetBody):
                 try:
                     config = FrigateConfig.parse(new_raw_config)
                 except ValidationError as e:
-                    with open(config_file, "w") as f:
-                        f.write(old_raw_config)
-                        f.close()
+                    atomic_write_file(config_file, old_raw_config)
                     logger.error(
                         f"Config Validation Error:\n\n{str(traceback.format_exc())}"
                     )
@@ -1231,9 +1250,7 @@ def config_set(request: Request, body: AppConfigSetBody):
                         status_code=400,
                     )
                 except Exception:
-                    with open(config_file, "w") as f:
-                        f.write(old_raw_config)
-                        f.close()
+                    atomic_write_file(config_file, old_raw_config)
                     logger.error(f"\nConfig Error:\n\n{str(traceback.format_exc())}")
                     return JSONResponse(
                         content=(
@@ -1248,8 +1265,7 @@ def config_set(request: Request, body: AppConfigSetBody):
                     old_raw_config, new_raw_config
                 )
                 if restricted_response is not None:
-                    with open(config_file, "w") as f:
-                        f.write(old_raw_config)
+                    atomic_write_file(config_file, old_raw_config)
                     return restricted_response
             except Exception as e:
                 logging.error(f"Error updating config: {e}")
@@ -1257,6 +1273,9 @@ def config_set(request: Request, body: AppConfigSetBody):
                     content=({"success": False, "message": "Error updating config"}),
                     status_code=500,
                 )
+
+            # the merged config validated, so it is the new last good version
+            save_last_good_config(config_file)
 
             # drop runtime overrides for any fields the user just rewrote in
             # yaml so a stale override doesn't silently win after restart

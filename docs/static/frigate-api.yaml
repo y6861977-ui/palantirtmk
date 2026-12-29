@@ -2716,6 +2716,28 @@ paths:
         - frigateAdminAuth: []
       x-required-role: admin
       description: '**Access:** Admin role required.'
+  /config/last_good:
+    get:
+      tags:
+        - App
+      summary: Config Last Good
+      description: |-
+        **Access:** Admin role required.
+
+        The last config that validated, offered for restoring a corrupted file.
+
+        Saved automatically after every config change that passed validation, so
+        a power cut that corrupts config.yml never means silent loss of settings.
+      operationId: config_last_good_config_last_good_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
   /config/save:
     post:
       tags:

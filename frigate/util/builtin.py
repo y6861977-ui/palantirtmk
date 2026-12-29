@@ -1,10 +1,13 @@
 """Utilities for builtin types manipulation."""
 
 import ast
+import contextlib
 import copy
+import errno
 import logging
 import math
 import multiprocessing.queues
+import os
 import queue
 import re
 import shlex
@@ -14,6 +17,7 @@ import time
 import urllib.parse
 from collections import deque
 from collections.abc import Mapping
+from io import StringIO
 from multiprocessing.managers import ValueProxy
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -351,6 +355,88 @@ def split_config_key_path(key_path_str: str) -> list[str]:
     return parts
 
 
+def _copy_stat(source: str, target: str) -> None:
+    """Carry the mode and, when permitted, the owner over to a replacement."""
+    try:
+        st = os.stat(source)
+    except OSError:
+        return
+
+    with contextlib.suppress(PermissionError):
+        os.chown(target, st.st_uid, st.st_gid)
+
+    os.chmod(target, st.st_mode)
+
+
+def _fsync_dir(path: str) -> None:
+    """Best-effort directory fsync so a rename survives a power cut."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def atomic_write_file(path: str, content: str) -> None:
+    """Write content to path atomically: temp file, fsync, rename.
+
+    A file bind mounted into a container cannot be renamed over (EBUSY), so
+    that case falls back to an in-place write, still fsynced. A crash at that
+    exact moment can truncate the file, which is why callers keep a last-good
+    copy with save_last_good_config.
+    """
+    real = os.path.realpath(path)
+    tmp_file = f"{real}.tmp"
+
+    with open(tmp_file, "w") as f:
+        f.write(content)
+        f.flush()
+        os.fsync(f.fileno())
+
+    _copy_stat(real, tmp_file)
+
+    try:
+        os.replace(tmp_file, real)
+        _fsync_dir(os.path.dirname(real))
+    except OSError as e:
+        if e.errno != errno.EBUSY:
+            os.remove(tmp_file)
+            raise
+
+        # a file bind mount can't be renamed over, so write it in place
+        with open(real, "w") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.remove(tmp_file)
+
+
+def last_good_config_path(config_file: str) -> str:
+    """Where the last known-good copy of the config lives."""
+    return f"{config_file}.last_good"
+
+
+def save_last_good_config(config_file: str) -> None:
+    """Keep a copy of the current, valid config for disaster recovery.
+
+    Called after every save that validated, so a config corrupted by a power
+    cut can be offered back to the user instead of losing their settings.
+    """
+    try:
+        with open(config_file) as f:
+            content = f.read()
+    except OSError:
+        return
+
+    atomic_write_file(last_good_config_path(config_file), content)
+
+
 def update_yaml_file_bulk(file_path: str, updates: dict[str, Any]):
     yaml = YAML()
     yaml.indent(mapping=2, sequence=4, offset=2)
@@ -388,9 +474,15 @@ def update_yaml_file_bulk(file_path: str, updates: dict[str, Any]):
     if not changed:
         return
 
+    buffer = StringIO()
     try:
-        with open(file_path, "w") as f:
-            yaml.dump(data, f)
+        yaml.dump(data, buffer)
+    except Exception as e:
+        logger.error(f"Unable to serialize Frigate config {file_path}: {e}")
+        return
+
+    try:
+        atomic_write_file(file_path, buffer.getvalue())
     except Exception as e:
         logger.error(f"Unable to write to Frigate config file {file_path}: {e}")
 
