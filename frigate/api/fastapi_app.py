@@ -102,7 +102,7 @@ def create_fastapi_app(
         lifespan=lifespan,
         swagger_ui_parameters={"apisSorter": "alpha", "operationsSorter": "alpha"},
         dependencies=(
-            [Depends(require_admin_by_default()), Depends(action_log_dependency)]
+            [Depends(action_log_dependency), Depends(require_admin_by_default())]
             if enforce_default_admin
             else [Depends(action_log_dependency)]
         ),
@@ -131,7 +131,17 @@ def create_fastapi_app(
         if database.is_closed():
             database.connect()
 
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception:
+            # a handler that raised still gets its finish entry with result
+            # error before the exception travels on
+            try:
+                await action_log_middleware_hook(request, 500)
+            except Exception:  # noqa: BLE001
+                logger.exception("Action log hook failed on the exception path")
+            raise
+
         await action_log_middleware_hook(request, response.status_code)
 
         # After request https://stackoverflow.com/a/75487519

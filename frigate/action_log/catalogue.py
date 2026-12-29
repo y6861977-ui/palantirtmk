@@ -137,10 +137,6 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
     ("/preview/{file_name}/thumbnail.jpg", ActionSpec("view.images")),
     ("/preview/{file_name}/thumbnail.webp", ActionSpec("view.images")),
     (
-        "/preview/{year_month}/{day}/{hour}/{camera_name}",
-        ActionSpec("view.images", camera_param="camera_name"),
-    ),
-    (
         "/preview/{year_month}/{day}/{hour}/{camera_name}/{tz_name}",
         ActionSpec("view.images", camera_param="camera_name"),
     ),
@@ -281,13 +277,15 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
     ("/media/sync", ActionSpec("media.sync", STRICT, methods=POST)),
     # camera probes, GET on this branch and POST on PR 18
     ("/ffprobe", ActionSpec("camera.probe", methods=GET_POST)),
-    ("/ffprobe/snapshot", ActionSpec("camera.probe", methods=GET_POST)),
-    ("/reolink/detect", ActionSpec("camera.probe", methods=GET_POST)),
-    ("/onvif/probe", ActionSpec("camera.probe", methods=GET_POST)),
-    ("/keyframe_analysis", ActionSpec("camera.probe", methods=GET_POST)),
+    ("/ffprobe/snapshot", ActionSpec("camera.probe", methods=POST)),
+    ("/onvif/probe", ActionSpec("camera.probe", methods=POST)),
+    ("/reolink/detect", ActionSpec("camera.probe", methods=POST)),
+    ("/keyframe_analysis", ActionSpec("camera.probe")),
     # restart must run even when the log is down, so it is mild
     ("/restart", ActionSpec("system.restart", MILD, methods=POST)),
     # settings; camera.add/camera.change are derived from cameras.* keys
+    ("/config/raw", ActionSpec("config.read")),
+    ("/config/raw_paths", ActionSpec("config.read")),
     ("/config/set", ActionSpec("config.change", STRICT, methods=PUT)),
     ("/config/save", ActionSpec("config.change", STRICT, methods=POST)),
     # camera management
@@ -513,11 +511,7 @@ _NO_LOG_REASONS = {
         "/recognized_license_plates",
         "/sub_labels",
     ],
-    "config read; contains secrets and is never logged": [
-        "/config",
-        "/config/raw",
-        "/config/raw_paths",
-    ],
+    "config read; the full config is not an event": ["/config"],
     "read-only lists": [
         "/analytics/preview",
         "/cases",

@@ -980,14 +980,33 @@ def logout(request: Request):
         except Exception:
             username = None
 
-    log_auth_event(
-        request.app.action_log,
-        action="auth.logout",
-        username=username,
-        role=role,
-        ip=get_remote_addr(request),
-        result="ok" if username else "denied",
-    )
+    if username is None:
+        # no session: group these so a scanner cannot grow the log, the
+        # way failed logins are grouped
+        from frigate.action_log.api import get_view_grouping
+
+        ip = get_remote_addr(request)
+        key = ("logout", ip)
+        grouping = get_view_grouping(request)
+        if grouping.peek(key):
+            log_auth_event(
+                request.app.action_log,
+                action="auth.logout",
+                username=None,
+                role=None,
+                ip=ip,
+                result="denied",
+            )
+            grouping.commit(key)
+    else:
+        log_auth_event(
+            request.app.action_log,
+            action="auth.logout",
+            username=username,
+            role=role,
+            ip=get_remote_addr(request),
+            result="ok",
+        )
 
     response.delete_cookie(auth_config.cookie_name)
     return response
@@ -1021,22 +1040,19 @@ def login(request: Request, body: AppPostLoginBody):
         # count per address (design section 1.3); an unknown name is never
         # stored, people sometimes type their password into the name field
         grouping = get_failed_login_grouping(request)
-        outcome = grouping.record(remote_addr)
-        if outcome is None:
-            return
-        kind, count = outcome
-        details = {"reason": reason}
-        if kind == "summary":
-            details["attempts"] = count
-        log_auth_event(
-            request.app.action_log,
-            action="auth.login_failed",
-            username=user if known else None,
-            role=None,
-            ip=remote_addr,
-            result="denied",
-            details=details,
-        )
+        for kind, count in grouping.record(remote_addr):
+            details = {"reason": reason}
+            if kind == "summary":
+                details["attempts"] = count
+            log_auth_event(
+                request.app.action_log,
+                action="auth.login_failed",
+                username=user if known else None,
+                role=None,
+                ip=remote_addr,
+                result="denied",
+                details=details,
+            )
 
     try:
         db_user: User = User.get_by_id(user)

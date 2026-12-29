@@ -8,15 +8,16 @@ refusal; and secrets never reaching the log file.
 """
 
 import json
+import os
 import sqlite3
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from fastapi.routing import _IncludedRouter
 
 from frigate.action_log import ActionLogUnavailable
 from frigate.action_log.catalogue import lookup
-from frigate.models import Event, Recordings, ReviewSegment
+from frigate.models import Event, Recordings, ReviewSegment, Timeline, User
 from frigate.test.http_api.base_http_test import (
     AuthTestClient,
     BaseTestHttp,
@@ -366,13 +367,306 @@ class TestAuthLogging(BaseTestHttp):
         self.login("admin", "wrong password")
         self.login("typed_password_as_name", "second guess")
 
-        with open(self.action_log._db_path, "rb") as log_file:
-            content = log_file.read()
+        # entries can still live in the -wal, so scan every file of the log
+        content = b""
+        for suffix in ("", "-wal", "-shm"):
+            path = self.action_log._db_path + suffix
+            if os.path.exists(path):
+                with open(path, "rb") as log_file:
+                    content += log_file.read()
+
+        # sanity: the log really contains the login events being scanned
+        self.assertIn(b"auth.login_failed", content)
 
         self.assertNotIn(self.PASSWORD.encode(), content)
         self.assertNotIn(b"wrong password", content)
         self.assertNotIn(b"typed_password_as_name", content)
         self.assertNotIn(b"second guess", content)
+
+
+class TestReviewFindings(BaseTestHttp):
+    """One test per must-fix point from the part 2 review."""
+
+    PASSWORD = "correct horse battery staple"
+
+    def setUp(self) -> None:
+        super().setUp(models=[Event, Recordings, ReviewSegment, User, Timeline])
+        self.minimal_config["auth"] = {
+            "enabled": True,
+            "failed_login_rate_limit": None,
+        }
+
+        from frigate.api.auth import hash_password
+
+        User.insert(
+            {
+                User.username: "admin",
+                User.role: "admin",
+                User.password_hash: hash_password(self.PASSWORD),
+            }
+        ).execute()
+
+        self.app = super().create_app(enforce_default_admin=True)
+        self.app.config_publisher = Mock()
+        self.client = AuthTestClient(self.app, raise_server_exceptions=False)
+        self.action_log = self.app.action_log
+
+    def entries(self, action: str) -> list[dict]:
+        return [e for e in read_entries(self.action_log) if e["action"] == action]
+
+    def test_finish_written_when_handler_raises(self) -> None:
+        self.insert_mock_event("e1")
+        with patch(
+            "frigate.api.event.delete_single_event",
+            side_effect=RuntimeError("boom"),
+        ):
+            response = self.client.delete("/events/e1")
+        self.assertEqual(response.status_code, 500)
+
+        entries = self.entries("event.delete")
+        self.assertEqual(
+            [(e["phase"], e["result"]) for e in entries],
+            [("start", "ok"), ("finish", "error")],
+        )
+
+    def test_view_that_raises_still_gets_an_entry(self) -> None:
+        self.client.get("/front_door/latest.jpg")
+
+        views = self.entries("view.live")
+        self.assertEqual(len(views), 1)
+        self.assertEqual(views[0]["result"], "error")
+
+    def test_address_from_last_forwarded_entry_and_garbage_rejected(self) -> None:
+        self.client.get(
+            "/keyframe_analysis?camera=x",
+            headers={"x-forwarded-for": "6.6.6.6, 10.0.0.9"},
+        )
+        self.client.put(
+            "/config/set",
+            json={
+                "requires_restart": 0,
+                "skip_save": True,
+                "config_data": {"ui": {"order": 1}},
+            },
+            headers={"x-forwarded-for": "totally-not-an-ip"},
+        )
+
+        probes = self.entries("camera.probe")
+        changes = self.entries("config.change")
+        self.assertEqual(probes[0]["ip"], "10.0.0.9")
+        self.assertEqual(changes[0]["ip"], "testclient")
+        self.assertEqual(changes[1]["ip"], "testclient")
+
+    def test_forged_remote_user_on_login_not_a_denial(self) -> None:
+        self.client.post(
+            "/login",
+            json={"user": "zz", "password": "x"},
+            headers={"remote-user": "director", "remote-role": "admin"},
+        )
+
+        self.assertEqual(len(self.entries("auth.login_failed")), 1)
+        self.assertEqual(self.entries("access.denied"), [])
+
+    def test_error_view_does_not_swallow_success(self) -> None:
+        first = self.client.get("/preview/bogus/thumbnail.jpg")
+        self.assertEqual(first.status_code, 400)
+        for _ in range(3):
+            self.client.get("/preview/bogus/thumbnail.jpg")
+
+        views = self.entries("view.images")
+        self.assertEqual(len(views), 1)
+        self.assertEqual(views[0]["result"], "error")
+
+    def test_denied_requests_carry_the_resource(self) -> None:
+        viewer = {"remote-user": "bob", "remote-role": "viewer"}
+        self.assertEqual(
+            self.client.get("/logs/frigate", headers=viewer).status_code, 403
+        )
+        self.assertEqual(
+            self.client.get("/config/raw", headers=viewer).status_code, 403
+        )
+
+        denials = self.entries("access.denied")
+        resources = {json.loads(d["details"])["resource"] for d in denials}
+        self.assertEqual(resources, {"/logs/{service}", "/config/raw"})
+
+    def test_refused_strict_action_recorded_as_that_action(self) -> None:
+        viewer = {"remote-user": "bob", "remote-role": "viewer"}
+        response = self.client.delete("/cameras/front_door", headers=viewer)
+        self.assertEqual(response.status_code, 403)
+
+        changes = self.entries("camera.delete")
+        self.assertEqual(
+            [(c["phase"], c["result"]) for c in changes],
+            [("start", "ok"), ("finish", "denied")],
+        )
+
+    def test_camera_change_only_when_applied(self) -> None:
+        import tempfile
+
+        import ruamel.yaml
+
+        config_dir = tempfile.mkdtemp()
+        config_path = os.path.join(config_dir, "config.yml")
+        with open(config_path, "w") as config_file:
+            ruamel.yaml.YAML().dump(self.minimal_config, config_file)
+
+        from unittest.mock import patch as mock_patch
+
+        file_patch = mock_patch(
+            "frigate.api.app.find_config_file", return_value=config_path
+        )
+        file_patch.start()
+        self.addCleanup(file_patch.stop)
+
+        # an invalid value: no camera.change may claim success
+        self.client.put(
+            "/config/set",
+            json={
+                "requires_restart": 0,
+                "config_data": {"cameras": {"front_door": {"detect": {"fps": "no"}}}},
+            },
+        )
+        self.assertEqual(self.entries("camera.change"), [])
+
+        # a query-parameter change that applies: camera.change with the result
+        response = self.client.put(
+            "/config/set?cameras.front_door.detect.fps=5",
+            json={"requires_restart": 0},
+        )
+        self.assertEqual(response.status_code, 200)
+
+        changes = self.entries("camera.change")
+        self.assertEqual(len(changes), 1)
+        self.assertEqual(changes[0]["result"], "ok")
+        self.assertIn(
+            "cameras.front_door.detect.fps",
+            json.loads(changes[0]["details"])["fields"],
+        )
+
+    def test_database_path_bypasses_refused(self) -> None:
+        import urllib.parse
+
+        literal = urllib.parse.quote("{'path': '/config/action_log/action_log.db'}")
+        response = self.client.put(
+            f"/config/set?database={literal}", json={"requires_restart": 0}
+        )
+        self.assertEqual(response.status_code, 400)
+
+        response = self.client.put(
+            "/config/set",
+            json={
+                "requires_restart": 0,
+                "config_data": {
+                    "database": {"path": "/config/action_log/action_log.db-wal"}
+                },
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+
+        response = self.client.post(
+            "/config/save",
+            params={"save_option": "save"},
+            content="database:\n  path: /config/action_log/action_log.db\n",
+            headers={"content-type": "text/plain"},
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_entries_say_what_was_done(self) -> None:
+        response = self.client.post(
+            "/users",
+            json={"username": "eve", "password": "Sup3rS3cretPw!!", "role": "viewer"},
+        )
+        self.assertEqual(response.status_code, 200)
+
+        created = self.entries("user.create")
+        self.assertEqual(
+            json.loads(created[0]["details"]), {"user": "eve", "role": "viewer"}
+        )
+
+        response = self.client.put("/users/eve/role", json={"role": "admin"})
+        self.assertEqual(response.status_code, 200)
+        role = self.entries("user.role")
+        self.assertEqual(json.loads(role[0]["details"]), {"role": "admin"})
+
+    def test_bulk_delete_records_ids_and_cameras(self) -> None:
+        self.insert_mock_event("a1")
+        self.insert_mock_event("a2")
+        response = self.client.request(
+            "DELETE", "/events/", json={"event_ids": ["a1", "a2"]}
+        )
+        self.assertEqual(response.status_code, 200)
+
+        deletes = self.entries("event.delete")
+        self.assertEqual(len(deletes), 2)
+        start_details = json.loads(deletes[0]["details"])
+        self.assertEqual(start_details["total"], 2)
+        self.assertEqual(sorted(start_details["ids"]), ["a1", "a2"])
+        finish_details = json.loads(deletes[1]["details"])
+        self.assertEqual(finish_details["deleted"], 2)
+        self.assertEqual(finish_details["cameras"], ["front_door"])
+
+    def test_nameless_logouts_are_grouped(self) -> None:
+        for _ in range(50):
+            self.client.cookies.clear()
+            self.client.get("/logout")
+
+        logouts = self.entries("auth.logout")
+        self.assertEqual(len(logouts), 1)
+        self.assertEqual(logouts[0]["result"], "denied")
+
+    def test_failed_login_summary_gets_the_final_count(self) -> None:
+        import time as time_module
+
+        from frigate.action_log import api as action_log_api
+
+        real_monotonic = time_module.monotonic
+
+        class FakeTime:
+            def __init__(self) -> None:
+                self.now = real_monotonic()
+
+            def monotonic(self) -> float:
+                return self.now
+
+        fake = FakeTime()
+        with patch.object(action_log_api.time, "monotonic", fake.monotonic):
+            for _ in range(7):
+                self.client.post("/login", json={"user": "zz", "password": "x"})
+            # the window closes with the next failure
+            fake.now += 700
+            self.client.post("/login", json={"user": "zz", "password": "x"})
+
+        failures = self.entries("auth.login_failed")
+        summaries = [f for f in failures if "attempts" in (f["details"] or "")]
+        self.assertEqual(len(summaries), 2)
+        self.assertEqual(json.loads(summaries[0]["details"])["attempts"], 6)
+        self.assertEqual(json.loads(summaries[1]["details"])["attempts"], 7)
+
+    def test_raw_settings_open_recorded_without_contents(self) -> None:
+        self.client.get("/config/raw")
+
+        reads = self.entries("config.read")
+        self.assertEqual(len(reads), 1)
+
+        content = b""
+        for suffix in ("", "-wal"):
+            path = self.action_log._db_path + suffix
+            if os.path.exists(path):
+                with open(path, "rb") as log_file:
+                    content += log_file.read()
+        # the raw config contains the camera stream address; it must not
+        # be copied into the log
+        self.assertNotIn(b"rtsp://", content)
+
+    def test_restart_recorded_before_the_call(self) -> None:
+        with patch("frigate.api.app.restart_frigate"):
+            response = self.client.post("/restart")
+        self.assertEqual(response.status_code, 200)
+
+        restarts = self.entries("system.restart")
+        self.assertEqual(len(restarts), 1)
+        self.assertEqual(restarts[0]["result"], "ok")
 
 
 if __name__ == "__main__":

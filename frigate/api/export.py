@@ -21,6 +21,7 @@ from pathvalidate import sanitize_filename
 from peewee import DatabaseError, DoesNotExist, IntegrityError, fn
 from playhouse.shortcuts import model_to_dict
 
+from frigate.action_log.api import FINISH_DETAILS_STATE_KEY
 from frigate.api.auth import (
     allow_any_authenticated,
     get_allowed_cameras_for_filter,
@@ -1254,7 +1255,7 @@ def _get_files_in_use() -> set[str]:
     summary="Bulk delete exports",
     description="Deletes one or more exports by ID. All IDs must exist and none can be in-progress.",
 )
-def bulk_delete_exports(body: ExportBulkDeleteBody):
+def bulk_delete_exports(request: Request, body: ExportBulkDeleteBody):
     exports = list(Export.select().where(Export.id << body.ids))
 
     if len(exports) != len(body.ids):
@@ -1281,6 +1282,12 @@ def bulk_delete_exports(body: ExportBulkDeleteBody):
             Path(export.thumb_path).unlink(missing_ok=True)
 
     Export.delete().where(Export.id << body.ids).execute()
+
+    setattr(
+        request.state,
+        FINISH_DETAILS_STATE_KEY,
+        {"deleted": len(exports), "cameras": sorted({e.camera for e in exports})[:20]},
+    )
 
     return JSONResponse(
         content={
