@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from tzlocal import get_localzone
 
 from frigate.action_log import ActionLog, ActionLogError, NewActionLogEntry
+from frigate.action_log.api import get_view_grouping, request_ip
 from frigate.action_log.check import IntegrityChecker
 from frigate.action_log.reader import (
     ActionLogFilter,
@@ -25,7 +26,6 @@ from frigate.action_log.reader import (
     ActionLogSummary,
     safe_text,
 )
-from frigate.api.auth import get_remote_addr
 from frigate.api.defs.query.action_log_query_parameters import (
     ActionLogExportParams,
     ActionLogFilterParams,
@@ -40,9 +40,6 @@ from frigate.config import FrigateConfig
 from frigate.util.time import TIMEZONE_CASEFOLD_INDEX, get_normalized_tz_name
 
 logger = logging.getLogger(__name__)
-
-# reading is recorded once until this much silence (design section 2)
-VIEW_WINDOW_SECONDS = 600
 
 EXPORT_CHUNK_ENTRIES = 1000
 EXPORT_COLUMNS = (
@@ -92,30 +89,6 @@ async def require_action_log_reader(request: Request) -> None:
 router = APIRouter(
     tags=[Tags.action_log], dependencies=[Depends(require_action_log_reader)]
 )
-
-
-class _ViewGroups:
-    """Remembers who is reading the log, so paging does not flood it."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._last_seen: dict[tuple[str | None, str | None], float] = {}
-
-    def is_new(self, reader: tuple[str | None, str | None]) -> bool:
-        now = time.monotonic()
-        with self._lock:
-            self._last_seen = {
-                key: seen
-                for key, seen in self._last_seen.items()
-                if now - seen < VIEW_WINDOW_SECONDS
-            }
-            new = reader not in self._last_seen
-            self._last_seen[reader] = now
-            return new
-
-    def forget(self, reader: tuple[str | None, str | None]) -> None:
-        with self._lock:
-            self._last_seen.pop(reader, None)
 
 
 _state_lock = threading.Lock()
@@ -214,7 +187,7 @@ def _own_entry(
         actor_kind="user",
         actor=request.headers.get("remote-user"),
         role=request.headers.get("remote-role"),
-        ip=get_remote_addr(request),
+        ip=request_ip(request),
         via="web",
         action=action,
         phase="single",
@@ -223,18 +196,19 @@ def _own_entry(
     )
 
 
-def _record_view(
-    log: ActionLog,
-    entry: NewActionLogEntry,
-    groups: _ViewGroups,
-    reader: tuple[str | None, str | None],
-) -> None:
+async def _record_view(request: Request, entry: NewActionLogEntry) -> None:
+    """Record reading once per group, so paging does not flood the log."""
+    grouping = get_view_grouping(request)
+    key = (entry.actor_kind, entry.actor, entry.ip, entry.action)
+    if not grouping.peek(key):
+        return
     try:
-        log.append(entry)
+        await request.app.action_log.append_async(entry)
     except ActionLogError as err:
         # the next request tries again
-        groups.forget(reader)
         logger.error("Unable to write action log entry: %s", err)
+        return
+    grouping.commit(key)
 
 
 def _unavailable(err: ActionLogError) -> JSONResponse:
@@ -274,11 +248,8 @@ def list_action_log(
     entry = _own_entry(
         request, "log.view", "ok", {"filters": _filter_details(entry_filter)}
     )
-    groups: _ViewGroups = _app_state(request, "action_log_readers", _ViewGroups)
-    reader = (entry.actor, entry.ip)
-    if groups.is_new(reader):
-        # after the answer: a log that cannot be written can still be read
-        background.add_task(_record_view, log, entry, groups, reader)
+    # after the answer: a log that cannot be written can still be read
+    background.add_task(_record_view, request, entry)
 
     for row in page.entries:
         for half in (row, row["pair"]):

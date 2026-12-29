@@ -14,6 +14,7 @@ from starlette_context import middleware, plugins
 from starlette_context.plugins import Plugin
 
 from frigate.action_log import ActionLog, ActionLogUnavailable
+from frigate.action_log.api import action_log_dependency, action_log_middleware_hook
 from frigate.api import (
     action_log as action_log_api,
 )
@@ -103,9 +104,11 @@ def create_fastapi_app(
         debug=False,
         lifespan=lifespan,
         swagger_ui_parameters={"apisSorter": "alpha", "operationsSorter": "alpha"},
-        dependencies=[Depends(require_admin_by_default())]
-        if enforce_default_admin
-        else [],
+        dependencies=(
+            [Depends(action_log_dependency), Depends(require_admin_by_default())]
+            if enforce_default_admin
+            else [Depends(action_log_dependency)]
+        ),
     )
     app.action_log = action_log if action_log is not None else ActionLogUnavailable()
 
@@ -131,7 +134,18 @@ def create_fastapi_app(
         if database.is_closed():
             database.connect()
 
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception:
+            # a handler that raised still gets its finish entry with result
+            # error before the exception travels on
+            try:
+                await action_log_middleware_hook(request, 500)
+            except Exception:  # noqa: BLE001
+                logger.exception("Action log hook failed on the exception path")
+            raise
+
+        await action_log_middleware_hook(request, response.status_code)
 
         # After request https://stackoverflow.com/a/75487519
         if not database.is_closed():

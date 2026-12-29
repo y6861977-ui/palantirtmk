@@ -15,7 +15,11 @@ from frigate.config import FrigateConfig
 from frigate.config.camera.updater import CameraConfigUpdatePublisher
 from frigate.const import JWT_SECRET_ENV_VAR
 from frigate.models import Event, Recordings, ReviewSegment, User
-from frigate.test.http_api.base_http_test import AuthTestClient, BaseTestHttp
+from frigate.test.http_api.base_http_test import (
+    AuthTestClient,
+    BaseTestHttp,
+    open_test_action_log,
+)
 
 PASSWORD = "correct-horse-battery"
 
@@ -73,6 +77,7 @@ class TestAuthJwtRole(BaseTestHttp):
             mock_publisher,
             None,
             enforce_default_admin=False,
+            action_log=open_test_action_log(self),
         )
 
     def _token(self, app, user: str, role: str, iat: int | None = None) -> str:

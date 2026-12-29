@@ -21,6 +21,7 @@ from joserfc import jwt
 from peewee import DoesNotExist
 from slowapi import Limiter
 
+from frigate.action_log.api import get_failed_login_grouping, log_auth_event
 from frigate.api.defs.request.app_body import (
     AppPostLoginBody,
     AppPostUsersBody,
@@ -964,6 +965,49 @@ def logout(request: Request):
     auth_config: AuthConfig = request.app.frigate_config.auth
     base_path = request.headers.get("x-ingress-path", "").rstrip("/")
     response = RedirectResponse(f"{base_path}/login", status_code=303)
+    # the name is taken only from the verified session cookie: auth is
+    # disabled for this route, so a remote-user header could be spoofed
+    username = None
+    role = None
+    encoded_token = request.cookies.get(auth_config.cookie_name)
+    if encoded_token is not None and request.app.jwt_token is not None:
+        try:
+            token = jwt.decode(encoded_token, request.app.jwt_token)
+            claims = token.claims
+            if "exp" in claims and claims.get("exp", 0) >= time.time():
+                username = claims.get("sub")
+                role = claims.get("role")
+        except Exception:
+            username = None
+
+    if username is None:
+        # no session: group these so a scanner cannot grow the log, the
+        # way failed logins are grouped
+        from frigate.action_log.api import get_view_grouping
+
+        ip = get_remote_addr(request)
+        key = ("logout", ip)
+        grouping = get_view_grouping(request)
+        if grouping.peek(key):
+            log_auth_event(
+                request.app.action_log,
+                action="auth.logout",
+                username=None,
+                role=None,
+                ip=ip,
+                result="denied",
+            )
+            grouping.commit(key)
+    else:
+        log_auth_event(
+            request.app.action_log,
+            action="auth.logout",
+            username=username,
+            role=role,
+            ip=get_remote_addr(request),
+            result="ok",
+        )
+
     response.delete_cookie(auth_config.cookie_name)
     return response
 
@@ -991,6 +1035,25 @@ def login(request: Request, body: AppPostLoginBody):
 
     remote_addr = get_remote_addr(request)
 
+    def log_failed_login(known: bool, reason: str, user: str | None = None) -> None:
+        # first failures are logged individually, then one summary with the
+        # count per address (design section 1.3); an unknown name is never
+        # stored, people sometimes type their password into the name field
+        grouping = get_failed_login_grouping(request)
+        for kind, count in grouping.record(remote_addr):
+            details = {"reason": reason}
+            if kind == "summary":
+                details["attempts"] = count
+            log_auth_event(
+                request.app.action_log,
+                action="auth.login_failed",
+                username=user if known else None,
+                role=None,
+                ip=remote_addr,
+                result="denied",
+                details=details,
+            )
+
     try:
         db_user: User = User.get_by_id(user)
     except DoesNotExist:
@@ -1000,6 +1063,7 @@ def login(request: Request, body: AppPostLoginBody):
         )
         logger.warning(f"Login failed for unknown user '{user}' from {remote_addr}")
         failed_logins.record(user, time.time())
+        log_failed_login(known=False, reason="unknown_user")
         return JSONResponse(content={"message": "Login failed"}, status_code=401)
 
     password_hash = db_user.password_hash
@@ -1012,6 +1076,7 @@ def login(request: Request, body: AppPostLoginBody):
                 role,
             )
             failed_logins.record(user, time.time(), known=True)
+            log_failed_login(known=True, reason="role_not_allowed", user=user)
             return JSONResponse(content={"message": "Login failed"}, status_code=401)
 
         expiration = int(time.time()) + JWT_SESSION_LENGTH
@@ -1029,12 +1094,22 @@ def login(request: Request, body: AppPostLoginBody):
         if role == "admin":
             request.app.frigate_config.auth.admin_first_time_login = False
 
+        log_auth_event(
+            request.app.action_log,
+            action="auth.login",
+            username=user,
+            role=role,
+            ip=remote_addr,
+            result="ok",
+        )
+
         return response
 
     logger.warning(
         f"Login failed for user '{user}' (invalid password) from {remote_addr}"
     )
     failed_logins.record(user, time.time(), known=True)
+    log_failed_login(known=True, reason="invalid_password", user=user)
     return JSONResponse(content={"message": "Login failed"}, status_code=401)
 
 
@@ -1066,6 +1141,13 @@ def create_user(
 
     if not re.match(r"^(?!\.+$)[A-Za-z0-9._]+$", body.username):
         return JSONResponse(content={"message": "Invalid username"}, status_code=400)
+
+    if len(body.username) > 100:
+        # usernames are display names in the action log, which cuts at 100
+        return JSONResponse(
+            content={"message": "Username must be at most 100 characters"},
+            status_code=400,
+        )
 
     if body.role not in config_roles:
         return JSONResponse(

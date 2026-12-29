@@ -22,6 +22,7 @@ from frigate.action_log import (
 )
 from frigate.action_log import check as check_module
 from frigate.action_log import reader as reader_module
+from frigate.action_log.api import ViewGrouping
 from frigate.action_log.reader import ActionLogFilter, ActionLogReader
 from frigate.api import action_log as api_module
 from frigate.models import Event, Recordings, ReviewSegment
@@ -128,6 +129,30 @@ class TestRights(ActionLogHttpTestCase):
                     )
                     self.assertEqual(response.status_code, 403)
                     self.assertNotIn("entries", response.text)
+
+    def test_refusals_are_recorded(self) -> None:
+        for route in ROUTES:
+            for _ in range(3):
+                self.client.get(
+                    route, headers={"remote-user": "guard", "remote-role": "viewer"}
+                )
+            self.client.get(
+                route, headers={"remote-user": "anonymous", "remote-role": "admin"}
+            )
+        denied = self.recorded("access.denied")[::-1]
+        self.assertEqual(
+            [(e["actor_kind"], e["actor"], e["details"]["resource"]) for e in denied],
+            [
+                entry
+                for route in ROUTES
+                for entry in (
+                    ("user", "guard", route),
+                    ("internal_port", None, route),
+                )
+            ],
+        )
+        self.assertEqual(self.recorded("log.view"), [])
+        self.assertEqual(self.recorded("log.export"), [])
 
     def test_refused_without_the_global_admin_check_too(self) -> None:
         app = super().create_app(enforce_default_admin=False)
@@ -274,8 +299,9 @@ class TestList(ActionLogHttpTestCase):
         )
         self.assertEqual(len(self.recorded("log.view")), 2)
 
-        with patch.object(api_module, "VIEW_WINDOW_SECONDS", 0):
-            self.get("/action_log")
+        # the group is over
+        self.app.state.action_log_grouping = ViewGrouping(window_seconds=-1)
+        self.get("/action_log")
         self.assertEqual(len(self.recorded("log.view")), 3)
 
     def test_can_be_read_while_it_cannot_be_written(self) -> None:
