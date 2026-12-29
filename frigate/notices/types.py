@@ -80,6 +80,15 @@ _KINDS = (
         link="/settings?page=cameraFfmpeg&camera={camera}",
     ),
     NoticeKind("shm_too_low", NoticeSeverity.warning, "system", link="/system#storage"),
+    # model files for smart search, faces or plates are absent and cannot be
+    # fetched; the smart features stay off until the files arrive
+    NoticeKind(
+        "models_missing",
+        NoticeSeverity.error,
+        "system",
+        link="/settings?page=systemModels",
+        counts_repeats=False,
+    ),
     NoticeKind(
         "object_processing_behind",
         NoticeSeverity.warning,

@@ -5,6 +5,7 @@ import datetime
 import json
 import logging
 import threading
+import time
 from multiprocessing.synchronize import Event as MpEvent
 from typing import Any
 
@@ -73,8 +74,10 @@ from frigate.events.types import (
 )
 from frigate.genai import GenAIClientManager
 from frigate.models import Event, Recordings, ReviewSegment, Timeline, Trigger
+from frigate.notices import raise_notice
 from frigate.types import TrackedObjectUpdateTypesEnum
 from frigate.util.builtin import serialize
+from frigate.util.downloader import ModelUnavailableError
 from frigate.util.file import get_event_thumbnail_bytes
 from frigate.util.image import SharedMemoryFrameManager
 
@@ -109,6 +112,7 @@ class EmbeddingMaintainer(threading.Thread):
         self.metrics = metrics
         self._published_devices: dict[str, str] = {}
         self.embeddings = None
+        self._models_missing_reported: str | None = None
         self.config_updater = CameraConfigUpdateSubscriber(
             self.config,
             self.config.cameras,
@@ -151,12 +155,18 @@ class EmbeddingMaintainer(threading.Thread):
         if config.semantic_search.enabled:
             self.embeddings = Embeddings(config, db, metrics, self.genai_manager)
 
-            # Check if we need to re-index events
-            if config.semantic_search.reindex:
-                self.embeddings.reindex()
+            try:
+                # Check if we need to re-index events
+                if config.semantic_search.reindex:
+                    self.embeddings.reindex()
 
-            # Sync semantic search triggers in db with config
-            self.embeddings.sync_triggers()
+                # Sync semantic search triggers in db with config
+                self.embeddings.sync_triggers()
+            except ModelUnavailableError as e:
+                # without the model files (first run without internet) smart
+                # search stays off; ordinary search and everything else keep
+                # working, and a notice says what is missing
+                self._report_models_missing(e)
 
         # create communication for updating event descriptions
         self.requestor = InterProcessRequestor()
@@ -283,6 +293,20 @@ class EmbeddingMaintainer(threading.Thread):
         # recordings data
         self.recordings_available_through: dict[str, float] = {}
 
+    def _run_cycle(self) -> None:
+        self._check_camera_config_updates()
+        self._check_enrichment_config_updates()
+        self._process_requests()
+        self._process_updates()
+        self._process_recordings_updates()
+        self._process_review_updates()
+        self._process_frame_updates()
+        self._process_deferred_results()
+        self._expire_dedicated_lpr()
+        self._process_finalized()
+        self._process_event_metadata()
+        self._publish_runtime_devices()
+
     def _sync_genai_processors(self) -> None:
         """Create GenAI post processors for cameras that have GenAI enabled.
 
@@ -338,21 +362,31 @@ class EmbeddingMaintainer(threading.Thread):
         if updated_topics.keys() & GENAI_UPDATE_TOPICS:
             self._sync_genai_processors()
 
+    def _report_models_missing(self, error: ModelUnavailableError) -> None:
+        """Notice for model files that are absent and cannot be fetched."""
+        if self._models_missing_reported == error.model_name:
+            return
+
+        self._models_missing_reported = error.model_name
+        raise_notice(
+            "models_missing",
+            scope=error.model_name,
+            params={
+                "model": error.model_name,
+                "files": ", ".join(error.files),
+            },
+        )
+
     def run(self) -> None:
         """Maintain a SQLite-vec database for semantic search."""
         while not self.stop_event.is_set():
-            self._check_camera_config_updates()
-            self._check_enrichment_config_updates()
-            self._process_requests()
-            self._process_updates()
-            self._process_recordings_updates()
-            self._process_review_updates()
-            self._process_frame_updates()
-            self._process_deferred_results()
-            self._expire_dedicated_lpr()
-            self._process_finalized()
-            self._process_event_metadata()
-            self._publish_runtime_devices()
+            try:
+                self._run_cycle()
+            except ModelUnavailableError as e:
+                # missing model files must not kill this process: the restart
+                # loop takes the whole search page down with it
+                self._report_models_missing(e)
+                time.sleep(5)
 
         # Shutdown deferred processors
         for processor in self.realtime_processors:

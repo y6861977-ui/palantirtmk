@@ -10,9 +10,10 @@ import numpy as np
 import requests
 from PIL import Image
 
-from frigate.const import UPDATE_MODEL_STATE
+from frigate.const import MODEL_CACHE_DIR, UPDATE_MODEL_STATE
+from frigate.notices import resolve_notice
 from frigate.types import ModelStatusTypesEnum
-from frigate.util.downloader import ModelDownloader
+from frigate.util.downloader import ModelDownloader, ModelUnavailableError
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +26,42 @@ class BaseEmbedding(ABC):
         self.model_file = model_file
         self.download_urls = download_urls
         self.downloader: ModelDownloader = None
+        self._unavailable_reported = False
+
+    def _missing_files(self) -> list[str]:
+        """Model files this embedding needs that are not on disk."""
+        download_path = getattr(
+            self, "download_path", os.path.join(MODEL_CACHE_DIR, self.model_name)
+        )
+        names = list(self.download_urls.keys())
+
+        # tokenizers and feature extractors are directories saved next to the
+        # model files by the downloaders that need them
+        tokenizer_file = getattr(self, "tokenizer_file", None)
+        if tokenizer_file:
+            names.append(tokenizer_file)
+
+        return [
+            name
+            for name in names
+            if not os.path.exists(os.path.join(download_path, name))
+        ]
+
+    def _ensure_model(self) -> None:
+        """Load the model, mapping a missing file to ModelUnavailableError."""
+        try:
+            self._load_model_and_utils()
+        except ModelUnavailableError:
+            raise
+        except Exception as e:
+            missing = self._missing_files()
+            if missing:
+                raise ModelUnavailableError(self.model_name, missing) from e
+            raise
+
+        if self._unavailable_reported:
+            self._unavailable_reported = False
+            resolve_notice("models_missing", self.model_name)
 
     def _download_model(self, path: str):
         try:
@@ -81,7 +118,7 @@ class BaseEmbedding(ABC):
     def __call__(
         self, inputs: list[str] | list[Image.Image] | list[str]
     ) -> list[np.ndarray]:
-        self._load_model_and_utils()
+        self._ensure_model()
         processed = self._preprocess_inputs(inputs)
         input_names = self.runner.get_input_names()
         onnx_inputs = {name: [] for name in input_names}

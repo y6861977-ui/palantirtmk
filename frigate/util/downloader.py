@@ -18,6 +18,21 @@ logger = logging.getLogger(__name__)
 # the whole download, so large models still finish.
 DOWNLOAD_TIMEOUT = (15, 60)
 
+
+class ModelUnavailableError(Exception):
+    """A needed model file is not on the machine and cannot be fetched.
+
+    Raised instead of the raw load error so callers can tell "the model is
+    missing, probably offline" apart from a real model failure and keep
+    running without the smart features instead of crashing.
+    """
+
+    def __init__(self, model_name: str, files: list[str]) -> None:
+        self.model_name = model_name
+        self.files = files
+        super().__init__(f"{model_name}: model files missing: {', '.join(files)}")
+
+
 # target path -> first line of the last download error for it; every existing
 # download function swallows its exceptions, so this is how the downloader
 # thread learns why a file is still missing
