@@ -18,6 +18,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from frigate.action_log import (
     SCHEMA_VERSION,
@@ -122,6 +123,22 @@ class TestSchema(ActionLogTestCase):
 
         with self.assertRaises(ActionLogError):
             ActionLog.open(self.db_path)
+
+    def test_damaged_file_raises_action_log_error(self) -> None:
+        # startup treats this error as "no log" and keeps starting, so the
+        # failure must surface as ActionLogError, not a bare sqlite error
+        self.log.close()
+        with open(self.db_path, "wb") as damaged:
+            damaged.write(os.urandom(4096))
+
+        with self.assertRaises(ActionLogError):
+            ActionLog.open(self.db_path)
+
+    def test_open_wraps_os_errors(self) -> None:
+        # runs as root in the test container, so simulate a permission error
+        with mock.patch.object(os, "makedirs", side_effect=PermissionError("denied")):
+            with self.assertRaises(ActionLogError):
+                ActionLog.open(self.db_path)
 
 
 class TestAppendOnlyTriggers(ActionLogTestCase):

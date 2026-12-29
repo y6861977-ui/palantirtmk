@@ -242,11 +242,14 @@ class ActionLog:
     def __init__(self, db_path: str) -> None:
         self._db_path = db_path
         self._lock = threading.Lock()
-        self._conn = self._open_connection()
+        conn: sqlite3.Connection | None = None
         try:
+            conn = self._open_connection()
+            self._conn = conn
             self._init_schema()
         except Exception:
-            self._conn.close()
+            if conn is not None:
+                conn.close()
             raise
 
     @classmethod
@@ -260,21 +263,25 @@ class ActionLog:
             An open ActionLog ready for appends.
 
         Raises:
-            ActionLogError: The file exists with a newer schema version.
+            ActionLogError: The file cannot be opened or initialized, e.g.
+                damaged, unreadable, or written by a newer version.
         """
         path = db_path or default_db_path()
         db_dir = os.path.dirname(path)
 
-        if db_dir:
-            os.makedirs(db_dir, exist_ok=True)
-            os.chmod(db_dir, 0o700)
+        try:
+            if db_dir:
+                os.makedirs(db_dir, exist_ok=True)
+                os.chmod(db_dir, 0o700)
 
-        # apply permissions even when the file already exists, e.g. after a
-        # copy that lost them
-        if os.path.exists(path):
-            os.chmod(path, 0o600)
+            # apply permissions even when the file already exists, e.g. after a
+            # copy that lost them
+            if os.path.exists(path):
+                os.chmod(path, 0o600)
 
-        return cls(path)
+            return cls(path)
+        except (sqlite3.Error, OSError) as err:
+            raise ActionLogError(f"Unable to open action log at {path}: {err}") from err
 
     def _open_connection(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self._db_path, timeout=60, check_same_thread=False)

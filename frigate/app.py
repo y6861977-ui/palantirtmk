@@ -16,7 +16,7 @@ import uvicorn
 from peewee import SqliteDatabase
 from peewee_migrate import Router
 
-from frigate.action_log import ActionLog
+from frigate.action_log import ActionLog, ActionLogError
 from frigate.analytics.reporter import AnalyticsReporter
 from frigate.api.auth import hash_password
 from frigate.api.fastapi_app import create_fastapi_app
@@ -263,9 +263,13 @@ class FrigateApp:
                 chown_to_runtime(db_file)
 
     def init_action_log(self) -> None:
-        # created and opened here so the file exists with the right
-        # permissions from the first run; nothing appends to it yet
-        self.action_log = ActionLog.open()
+        # the log must never stop the system from starting: a damaged or
+        # unwritable file is reported, cameras keep recording, and later
+        # parts decide which actions to block while the log is unavailable
+        try:
+            self.action_log = ActionLog.open()
+        except ActionLogError as err:
+            logger.error("Unable to open the action log: %s", err)
 
     def init_go2rtc(self) -> None:
         for proc in psutil.process_iter(["pid", "name"]):
