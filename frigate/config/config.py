@@ -1028,6 +1028,26 @@ class FrigateConfig(FrigateBaseModel):
         )
         return default
 
+    @model_validator(mode="before")
+    @classmethod
+    def ignore_removed_installation_section(cls, data: Any) -> Any:
+        """Ignore a leftover top-level 'installation' section.
+
+        The installation owner role was removed, including the
+        'installation.ordinary_pc' property that only existed to describe it.
+        Configs written for the role-bearing build must still start, so the
+        leftover section is dropped with a warning instead of failing
+        validation on the forbidden extra key.
+        """
+        if isinstance(data, dict) and "installation" in data:
+            logger.warning(
+                "The 'installation' config section no longer exists and is ignored; remove it from your config"
+            )
+            data = dict(data)
+            data.pop("installation")
+
+        return data
+
     @model_validator(mode="after")
     def post_validation(self, info: ValidationInfo) -> Self:
         # Load plus api from context, if possible.
