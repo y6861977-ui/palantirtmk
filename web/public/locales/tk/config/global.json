@@ -1,37 +1,79 @@
 {
   "version": {
-    "label": "Konfigurasiýanyň wersiýasy"
+    "label": "Konfigurasiýanyň wersiýasy",
+    "description": "Konfigurasiýanyň wersiýasy (san ýa-da setir). Köne görnüşden geçişi we format üýtgemesini anyklamaga kömek edýär."
   },
   "safe_mode": {
     "label": "Howpsuz tertip",
     "description": "Näsazlygy gözlemek üçin Frigate-i az mümkinçilikli howpsuz tertipde işletmek."
   },
   "environment_vars": {
-    "label": "Gurşaw üýtgeýjileri"
+    "label": "Gurşaw üýtgeýjileri",
+    "description": "Home Assistant OS-da Frigate prosesi üçin gurşaw üýtgeýjileri (ady we bahasy). Başga ulgamlarda Docker-iň gurşaw üýtgeýjilerini ulanyň."
   },
   "logger": {
     "label": "Žurnal",
     "description": "Žurnalyň adaty jikme-jikligi we aýry bölekler üçin derejeler.",
     "default": {
-      "label": "Žurnalyň derejesi"
+      "label": "Žurnalyň derejesi",
+      "description": "Žurnalyň adaty jikme-jikligi (debug, info, warning, error)."
+    },
+    "logs": {
+      "label": "Aýry prosesler üçin žurnal derejesi",
+      "description": "Aýry bölekler üçin žurnalyň jikme-jikligini artdyrmak ýa-da azaltmak."
     }
   },
   "auth": {
     "label": "Giriş we parollar",
     "description": "Giriş we sessiýa sazlamalary, şol sanda cookie we synanyşyklaryň çägi.",
     "enabled": {
-      "label": "Giriş barlagyny açmak"
+      "label": "Giriş barlagyny açmak",
+      "description": "Frigate interfeýsine öz ulanyjy ady we paroly bilen girmegi açmak."
     },
     "reset_admin_password": {
-      "label": "Administrator parolyny täzelemek"
+      "label": "Administrator parolyny täzelemek",
+      "description": "Açyk bolsa, Frigate işe girende administratoryň paroly täzelenýär we täze parol žurnala ýazylýar."
+    },
+    "cookie_name": {
+      "label": "JWT cookie-niň ady",
+      "description": "Giriş üçin JWT tokenini saklaýan cookie-niň ady."
+    },
+    "cookie_secure": {
+      "label": "Cookie-niň «secure» belligi",
+      "description": "Giriş cookie-sine hemişe «secure» belligini goýmak. TLS açyk bolsa, Frigate muny özi edýär. TLS Frigate-iň öňündäki proksi serwerde gutarýan bolsa, açyň. TLS portuna birikýän proksi Frigate-i brauzerlere HTTPS arkaly bermeli."
     },
     "session_length": {
-      "label": "Sessiýanyň dowamlylygy"
+      "label": "Sessiýanyň dowamlylygy",
+      "description": "JWT sessiýasynyň dowamlylygy (sekunt)."
+    },
+    "refresh_time": {
+      "label": "Sessiýany uzaltmagyň wagty",
+      "description": "Sessiýanyň gutarmagyna şunça sekunt galanda, ol ýene doly möhlete uzaldylýar."
+    },
+    "failed_login_rate_limit": {
+      "label": "Giriş synanyşyklarynyň çägi",
+      "description": "Paroly saýlap tapmagyň öňüni almak üçin şowsuz giriş synanyşyklaryny çäklendirýän düzgünler."
+    },
+    "trusted_proxies": {
+      "label": "Ygtybarly proksi serwerler",
+      "description": "Synanyşyklar çäklendirilende ulanyjynyň IP salgysyny anyklamak üçin ygtybarly proksi serwerleriň IP salgylary."
+    },
+    "roles": {
+      "label": "Rollaryň kameralary",
+      "description": "Rollaryň haýsy kameralary görýändigi. Sanaw boş bolsa, rol ähli kameralary görýär."
+    },
+    "admin_first_time_login": {
+      "label": "Administratoryň ilkinji girişi",
+      "description": "Açyk bolsa, giriş sahypasynda administratoryň paroly täzelenenden soň nähili girmelidigini düşündirýän salgy görkezilip bilner. "
     }
   },
   "database": {
     "label": "Maglumat binýady",
-    "description": "Frigate-iň obýekt we ýazgy maglumatlaryny saklaýan SQLite binýadynyň sazlamalary."
+    "description": "Frigate-iň obýekt we ýazgy maglumatlaryny saklaýan SQLite binýadynyň sazlamalary.",
+    "path": {
+      "label": "Maglumat bazasynyň ýeri",
+      "description": "Frigate-iň SQLite maglumat bazasynyň faýlynyň saklanýan ýeri."
+    }
   },
   "go2rtc": {
     "label": "go2rtc",
@@ -41,13 +83,55 @@
     "label": "MQTT",
     "description": "MQTT serwerine birikmegiň we oňa maglumat, surat we waka ibermegiň sazlamalary.",
     "enabled": {
-      "label": "MQTT açmak"
+      "label": "MQTT açmak",
+      "description": "Ýagdaýlary, wakalary we suratlary MQTT arkaly ibermegi açmak ýa-da öçürmek."
+    },
+    "host": {
+      "label": "MQTT hosty",
+      "description": "MQTT serweriniň host ady ýa-da IP salgysy."
+    },
+    "port": {
+      "label": "MQTT porty",
+      "description": "MQTT serweriniň porty (adaty MQTT üçin köplenç 1883)."
+    },
+    "topic_prefix": {
+      "label": "Temanyň başy",
+      "description": "Frigate-iň ähli MQTT temalarynyň başynda goýulýan söz. Birnäçe Frigate işleýän bolsa, her birinde başga bolmaly."
+    },
+    "client_id": {
+      "label": "Müşderi belgisi (Client ID)",
+      "description": "MQTT serwerine birikmek üçin belgi. Her Frigate-de başga bolmaly."
+    },
+    "stats_interval": {
+      "label": "Statistikany ibermegiň aralygy",
+      "description": "Ulgamyň we kameralaryň statistikasynyň näçe sekuntdan bir MQTT-e iberilýändigi."
     },
     "user": {
-      "label": "MQTT ulanyjy ady"
+      "label": "MQTT ulanyjy ady",
+      "description": "MQTT ulanyjy ady (hökman däl). Gurşaw üýtgeýjileri ýa-da «secrets» arkaly hem berip bolýar."
     },
     "password": {
-      "label": "MQTT paroly"
+      "label": "MQTT paroly",
+      "description": "MQTT paroly (hökman däl). Gurşaw üýtgeýjileri ýa-da «secrets» arkaly hem berip bolýar."
+    },
+    "tls_ca_certs": {
+      "label": "TLS CA sertifikatlary",
+      "description": "Serwere TLS arkaly birikmek üçin CA sertifikatynyň ýeri (sertifikat öz-özünden gol çekilen bolsa)."
+    },
+    "tls_client_cert": {
+      "label": "Müşderi sertifikaty",
+      "description": "Iki taraplaýyn TLS barlagy üçin müşderi sertifikatynyň ýeri. Sertifikat ulanylsa, ulanyjy adyny we paroly ýazmaň."
+    },
+    "tls_client_key": {
+      "label": "Müşderi açary",
+      "description": "Müşderi sertifikatynyň gizlin açarynyň ýeri."
+    },
+    "tls_insecure": {
+      "label": "Howpsuz däl TLS",
+      "description": "Host adyny barlamazdan TLS birikmesine rugsat bermek (maslahat berilmeýär)."
+    },
+    "qos": {
+      "description": "MQTT iberişiniň we kabul edişiniň hyzmat derejesi (Quality of Service: 0, 1 ýa-da 2)."
     }
   },
   "notifications": {
@@ -64,42 +148,118 @@
     "cooldown": {
       "label": "Bildirişleriň aralygy",
       "description": "Gaty köp bildiriş gelmez ýaly, iki bildirişiň arasyndaky wagt (sekunt)."
+    },
+    "ttl": {
+      "label": "Bildirişiň garaşýan wagty",
+      "description": "Duýduryş dowam edýän wagty iberilen bildirişiň enjamyňyz elýeterli däl bolsa näme edilýändigi. «Immediate» bildirişi derrew ýetirýär ýa-da ýatyrýar. «Reliable» ony 30 sekunda çenli gaýtalap iberýär. Duýduryş gutaranda iberilýän bildiriş hemişe bir sagada çenli saklanýar."
+    },
+    "enabled_in_config": {
+      "label": "Bildirişleriň başdaky ýagdaýy",
+      "description": "Konfigurasiýa faýlynda bildirişleriň açyk bolandygyny görkezýär."
     }
   },
   "networking": {
     "label": "Tor",
     "description": "Tor sazlamalary, mysal üçin, IPv6.",
     "ipv6": {
+      "label": "IPv6 sazlamalary",
+      "description": "Frigate-iň tor hyzmatlary üçin IPv6 sazlamalary.",
       "enabled": {
-        "label": "IPv6 açmak"
+        "label": "IPv6 açmak",
+        "description": "Mümkin bolan ýerlerde Frigate hyzmatlary (API we interfeýs) üçin IPv6 açmak."
+      }
+    },
+    "listen": {
+      "label": "Diňlenýän portlaryň sazlamalary",
+      "description": "Içki we daşky portlaryň sazlamalary. Bu tejribeli ulanyjylar üçin. Köp ýagdaýda munuň ýerine Docker compose faýlynyň «ports» bölümini üýtgetmek maslahat berilýär.",
+      "internal": {
+        "label": "Içki port",
+        "description": "Frigate-iň içki porty (başdaky baha 5000)."
+      },
+      "external": {
+        "label": "Daşky port",
+        "description": "Frigate-iň daşky porty (başdaky baha 8971)."
       }
     }
   },
   "proxy": {
     "label": "Proksi",
     "description": "Ulanyjyny öňünden barlaýan proksi serweriň aňyrsynda işlemegiň sazlamalary.",
+    "header_map": {
+      "label": "Sözbaşylaryň gabatlygy",
+      "description": "Proksi serwerden gelýän sözbaşylaryň (header) Frigate-iň ulanyjy we rol meýdançalaryna gabatlygy.",
+      "user": {
+        "label": "Ulanyjy sözbaşysy",
+        "description": "Proksi serweriň barlan ulanyjysynyň adyny saklaýan sözbaşy (header)."
+      },
+      "role": {
+        "label": "Rol sözbaşysy",
+        "description": "Proksi serweriň barlan ulanyjysynyň roluny ýa-da toparlaryny saklaýan sözbaşy (header)."
+      },
+      "role_map": {
+        "label": "Rollaryň gabatlygy",
+        "description": "Proksi serwerdäki toparlaryň Frigate rollaryna gabatlygy (mysal üçin, administratorlar topary «admin» roluna)."
+      }
+    },
+    "logout_url": {
+      "label": "Çykyş salgysy",
+      "description": "Ulanyjy proksi arkaly çykanda açylýan URL salgy."
+    },
+    "auth_secret": {
+      "label": "Proksiniň gizlin açary",
+      "description": "Ygtybarly proksini barlamak üçin X-Proxy-Secret sözbaşysy bilen deňeşdirilýän gizlin açar (hökman däl)."
+    },
     "default_role": {
-      "label": "Adaty rol"
+      "label": "Adaty rol",
+      "description": "Rol gabatlygy tapylmadyk proksi ulanyjylaryna berilýän rol. Beýle ulanyjylara girişi gadagan etmek üçin «none» goýuň."
+    },
+    "separator": {
+      "label": "Bölüji belgi",
+      "description": "Proksi sözbaşylarynda birnäçe bahany bölýän belgi."
     }
   },
   "telemetry": {
     "label": "Telemetriýa",
     "description": "Ulgamyň görkezijileri, şol sanda wideokarta we tor ýüki.",
     "analytics": {
-      "label": "Anonim maglumaty paýlaşmak"
+      "label": "Anonim maglumaty paýlaşmak",
+      "description": "Frigate-i ösdürýänlere nämäni goldamalydygyny çözmäge kömek etmek üçin günde bir gezek ulanylyş barada anonim hasabat ibermek. Bu açylýança hiç zat iberilmeýär."
+    },
+    "network_interfaces": {
+      "label": "Tor interfeýsleri",
+      "description": "Maglumat tizligi ölçenýän tor interfeýsleriniň atlarynyň başy."
     },
     "stats": {
-      "label": "Ulgamyň görkezijileri"
+      "label": "Ulgamyň görkezijileri",
+      "description": "Ulgamyň we wideokartanyň statistikasyny ýygnamagy açýan ýa-da öçürýän sazlamalar.",
+      "amd_gpu_stats": {
+        "label": "AMD wideokartasynyň statistikasy",
+        "description": "AMD wideokartasy bar bolsa, onuň statistikasyny ýygnamak."
+      },
+      "intel_gpu_stats": {
+        "label": "Intel wideokartasynyň statistikasy",
+        "description": "Intel wideokartasy bar bolsa, onuň statistikasyny ýygnamak."
+      },
+      "network_bandwidth": {
+        "label": "Toruň maglumat tizligi",
+        "description": "Kameralaryň ffmpeg prosesleriniň we detektorlaryň maglumat tizligini aýratynlykda ölçemek (goşmaça ulgam rugsady gerek)."
+      },
+      "intel_gpu_device": {
+        "label": "Intel wideokarta enjamy",
+        "description": "Birnäçe Intel wideokartasy bar bolsa, statistikasy alynjak enjamyň PCI salgysy ýa-da DRM ýoly (mysal üçin /dev/dri/card1)."
+      }
     },
     "version_check": {
-      "label": "Täze wersiýany barlamak"
+      "label": "Täze wersiýany barlamak",
+      "description": "Frigate-iň täze wersiýasynyň çykandygyny internet arkaly barlamak."
     }
   },
   "tls": {
     "label": "TLS",
     "description": "Frigate-iň web salgysynyň (port 8971) TLS sazlamalary.",
     "enabled": {
-      "label": "TLS açmak"
+      "label": "TLS açmak",
+      "description": "Görkezilen TLS portunda Frigate-iň interfeýsi we API üçin TLS açmak."
     }
   },
   "ui": {
@@ -121,24 +281,77 @@
   "models": {
     "label": "Anyklama modelleri",
     "description": "Obýekt anyklama modelleri we olaryň işleýän enjamlary. Kameranyň detect.scene bahasy haýsy modeliň sahnasyna gabat gelse, şol model ulanylýar; gabat gelmese, «default» modeli ulanylýar.",
+    "scene": {
+      "label": "Modeliň sahnasy",
+      "description": "Bu modeliň haýsy görnüşli ýerdäki kameralar üçin niýetlenendigi, mysal üçin «thermal». Kamera modeli detect.scene bahasynyň gabat gelmegi boýunça saýlaýar. Baha görkezilmedik kameralarda «default» model ulanylýar."
+    },
     "devices": {
-      "label": "Anyklama enjamy"
+      "label": "Anyklama enjamy",
+      "description": "Modeliň işleýän enjamlary, «<detector>» ýa-da «<detector>:<device>» görnüşinde (mysal üçin «edgetpu:pci:0» ýa-da «openvino:GPU»). Bir enjam birnäçe gezek ýazylsa, onda goşmaça anyklama prosesleri işleýär."
+    },
+    "path": {
+      "label": "Öz anyklama modeliňiziň ýeri",
+      "description": "Öz anyklama modeliňiziň faýlynyň ýeri (Frigate+ modelleri üçin plus://<model_id>)."
+    },
+    "labelmap_path": {
+      "label": "Öz detektoryňyzyň bellikler faýly",
+      "description": "Detektoryň san görnüşindäki synplaryny bellik atlaryna öwürýän faýlyň ýeri."
+    },
+    "width": {
+      "label": "Modele berilýän şekiliň ini",
+      "description": "Modele berilýän şekiliň ini (piksel)."
+    },
+    "height": {
+      "label": "Modele berilýän şekiliň beýikligi",
+      "description": "Modele berilýän şekiliň beýikligi (piksel)."
+    },
+    "labelmap": {
+      "label": "Bellikler sanawyny üýtgetmek",
+      "description": "Adaty bellikler sanawyna goşulýan ýa-da onuň ýerine ulanylýan ýazgylar."
+    },
+    "attributes_map": {
+      "label": "Obýektleriň alamatlary",
+      "description": "Obýekt bellikleriniň alamat belliklerine gabatlygy (mysal üçin 'car' -> ['license_plate'])."
+    },
+    "input_pixel_format": {
+      "label": "Modele berilýän şekiliň reňk görnüşi",
+      "description": "Modeliň garaşýan reňk görnüşi: «rgb», «bgr» ýa-da «yuv»."
+    },
+    "model_type": {
+      "label": "Anyklama modeliniň görnüşi",
+      "description": "Modeliň gurluşynyň görnüşi (ssd, yolox, yolonas, yolo-generic, rfdetr, dfine). Käbir detektorlar muny işi tizleşdirmek üçin ulanýar."
     }
   },
   "genai": {
     "label": "Emeli aňyň konfigurasiýasy",
     "description": "Obýektleri we wakalary beýan edýän emeli aň hyzmatlarynyň sazlamalary.",
     "api_key": {
-      "label": "API açary"
+      "label": "API açary",
+      "description": "Käbir prowaýderler üçin gerek bolan API açary (gurşaw üýtgeýjileri arkaly hem berip bolýar)."
+    },
+    "base_url": {
+      "label": "Esasy URL salgy",
+      "description": "Öz serweriňizde işleýän ýa-da laýyk gelýän prowaýderiň esasy URL salgysy (mysal üçin Ollama)."
     },
     "model": {
-      "label": "Model"
+      "label": "Model",
+      "description": "Beýan we gysga mazmun döretmek üçin prowaýderiň ulanylýan modeli."
     },
     "provider": {
-      "label": "Prowaýder"
+      "label": "Prowaýder",
+      "description": "Ulanylýan emeli aň prowaýderi (mysal üçin: ollama, gemini, openai)."
     },
     "roles": {
-      "label": "Rollar"
+      "label": "Rollar",
+      "description": "Emeli aňyň rollary (chat, descriptions, embeddings, transcribe). Her rolda bir prowaýder bolýar. Başda diňe chat, descriptions we embeddings berilýär, transcribe roluny özüňiz goşmaly."
+    },
+    "provider_options": {
+      "label": "Prowaýderiň sazlamalary",
+      "description": "Emeli aň müşderisine berilýän, prowaýdere degişli goşmaça sazlamalar."
+    },
+    "runtime_options": {
+      "label": "Işleýän wagtyndaky sazlamalar",
+      "description": "Her soragda prowaýdere berilýän sazlamalar."
     }
   },
   "audio": {
@@ -162,10 +375,19 @@
     },
     "filters": {
       "label": "Ses süzgüçleri",
+      "description": "Aýry-aýry ses görnüşleri üçin süzgüçler, mysal üçin ýalňyş anyklamagy azaldýan takyklyk çägi.",
       "threshold": {
         "label": "Sesiň iň pes takyklygy",
         "description": "Ses wakasynyň hasaba alynmagy üçin iň pes takyklyk."
       }
+    },
+    "enabled_in_config": {
+      "label": "Ses anyklamagyň başdaky ýagdaýy",
+      "description": "Konfigurasiýa faýlynda ses anyklamagyň açyk bolandygyny görkezýär."
+    },
+    "num_threads": {
+      "label": "Anyklama akymlarynyň sany (CPU threads)",
+      "description": "Ses anyklamak üçin ulanylýan prosessor akymlarynyň sany (threads)."
     }
   },
   "birdseye": {
@@ -179,17 +401,41 @@
       "label": "Işjeňligiň görnüşleri",
       "description": "Kameranyň Birdseye görnüşine haýsy ýagdaýda goşulýandygy."
     },
+    "restream": {
+      "label": "RTSP gaýtadan ýaýlymy",
+      "description": "Birdseye görnüşini RTSP akymy hökmünde gaýtadan ýaýlyma bermek. Açylsa, Birdseye üznüksiz işleýär."
+    },
     "width": {
-      "label": "Ini"
+      "label": "Ini",
+      "description": "Birdseye şekiliniň ini (piksel)."
     },
     "height": {
-      "label": "Beýikligi"
+      "label": "Beýikligi",
+      "description": "Birdseye şekiliniň beýikligi (piksel)."
+    },
+    "quality": {
+      "label": "Şekiliň hili",
+      "description": "Birdseye-iň mpeg1 akymynyň hili (1 iň ýokary, 31 iň pes)."
+    },
+    "inactivity_threshold": {
+      "label": "Hereketsizlik çägi",
+      "description": "Kamerada şunça sekunt hereket bolmasa, ol Birdseye görnüşinden aýrylýar."
     },
     "layout": {
       "label": "Ýerleşişi",
+      "description": "Kameralaryň Birdseye görnüşinde ýerleşişiniň sazlamalary.",
+      "scaling_factor": {
+        "label": "Ulaltma koeffisiýenti",
+        "description": "Kameralaryň ýerleşişi hasaplananda ulanylýan ulaltma koeffisiýenti (1.0 bilen 5.0 aralygynda)."
+      },
       "max_cameras": {
-        "label": "Iň köp kamera"
+        "label": "Iň köp kamera",
+        "description": "Birdseye görnüşinde bir wagtda görkezilýän kameralaryň iň köp sany. Iň soňky işjeň kameralar görkezilýär."
       }
+    },
+    "idle_heartbeat_fps": {
+      "label": "Hereketsiz wagtdaky kadr/s",
+      "description": "Hereket ýok wagty Birdseye-iň soňky kadrynyň sekuntda näçe gezek gaýtadan iberilýändigi. Öçürmek üçin 0 goýuň."
     },
     "order": {
       "label": "Ýeri",
@@ -212,47 +458,164 @@
       "description": "Anyklama akymynyň kadrlarynyň ini (piksel). Akymyň öz ölçegini ulanmak üçin boş goýuň."
     },
     "scene": {
-      "label": "Anyklama sahnasy"
+      "label": "Anyklama sahnasy",
+      "description": "Bu kameranyň görýän ýeriniň görnüşi. Oňa görä sazlanan modelleriň haýsysynyň işlejekdigi saýlanýar. «default» galdyrylan kameralarda sahnasy «default» bolan model işleýär."
     },
     "fps": {
       "label": "Sekuntda anyklanýan kadr",
       "description": "Sekuntda näçe kadrda anyklama geçirmeli. Pes baha prosessory az ýükleýär. Maslahat berilýän baha 5; diňe örän çalt hereket edýän obýektler üçin ýokary goýuň, iň köp 10."
     },
+    "min_initialized": {
+      "label": "Yzarlamaga başlamak üçin kadr sany",
+      "description": "Obýekti yzarlap başlamak üçin onuň yzly-yzyna näçe gezek anyklanmalydygy. Ýalňyş anyklama köp bolsa, köpeldiň. Başdaky baha: sekuntdaky kadr sanynyň ýarysy."
+    },
+    "max_disappeared": {
+      "label": "Obýektiň görünmeýän kadrlarynyň iň köp sany",
+      "description": "Obýekt şunça kadrda anyklanmasa, ol giden hasaplanýar."
+    },
     "stationary": {
+      "label": "Gozganman duran obýektler",
+      "description": "Belli bir wagtlap gozganman duran obýektleri anyklamagyň we dolandyrmagyň sazlamalary.",
+      "interval": {
+        "label": "Duran obýekti barlamagyň aralygy",
+        "description": "Duran obýektiň ýerindedigini barlamak üçin näçe kadrdan bir anyklama geçirilýändigi."
+      },
+      "threshold": {
+        "label": "Duran hasaplanmagyň çägi",
+        "description": "Obýektiň duran hasaplanmagy üçin ýeriniň näçe kadrda üýtgemeli däldigi."
+      },
       "max_frames": {
-        "label": "Iň köp kadr"
+        "label": "Iň köp kadr",
+        "description": "Duran obýektiň näçe wagtlap yzarlanýandygyny çäklendirýär.",
+        "default": {
+          "label": "Iň köp kadr (umumy baha)",
+          "description": "Duran obýekti yzarlamak bes edilýänçä geçýän iň köp kadr sany."
+        },
+        "objects": {
+          "label": "Aýry-aýry obýektler üçin iň köp kadr",
+          "description": "Aýry-aýry duran obýektleri yzarlamagyň iň köp kadr sany."
+        }
+      },
+      "classifier": {
+        "label": "Duran obýekti şekil boýunça barlamak",
+        "description": "Çarçuwa titrese-de, obýektiň hakykatdan duranyny şekil boýunça anyklamak."
       }
+    },
+    "annotation_offset": {
+      "label": "Bellikleriň süýşmesi",
+      "description": "Wagt çyzygyndaky çarçuwalar ýazga gabat geler ýaly, anyklama bellikleriniň näçe millisekunt süýşürilýändigi. Baha položitel ýa-da otrisatel bolup biler."
     }
   },
   "ffmpeg": {
     "label": "FFmpeg",
-    "description": "FFmpeg sazlamalary: programmanyň ýeri, parametrler, enjam tizleşdirmesi we her roluň çykyş parametrleri."
+    "description": "FFmpeg sazlamalary: programmanyň ýeri, parametrler, enjam tizleşdirmesi we her roluň çykyş parametrleri.",
+    "path": {
+      "label": "FFmpeg-iň ýeri",
+      "description": "Ulanyljak FFmpeg programmasynyň doly ýoly ýa-da wersiýasy («7.0» ýa-da «8.0»)."
+    },
+    "global_args": {
+      "label": "FFmpeg-iň umumy parametrleri",
+      "description": "FFmpeg proseslerine berilýän umumy parametrler."
+    },
+    "hwaccel_args": {
+      "label": "Enjam tizleşdirmesiniň parametrleri",
+      "description": "FFmpeg üçin enjam tizleşdirmesiniň parametrleri. Enjamyňyza laýyk taýýar sazlamany ulanmak maslahat berilýär."
+    },
+    "input_args": {
+      "label": "Giriş parametrleri",
+      "description": "FFmpeg-iň giriş akymlaryna ulanylýan parametrler."
+    },
+    "output_args": {
+      "label": "Çykyş parametrleri",
+      "description": "FFmpeg-iň «detect» we «record» ýaly rollary üçin adaty çykyş parametrleri.",
+      "detect": {
+        "label": "Anyklamanyň çykyş parametrleri",
+        "description": "«detect» rolly akymlar üçin adaty çykyş parametrleri."
+      },
+      "record": {
+        "label": "Ýazgynyň çykyş parametrleri",
+        "description": "«record» rolly akymlar üçin adaty çykyş parametrleri."
+      },
+      "record_sub": {
+        "label": "Goşmaça akymyň ýazgysynyň çykyş parametrleri",
+        "description": "«record_sub» rolly akymlar üçin çykyş parametrleri. Görkezilmese, ýazgynyň çykyş parametrleri ulanylýar."
+      }
+    },
+    "retry_interval": {
+      "label": "FFmpeg-iň gaýtadan birikýän wagty",
+      "description": "Kameranyň akymy kesilenden soň gaýtadan birikmezden öň näçe sekunt garaşylýandygy. Başdaky baha 10."
+    },
+    "apple_compatibility": {
+      "label": "Apple enjamlary bilen laýyklyk",
+      "description": "H.265 ýazgysy Apple enjamlarynda gowy oýnalar ýaly HEVC belligini goşmak."
+    },
+    "gpu": {
+      "label": "Wideokartanyň belgisi",
+      "description": "Enjam tizleşdirmesi üçin ulanylýan wideokartanyň tertip belgisi."
+    },
+    "inputs": {
+      "label": "Kameranyň giriş akymlary",
+      "description": "Bu kameranyň giriş akymlarynyň sanawy (salgylary we rollary).",
+      "path": {
+        "label": "Akymyň salgysy",
+        "description": "Kameranyň giriş akymynyň URL salgysy ýa-da ýoly."
+      },
+      "roles": {
+        "label": "Akymyň rollary",
+        "description": "Bu giriş akymynyň rollary."
+      },
+      "global_args": {
+        "label": "FFmpeg-iň umumy parametrleri",
+        "description": "Bu giriş akymy üçin FFmpeg-iň umumy parametrleri."
+      },
+      "hwaccel_args": {
+        "label": "Enjam tizleşdirmesiniň parametrleri",
+        "description": "Bu giriş akymy üçin enjam tizleşdirmesiniň parametrleri."
+      },
+      "input_args": {
+        "label": "Giriş parametrleri",
+        "description": "Diňe şu akym üçin giriş parametrleri."
+      }
+    }
   },
   "live": {
     "label": "Göni ýaýlymy oýnatmak",
     "description": "jsmpeg göni ýaýlymynyň ölçegi we hili. go2rtc arkaly görkezilýän kameralara täsir etmeýär.",
     "streams": {
-      "label": "Göni ýaýlym akymlarynyň atlary"
+      "label": "Göni ýaýlym akymlarynyň atlary",
+      "description": "Sazlanan akym atlarynyň göni ýaýlymda ulanylýan go2rtc atlaryna gabatlygy."
     },
     "transcode": {
       "label": "Öwrülen akymlar",
+      "description": "Gerek bolanda go2rtc tarapyndan öwrülýän, hili pes göni ýaýlym akymlary.",
       "enabled": {
-        "label": "Öwrülen akymlary açmak"
+        "label": "Öwrülen akymlary açmak",
+        "description": "Biri görýän wagty go2rtc tarapyndan öwrülýän, hili pes göni ýaýlym akymlaryny goşmak."
       },
       "source": {
-        "label": "Asyl akym"
+        "label": "Asyl akym",
+        "description": "Öwrüljek go2rtc akymy. Görkezilmese, göni ýaýlymyň birinji akymy ulanylýar."
       },
       "qualities": {
+        "label": "Hiller",
+        "description": "Her hil üçin bir öwrülen akym goşulýar.",
         "height": {
-          "label": "Beýikligi"
+          "label": "Beýikligi",
+          "description": "Şekiliň beýikligi (piksel). Ini asyl akymyň taraplar gatnaşygyna görä saýlanýar."
+        },
+        "bitrate": {
+          "label": "Tizligi",
+          "description": "Wideonyň maksat edilýän we iň ýokary tizligi (kbit/s)."
         }
       }
     },
     "height": {
-      "label": "Göni ýaýlymyň beýikligi"
+      "label": "Göni ýaýlymyň beýikligi",
+      "description": "jsmpeg göni ýaýlymynyň interfeýsdäki beýikligi (piksel). Anyklama akymynyň beýikliginden uly bolmaly däl."
     },
     "quality": {
-      "label": "Göni ýaýlymyň hili"
+      "label": "Göni ýaýlymyň hili",
+      "description": "jsmpeg akymynyň hili (1 iň ýokary, 31 iň pes)."
     }
   },
   "motion": {
@@ -267,7 +630,12 @@
       "description": "Hereket hasaplanmagy üçin pikseliň näçe üýtgemelidigi. Baha näçe ýokary bolsa, duýgurlyk şonça pes (1-255)."
     },
     "lightning_threshold": {
-      "label": "Ýyldyrym çägi"
+      "label": "Ýyldyrym çägi",
+      "description": "Ýyldyrym ýaly gysga ýagtylyk üýtgemesini anyklap, hasaba almazlygyň çägi (pes baha has duýgur, 0.3 bilen 1.0 aralygynda). Bu hereket anyklamagy doly öçürmeýär: çäkden geçilende diňe indiki kadrlar seljerilmeýär. Şeýle wagtda hem hereketli ýazgy döredilýär."
+    },
+    "skip_motion_threshold": {
+      "label": "Hereketi hasaba almazlyk çägi",
+      "description": "0.0 bilen 1.0 aralygynda baha goýulsa we bir kadrda şekiliň şundan köp bölegi üýtgese, hereket hasaba alynmaýar we anyklama derrew täzeden sazlanýar. Bu ýyldyrym we tupan wagtynda prosessoryň ýüküni we ýalňyş anyklamany azaldyp biler, ýöne hakyky wakany sypdyrmak hem mümkin, mysal üçin PTZ kamera obýekti yzarlaýan wagty. Ýagny ýa birnäçe megabaýt ýazgy ýitýär, ýa-da birnäçe gysga wideo görmeli bolýar. Öçürmek üçin boş goýuň."
     },
     "improve_contrast": {
       "label": "Kontrasty gowulandyrmak",
@@ -282,7 +650,16 @@
       "description": "Hereket hasaplananda kadryň kiçeldilýän beýikligi (piksel)."
     },
     "mask": {
-      "label": "Maskanyň koordinatalary"
+      "label": "Maskanyň koordinatalary",
+      "description": "Hereket maskasynyň köpburçlugynyň x,y koordinatalary, tertip boýunça."
+    },
+    "mqtt_off_delay": {
+      "label": "MQTT «off» ýagdaýynyň gijikmesi",
+      "description": "Soňky hereketden näçe sekunt soň MQTT-e «off» ýagdaýynyň iberilýändigi."
+    },
+    "enabled_in_config": {
+      "label": "Hereket anyklamagyň başdaky ýagdaýy",
+      "description": "Konfigurasiýa faýlynda hereket anyklamagyň açyk bolandygyny görkezýär."
     }
   },
   "objects": {
@@ -339,6 +716,14 @@
         "label": "Suratlary ulanmak",
         "description": "Beýan döretmek üçin kiçi suratlaryň ýerine obýektiň suratlaryny ulanmak."
       },
+      "prompt": {
+        "label": "Beýan üçin görkezme",
+        "description": "Emeli aň beýan döredende ulanylýan adaty görkezme."
+      },
+      "object_prompts": {
+        "label": "Obýektler üçin görkezmeler",
+        "description": "Aýry-aýry obýektler üçin emeli aňa berilýän görkezmeler."
+      },
       "objects": {
         "label": "Beýan edilýän obýektler",
         "description": "Emeli aňa iberilýän obýekt görnüşleriniň sanawy."
@@ -348,10 +733,37 @@
         "description": "Beýan döremegi üçin obýektiň girmeli zolaklary."
       },
       "debug_save_thumbnails": {
-        "label": "Kiçi suratlary saklamak"
+        "label": "Kiçi suratlary saklamak",
+        "description": "Barlag üçin emeli aňa iberilen kiçi suratlary saklamak."
+      },
+      "send_triggers": {
+        "label": "Emeli aňa ibermegiň şertleri",
+        "description": "Kadrlaryň emeli aňa haçan iberilýändigi (yzarlama gutaranda, täzelenenden soň we ş.m.).",
+        "tracked_object_end": {
+          "label": "Gutaranda ibermek",
+          "description": "Obýekti yzarlamak gutaranda emeli aňa sorag ibermek."
+        },
+        "after_significant_updates": {
+          "label": "Emeli aňa ir ibermek",
+          "description": "Yzarlanýan obýektde görkezilen sanda uly üýtgeşme bolandan soň emeli aňa sorag ibermek."
+        }
+      },
+      "enabled_in_config": {
+        "label": "Emeli aňyň başdaky ýagdaýy",
+        "description": "Konfigurasiýa faýlynda emeli aňyň açyk bolandygyny görkezýär."
       }
     },
     "filters_attribute": {
+      "label": "Alamat süzgüçleri",
+      "description": "Ýalňyş anyklamagy azaltmak üçin anyklanan alamatlara ulanylýan süzgüçler (meýdan, gatnaşyk, takyklyk).",
+      "min_area": {
+        "label": "Alamatyň iň kiçi meýdany",
+        "description": "Bu alamatyň çarçuwasynyň iň kiçi meýdany. Pikselde (bitin san) ýa-da kadryň bölegi hökmünde (0.000001 bilen 0.99 aralygynda) görkeziň."
+      },
+      "max_area": {
+        "label": "Alamatyň iň uly meýdany",
+        "description": "Bu alamatyň çarçuwasynyň iň uly meýdany. Pikselde (bitin san) ýa-da kadryň bölegi hökmünde (0.000001 bilen 0.99 aralygynda) görkeziň."
+      },
       "min_ratio": {
         "label": "Iň kiçi taraplar gatnaşygy",
         "description": "Çarçuwanyň ininiň beýikligine iň kiçi gatnaşygy."
@@ -361,10 +773,12 @@
         "description": "Çarçuwanyň ininiň beýikligine iň uly gatnaşygy."
       },
       "threshold": {
-        "label": "Takyklyk çägi"
+        "label": "Takyklyk çägi",
+        "description": "Alamatyň dogry anyklanan hasaplanmagy üçin ortaça takyklyk."
       },
       "min_score": {
-        "label": "Iň pes takyklyk"
+        "label": "Iň pes takyklyk",
+        "description": "Bu alamatyň öz obýektine degişli hasaplanmagy üçin bir kadrdaky iň pes takyklyk."
       },
       "mask": {
         "label": "Süzgüjiň maskasy",
@@ -449,9 +863,17 @@
     },
     "export": {
       "label": "Eksport sazlamalary",
+      "description": "Eksport sazlamalary, mysal üçin tizleşdirilen wideo we enjam tizleşdirmesi.",
+      "hwaccel_args": {
+        "label": "Eksport üçin enjam tizleşdirmesiniň parametrleri",
+        "description": "Eksport etmekde we wideony öwürmekde ulanylýan enjam tizleşdirmesiniň parametrleri."
+      },
       "max_concurrent": {
         "label": "Birwagtda iň köp eksport",
         "description": "Birwagtda näçe eksport işiniň ýerine ýetirilýändigi."
+      },
+      "chapters": {
+        "label": "Eksport edilen wideonyň içindäki bölümler"
       }
     },
     "preview": {
@@ -509,6 +931,10 @@
           "description": "Nämäni saklamaly: all (ähli bölekler), motion (hereketli bölekler) ýa-da active_objects (hereketdäki obýektli bölekler)."
         }
       }
+    },
+    "enabled_in_config": {
+      "label": "Ýazgynyň başdaky ýagdaýy",
+      "description": "Konfigurasiýa faýlynda ýazgynyň açyk bolandygyny görkezýär."
     }
   },
   "review": {
@@ -528,6 +954,10 @@
       "required_zones": {
         "label": "Hökmany zolaklar",
         "description": "Duýduryş döremegi üçin obýektiň girmeli zolaklary. Islendik zolak üçin boş goýuň."
+      },
+      "enabled_in_config": {
+        "label": "Duýduryşlaryň başdaky ýagdaýy",
+        "description": "Konfigurasiýa faýlynda duýduryşlaryň açyk bolandygyny görkezýär."
       },
       "cutoff_time": {
         "label": "Duýduryşyň tamamlanýan wagty",
@@ -552,6 +982,10 @@
       "cutoff_time": {
         "label": "Anyklamanyň tamamlanýan wagty",
         "description": "Anyklama sebäp bolan hereket kesilenden näçe sekunt soň anyklamanyň tamamlanýandygy."
+      },
+      "enabled_in_config": {
+        "label": "Anyklamalaryň başdaky ýagdaýy",
+        "description": "Konfigurasiýa faýlynda anyklamalaryň açyk bolandygyny görkezýär."
       }
     },
     "genai": {
@@ -569,12 +1003,37 @@
         "label": "Anyklamalar üçin emeli aňy açmak",
         "description": "Anyklamalaryň beýanyny emeli aň arkaly döretmek."
       },
+      "image_source": {
+        "label": "Wakanyň suratlarynyň çeşmesi",
+        "description": "Emeli aňa iberilýän suratlaryň çeşmesi («preview» ýa-da «recordings»). «recordings» kadrlarynyň hili ýokary, ýöne köp token sarp edýär."
+      },
+      "additional_concerns": {
+        "label": "Goşmaça üns berilmeli zatlar",
+        "description": "Bu kameradaky wakalara baha berlende emeli aňyň üns bermeli goşmaça bellikleriniň sanawy."
+      },
       "debug_save_thumbnails": {
-        "label": "Kiçi suratlary saklamak"
+        "label": "Kiçi suratlary saklamak",
+        "description": "Barlag üçin emeli aňa iberilýän kiçi suratlary saklamak."
+      },
+      "enabled_in_config": {
+        "label": "Emeli aňyň başdaky ýagdaýy",
+        "description": "Konfigurasiýa faýlynda wakalaryň emeli aň beýanynyň açyk bolandygyny görkezýär."
       },
       "preferred_language": {
         "label": "Beýanyň dili",
         "description": "Emeli aňyň haýsy dilde jogap bermelidigi."
+      },
+      "frame_mode": {
+        "label": "Kadrlaryň berlişi",
+        "description": "Kadrlaryň modele nähili berilýändigi. «frames» ilki görkezmäni, soň kadrlary iberýär: bu kadrlaryň yzygiderliligine özi gowy düşünýän modellere laýyk. «annotated_frames» her kadry belgileýär we obýekt yzarlamasyndan alnan bellikleri goşýar: bu gaýtalanýan ýa-da yzyna gaýdýan hereketde ýalňyşýan modellere kömek edýär."
+      },
+      "response_style": {
+        "label": "Jogabyň ýazuw usuly",
+        "description": "Emeli aň beýanlarynyň ýazuw usuly. Taýýar usullar sözbaşynyň, gysga mazmunyň we sahna beýanynyň äheňini we jikme-jikligini üýtgedýär. «default» içki görkezmäni üýtgetmeýär."
+      },
+      "activity_context_prompt": {
+        "label": "Ýagdaý barada görkezme",
+        "description": "Emeli aň dogry netije çykarar ýaly, nämäniň şübheli, nämäniň adaty hereketdigini düşündirýän öz görkezmäňiz."
       }
     }
   },
@@ -630,7 +1089,8 @@
       "description": "Sene we wagtyň suratdaky ýeri (tl/tr/bl/br)."
     },
     "format": {
-      "label": "Sene we wagtyň formaty"
+      "label": "Sene we wagtyň formaty",
+      "description": "Suratdaky sene we wagtyň görnüşi (Python sene kodlary)."
     },
     "color": {
       "label": "Sene we wagtyň reňki",
@@ -653,28 +1113,99 @@
       "description": "Sene we wagt tekstiniň çyzyk galyňlygy."
     },
     "effect": {
-      "label": "Tekstiň effekti"
+      "label": "Tekstiň effekti",
+      "description": "Sene we wagt ýazgysynyň görnüşi (none, solid, shadow)."
     }
   },
   "audio_transcription": {
     "label": "Sesi tekste öwürmek",
     "description": "Göni ýaýlymyň we wakalaryň sesini tekste öwürmegiň sazlamalary.",
     "enabled": {
-      "label": "Sesi tekste öwürmegi açmak"
+      "label": "Sesi tekste öwürmegi açmak",
+      "description": "Ähli kameralarda sesi awtomatik tekste öwürmegi açmak ýa-da öçürmek. Her kamera üçin aýratyn sazlap bolýar."
     },
     "language": {
-      "label": "Sesiň dili"
+      "label": "Sesiň dili",
+      "description": "Tekste öwürmegiň ýa-da terjimäniň dil kody (mysal üçin iňlis dili üçin «en»). «auto» goýulsa, dili modeliň özi anyklaýar. Goldanýan dil kodlary: https://whisper-api.com/docs/languages/"
+    },
+    "model": {
+      "label": "Tekste öwürýän model ýa-da emeli aň prowaýderiniň ady",
+      "description": "Sesi tekste öwürýän ulgam: Frigate-iň içki modelleri üçin «whisper» ýa-da «transcribe» rolly emeli aň prowaýderiniň ady."
+    },
+    "device": {
+      "label": "Tekste öwürýän enjam",
+      "description": "Tekste öwürýän modeliň işleýän enjamy (CPU/GPU). Häzir diňe NVIDIA CUDA wideokartalary goldanýar."
     },
     "model_size": {
-      "label": "Modeliň ölçegi"
+      "label": "Modeliň ölçegi",
+      "description": "Ses wakalaryny internetsiz tekste öwürýän modeliň ölçegi."
+    },
+    "live_enabled": {
+      "label": "Göni ýaýlymda tekste öwürmek",
+      "description": "Sesi gelşi ýaly, göni ýaýlymda tekste öwürmek."
     }
   },
   "classification": {
     "label": "Obýekt klassifikasiýasy",
     "description": "Obýektleri ýa-da ýagdaýlary takyk tanaýan klassifikasiýa modelleriniň sazlamalary.",
     "bird": {
+      "label": "Guşlaryň klassifikasiýasy",
+      "description": "Guşlary tanaýan modeliň sazlamalary.",
       "enabled": {
-        "label": "Guşlary tanamak"
+        "label": "Guşlary tanamak",
+        "description": "Guşlaryň klassifikasiýasyny açmak ýa-da öçürmek."
+      },
+      "threshold": {
+        "label": "Iň pes takyklyk",
+        "description": "Guşuň görnüşiniň kabul edilmegi üçin iň pes takyklyk."
+      }
+    },
+    "custom": {
+      "label": "Öz klassifikasiýa modelleriňiz",
+      "description": "Obýektleri ýa-da ýagdaýlary tanaýan öz modelleriňiziň sazlamalary.",
+      "enabled": {
+        "label": "Modeli açmak",
+        "description": "Öz klassifikasiýa modeliňizi açmak ýa-da öçürmek."
+      },
+      "name": {
+        "label": "Modeliň ady",
+        "description": "Ulanyljak klassifikasiýa modeliniň ady."
+      },
+      "threshold": {
+        "label": "Takyklyk çägi",
+        "description": "Klassifikasiýa ýagdaýynyň üýtgemegi üçin gerek takyklyk."
+      },
+      "save_attempts": {
+        "label": "Saklanýan surat sany",
+        "description": "Soňky klassifikasiýalar sahypasy üçin näçe suratyň saklanýandygy."
+      },
+      "object_config": {
+        "objects": {
+          "label": "Klassifikasiýa edilýän obýektler",
+          "description": "Klassifikasiýa edilýän obýekt görnüşleriniň sanawy."
+        },
+        "classification_type": {
+          "label": "Klassifikasiýanyň görnüşi",
+          "description": "Klassifikasiýanyň görnüşi: «sub_label» (goşmaça bellik goşýar) ýa-da başga goldanýan görnüş."
+        }
+      },
+      "state_config": {
+        "cameras": {
+          "label": "Klassifikasiýa kameralary",
+          "description": "Ýagdaý klassifikasiýasy üçin her kameranyň kesilýän ýeri we sazlamalary.",
+          "crop": {
+            "label": "Klassifikasiýa edilýän ýer",
+            "description": "Bu kameranyň şekilinden klassifikasiýa üçin kesilýän ýeriň koordinatalary."
+          }
+        },
+        "motion": {
+          "label": "Hereket bolanda işlemek",
+          "description": "Açyk bolsa, görkezilen ýerde hereket anyklananda klassifikasiýa geçirilýär."
+        },
+        "interval": {
+          "label": "Klassifikasiýanyň aralygy",
+          "description": "Ýagdaý klassifikasiýasynyň näçe sekuntdan bir geçirilýändigi."
+        }
       }
     }
   },
@@ -682,33 +1213,51 @@
     "label": "Many boýunça gözleg",
     "description": "Meňzeş obýektleri tapýan many boýunça gözlegiň sazlamalary.",
     "enabled": {
-      "label": "Many boýunça gözlegi açmak"
+      "label": "Many boýunça gözlegi açmak",
+      "description": "Many boýunça gözlegi açmak ýa-da öçürmek."
+    },
+    "reindex": {
+      "label": "Işe girende täzeden indekslemek",
+      "description": "Öň yzarlanan ähli obýektleri embedding bazasynda täzeden indekslemek."
+    },
+    "model": {
+      "label": "Many boýunça gözlegiň modeli ýa-da emeli aň prowaýderiniň ady",
+      "description": "Many boýunça gözlegde ulanylýan embedding modeli (mysal üçin «jinav1») ýa-da «embeddings» rolly emeli aň prowaýderiniň ady."
     },
     "model_size": {
-      "label": "Modeliň ölçegi"
+      "label": "Modeliň ölçegi",
+      "description": "Modeliň ölçegi: «small» prosessorda işleýär, «large» üçin köplenç wideokarta gerek."
     },
     "device": {
-      "label": "Enjam"
+      "label": "Enjam",
+      "description": "Belli bir enjamy saýlamak üçin. Goşmaça maglumat: https://onnxruntime.ai/docs/execution-providers/"
     },
     "triggers": {
       "label": "Triggerler",
+      "description": "Bu kameranyň many boýunça gözleg triggerleriniň hereketleri we şertleri.",
       "friendly_name": {
-        "label": "Görünýän ady"
+        "label": "Görünýän ady",
+        "description": "Triggeriň interfeýsde görünýän ady (hökman däl)."
       },
       "enabled": {
-        "label": "Bu triggeri açmak"
+        "label": "Bu triggeri açmak",
+        "description": "Bu many boýunça gözleg triggerini açmak ýa-da öçürmek."
       },
       "type": {
-        "label": "Triggeriň görnüşi"
+        "label": "Triggeriň görnüşi",
+        "description": "Triggeriň görnüşi: «thumbnail» (surat boýunça) ýa-da «description» (tekst boýunça)."
       },
       "data": {
-        "label": "Triggeriň mazmuny"
+        "label": "Triggeriň mazmuny",
+        "description": "Yzarlanýan obýektler bilen deňeşdirilýän tekst ýa-da kiçi suratyň ID belgisi."
       },
       "threshold": {
-        "label": "Triggeriň çägi"
+        "label": "Triggeriň çägi",
+        "description": "Triggeriň işlemegi üçin iň pes meňzeşlik (0-1)."
       },
       "actions": {
-        "label": "Triggeriň hereketleri"
+        "label": "Triggeriň hereketleri",
+        "description": "Trigger işlände ýerine ýetirilýän hereketleriň sanawy (notification, sub_label, attribute)."
       }
     }
   },
@@ -720,20 +1269,40 @@
       "description": "Ähli kameralarda ýüz tanamagy açmak ýa-da öçürmek. Her kamera üçin aýratyn sazlap bolýar."
     },
     "model_size": {
-      "label": "Modeliň ölçegi"
+      "label": "Modeliň ölçegi",
+      "description": "Ýüz embeddingi üçin modeliň ölçegi (small/large). Uly model üçin wideokarta gerek bolup biler."
+    },
+    "unknown_score": {
+      "label": "Näbelli ýüzüň çägi",
+      "description": "Ýüzüň mümkin bolan gabat gelme hasaplanýan çägi (ýokary baha has berk)."
     },
     "detection_threshold": {
-      "label": "Anyklama çägi"
+      "label": "Anyklama çägi",
+      "description": "Ýüzüň anyklanan hasaplanmagy üçin iň pes takyklyk."
     },
     "recognition_threshold": {
-      "label": "Tanamak çägi"
+      "label": "Tanamak çägi",
+      "description": "Iki ýüzüň bir adamyňky hasaplanýan embedding aralygynyň çägi."
     },
     "min_area": {
       "label": "Ýüzüň iň kiçi meýdany",
       "description": "Tanamaga synanyşmak üçin ýüzüň iň kiçi meýdany (piksel)."
     },
+    "min_faces": {
+      "label": "Tanamalaryň iň az sany",
+      "description": "Adama ýüz boýunça goşmaça bellik goýulmagy üçin ýüzüň iň az näçe gezek tanalmalydygy."
+    },
+    "save_attempts": {
+      "label": "Saklanýan surat sany",
+      "description": "Soňky tanamalar sahypasy üçin saklanýan ýüz suratlarynyň sany."
+    },
+    "blur_confidence_filter": {
+      "label": "Bulaşyk suratlaryň takyklygyny peseltmek",
+      "description": "Hili pes ýüz suratlarynda ýalňyş tanamagy azaltmak üçin suratyň bulaşyklygyna görä takyklygy üýtgetmek."
+    },
     "device": {
-      "label": "Enjam"
+      "label": "Enjam",
+      "description": "Belli bir enjamy saýlamak üçin. Goşmaça maglumat: https://onnxruntime.ai/docs/execution-providers/"
     }
   },
   "lpr": {
@@ -744,31 +1313,62 @@
       "description": "Ähli kameralarda ulag belgisini tanamagy açmak ýa-da öçürmek. Her kamera üçin aýratyn sazlap bolýar."
     },
     "model_size": {
-      "label": "Modeliň ölçegi"
+      "label": "Modeliň ölçegi",
+      "description": "Teksti anyklaýan we tanaýan modeliň ölçegi. Köp ulanyjylara «small» laýyk."
     },
     "detection_threshold": {
-      "label": "Anyklama çägi"
+      "label": "Anyklama çägi",
+      "description": "Ulag belgisine meňzeş ýerde teksti okap başlamak üçin iň pes takyklyk."
     },
     "min_area": {
       "label": "Ulag belgisiniň iň kiçi meýdany",
       "description": "Tanamaga synanyşmak üçin ulag belgisiniň iň kiçi meýdany (piksel)."
     },
     "recognition_threshold": {
-      "label": "Tanamak çägi"
+      "label": "Tanamak çägi",
+      "description": "Okalan ulag belgisiniň goşmaça bellik hökmünde goşulmagy üçin iň pes takyklyk."
     },
     "min_plate_length": {
       "label": "Belginiň iň az uzynlygy",
       "description": "Tanalan ulag belgisinde azyndan näçe harp we san bolmalydygy."
     },
+    "format": {
+      "label": "Ulag belgisiniň görnüşi (regex)",
+      "description": "Okalan ulag belgisiniň garaşylýan görnüşe gabat gelýändigini barlaýan regex (hökman däl)."
+    },
+    "match_distance": {
+      "label": "Rugsat berilýän tapawut",
+      "description": "Okalan ulag belgisi belli belgiler bilen deňeşdirilende näçe harpyň ýa-da sanyň tapawutlanyp biljekdigi."
+    },
     "known_plates": {
-      "label": "Belli ulag belgileri"
+      "label": "Belli ulag belgileri",
+      "description": "Aýratyn yzarlanýan ýa-da duýduryş berilýän ulag belgileriniň ýa-da regexleriň sanawy."
     },
     "enhancement": {
       "label": "Şekili gowulandyrmagyň derejesi",
       "description": "Belgini okamazdan öň şekili gowulandyrmagyň derejesi (0-10). Ýokary baha netijäni hemişe gowulandyrmaýar. 5-den ýokary derejeler köplenç diňe gije işleýär, seresaplylyk bilen ulanyň."
     },
+    "debug_save_plates": {
+      "label": "Barlag üçin ulag belgilerini saklamak",
+      "description": "Ulag belgisini tanamagy barlamak üçin belgileriň kesilen suratlaryny saklamak."
+    },
     "device": {
-      "label": "Enjam"
+      "label": "Enjam",
+      "description": "Belli bir enjamy saýlamak üçin. Goşmaça maglumat: https://onnxruntime.ai/docs/execution-providers/"
+    },
+    "replace_rules": {
+      "label": "Çalşyrma düzgünleri",
+      "description": "Okalan ulag belgilerini deňeşdirmezden öň düzedýän regex çalşyrma düzgünleri.",
+      "pattern": {
+        "label": "Regex nusgasy"
+      },
+      "replacement": {
+        "label": "Ýerine goýulýan tekst"
+      }
+    },
+    "expire_time": {
+      "label": "Ýatdan aýrylýan wagty (sekunt)",
+      "description": "Ulag belgisi şunça sekunt görünmese, yzarlamadan aýrylýar (diňe ulag belgisi üçin niýetlenen kameralarda)."
     }
   },
   "camera_groups": {
@@ -789,19 +1389,46 @@
   },
   "profiles": {
     "label": "Profiller",
+    "description": "Profilleriň sanawy we görünýän atlary. Kamera profillerinde diňe şu ýerdäki atlar ulanylyp bilner.",
     "friendly_name": {
       "label": "Görünýän ady",
       "description": "Profiliň interfeýsde görünýän ady."
     }
   },
   "active_profile": {
-    "label": "Işjeň profil"
+    "label": "Işjeň profil",
+    "description": "Häzir işjeň profiliň ady. Diňe işleýän wagty ulanylýar, YAML faýlyna ýazylmaýar."
   },
   "camera_mqtt": {
     "label": "MQTT",
     "description": "Suratlary MQTT arkaly ibermegiň sazlamalary.",
+    "enabled": {
+      "label": "Surat ibermek",
+      "description": "Bu kamerada obýektleriň suratyny MQTT temalaryna ibermegi açmak."
+    },
+    "timestamp": {
+      "label": "Sene we wagt goşmak",
+      "description": "MQTT-e iberilýän suratlara sene we wagt ýazmak."
+    },
+    "bounding_box": {
+      "label": "Çarçuwa goşmak",
+      "description": "MQTT-e iberilýän suratlarda çarçuwa çyzmak."
+    },
+    "crop": {
+      "label": "Suraty kesmek",
+      "description": "MQTT-e iberilýän suratlary anyklanan obýektiň çarçuwasy boýunça kesmek."
+    },
+    "height": {
+      "label": "Suratyň beýikligi",
+      "description": "MQTT-e iberilýän suratlaryň beýikligi (piksel)."
+    },
     "required_zones": {
-      "label": "Hökmany zolaklar"
+      "label": "Hökmany zolaklar",
+      "description": "MQTT-e surat iberilmegi üçin obýektiň girmeli zolaklary."
+    },
+    "quality": {
+      "label": "JPEG hili",
+      "description": "MQTT-e iberilýän suratlaryň JPEG hili (0-100)."
     }
   },
   "camera_ui": {
@@ -823,6 +1450,30 @@
   "onvif": {
     "label": "ONVIF",
     "description": "Bu kamerada ONVIF birikdirmesiniň we PTZ awtomatik yzarlamagyň sazlamalary.",
+    "host": {
+      "label": "ONVIF hosty",
+      "description": "Bu kameranyň ONVIF hyzmatynyň hosty (http:// ýa-da https:// hem goşup bolýar)."
+    },
+    "port": {
+      "label": "ONVIF porty",
+      "description": "ONVIF hyzmatynyň port belgisi."
+    },
+    "user": {
+      "label": "ONVIF ulanyjy ady",
+      "description": "ONVIF üçin ulanyjy ady. Käbir enjamlarda ONVIF üçin administrator gerek."
+    },
+    "password": {
+      "label": "ONVIF paroly",
+      "description": "ONVIF üçin parol."
+    },
+    "tls_insecure": {
+      "label": "TLS barlagyny öçürmek",
+      "description": "ONVIF üçin TLS barlagyny we «digest» girişini öçürmek (howply: diňe ygtybarly torda ulanyň)."
+    },
+    "profile": {
+      "label": "ONVIF profili",
+      "description": "PTZ dolandyrmak üçin ulanylýan ONVIF media profili, tokeni ýa-da ady boýunça. Görkezilmese, PTZ sazlamasy dogry bolan birinji profil özi saýlanýar."
+    },
     "autotracking": {
       "label": "Awtomatik yzarlama",
       "description": "PTZ kameranyň hereketdäki obýekti awtomatik yzarlap, kadryň ortasynda saklamagy.",
@@ -830,8 +1481,17 @@
         "label": "Awtomatik yzarlamagy açmak",
         "description": "PTZ kameranyň obýektleri awtomatik yzarlamagyny açmak ýa-da öçürmek."
       },
+      "calibrate_on_startup": {
+        "label": "Işe girende kalibrlemek",
+        "description": "Yzarlama takyk bolar ýaly, işe girende PTZ hereketlendirijileriniň tizligini ölçemek. Kalibrlemeden soň Frigate konfigurasiýadaky movement_weights bahasyny özi täzeleýär."
+      },
       "zooming": {
-        "label": "Ýakynlaşdyrmagyň tertibi"
+        "label": "Ýakynlaşdyrmagyň tertibi",
+        "description": "Ýakynlaşdyrmagyň tertibi: disabled (diňe öwürmek), absolute (köp kamera laýyk) ýa-da relative (öwürmek we ýakynlaşdyrmak bir wagtda)."
+      },
+      "zoom_factor": {
+        "label": "Ýakynlaşdyrma derejesi",
+        "description": "Yzarlanýan obýektiň näçe ýakynlaşdyrylýandygy. Pes bahada sahnanyň köp bölegi görünýär. Ýokary bahada obýekt ýakyn görünýär, ýöne ony ýitirmek mümkin. Baha 0.1 bilen 0.75 aralygynda."
       },
       "track": {
         "label": "Yzarlanýan obýektler",
@@ -840,7 +1500,27 @@
       "required_zones": {
         "label": "Hökmany zolaklar",
         "description": "Yzarlamagyň başlanmagy üçin obýektiň girmeli zolaklary."
+      },
+      "return_preset": {
+        "label": "Gaýdyp barmaly ýagdaý",
+        "description": "Yzarlama gutaranda kameranyň gaýdyp barýan, kamerada sazlanan ONVIF ýagdaýynyň ady."
+      },
+      "timeout": {
+        "label": "Gaýdyp barmazdan öň garaşmak",
+        "description": "Obýekt ýitenden soň kameranyň taýýar ýagdaýa gaýdyp barmazdan öň näçe sekunt garaşýandygy."
+      },
+      "movement_weights": {
+        "label": "Hereket koeffisiýentleri",
+        "description": "Kamera kalibrlenende özi döreýän bahalar. El bilen üýtgetmäň."
+      },
+      "enabled_in_config": {
+        "label": "Awtomatik yzarlamanyň başdaky ýagdaýy",
+        "description": "Konfigurasiýada awtomatik yzarlamanyň açyk bolandygyny görkezýän içki meýdança."
       }
+    },
+    "ignore_time_mismatch": {
+      "label": "Wagtyň tapawudyny hasaba almazlyk",
+      "description": "ONVIF aragatnaşygynda kamera bilen Frigate serweriniň wagtynyň tapawudyny hasaba almazlyk."
     }
   }
 }

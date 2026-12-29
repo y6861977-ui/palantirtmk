@@ -1,7 +1,7 @@
 {
   "noRecordingsFoundForThisTime": "Bu wagt üçin ýazgy tapylmady",
-  "noPreviewFound": "Deslapky görnüş tapylmady",
-  "noPreviewFoundFor": "Deslapky görnüş tapylmady: {{cameraName}}",
+  "noPreviewFound": "Gysga wideo tapylmady",
+  "noPreviewFoundFor": "Gysga wideo tapylmady: {{cameraName}}",
   "submitFrigatePlus": {
     "title": "Bu kadry Frigate+ hyzmatyna ibermelimi?",
     "submit": "Ibermek",

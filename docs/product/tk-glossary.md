@@ -77,6 +77,16 @@
 | main stream | основной поток | esasy akym | | средняя | 7 | |
 | sub stream | дополнительный поток | goşmaça akym | | средняя | 7 | |
 | restream | рестрим | gaýtadan ýaýlym | только в настройках go2rtc | низкая | нет | |
+| input, output arguments | параметры ввода, вывода | giriş, çykyş parametrleri | только в настройках FFmpeg | средняя | нет | |
+| hardware acceleration | аппаратное ускорение | enjam tizleşdirmesi | | средняя | нет | |
+| bitrate | битрейт | tizlik (kbit/s) | назвали по смыслу | средняя | нет | |
+| stationary object | неподвижный объект | duran obýekt | | средняя | нет | |
+| prompt (AI) | промпт | görkezme | буквально «указание» | низкая | нет | |
+| calibrate | откалибровать | kalibrlemek | | средняя | нет | |
+| compatibility | совместимость | laýyklyk | | средняя | 16 | |
+| trusted proxy | доверенный прокси | ygtybarly proksi serwer | | средняя | 16 | |
+| header (HTTP) | заголовок | sözbaşy (header) | английское слово оставлено в скобках | средняя | нет | |
+| certificate, key | сертификат, ключ | sertifikat, açar | | средняя | нет | |
 | transcoded stream | перекодированный поток | öwrülen akym | только в настройках | низкая | нет | |
 | resolution | разрешение | şekiliň ölçegi | понятнее, чем буквальное слово | средняя | нет | |
 | frame | кадр | kadr | | высокая | 8 | |
@@ -98,7 +108,7 @@
 | attribute | признак | alamat | | низкая | нет | |
 | snapshot | снимок | surat | | средняя | 1 | 14 |
 | thumbnail | миниатюра | kiçi surat | | средняя | 2 | |
-| preview | превью | deslapky görnüş | | средняя | 2 | |
+| preview | превью | gysga wideo | короткое видео из записи; прежний вариант «deslapky görnüş» убран | средняя | нет | |
 | score, confidence | оценка, точность | takyklyk | | средняя | нет | |
 | bounding box | рамка | çarçuwa | | средняя | нет | |
 | timestamp | отметка времени | sene we wagt | | высокая | 3 | |
@@ -137,7 +147,7 @@
 | edit | изменить | üýtgetmek | | высокая | 1 | |
 | apply | применить | ulanmak | | средняя | нет | |
 | undo | отменить изменения | yzyna almak | | средняя | 2 | |
-| reset | сбросить | başdaky ýagdaýyna getirmek | | средняя | нет | |
+| reset | сбросить | başa gaýtarmak | в длинном тексте: başdaky ýagdaýyna getirmek; не путать с «очистить» | средняя | нет | |
 | clear | очистить | arassalamak | | высокая | 1 | |
 | copy | копировать | göçürmek | | высокая | 1 | |
 | share | поделиться | paýlaşmak | | высокая | 1 | |
@@ -182,14 +192,18 @@
 13. RysgalPay, инструкция: <https://www.rysgalbank.com.tm/storage/files/Content_files_tm/Use%20case%20RysgalPay_tm.pdf>
 14. EGOVTM, государственное приложение: <https://apps.apple.com/uy/app/egovtm/id1596104956>
 15. Espero, инструкция (менее официальный источник): <https://espero.live/tk/guide>
+16. Туркменско-английский словарь Корпуса мира, на сайте детской библиотеки Туркменистана: <https://chagalar-kitaphana.gov.tm/media/ebook/2025/04/06/EnglishTurkmen_Dictionary.pdf>
+17. Туркменский орфографический словарь hunspell (только написание): <https://github.com/nazartm/turkmen-spell-check-dictionary>
 
 ## Что не переведено
 
 Вместо непереведенного текста показывается русский, а если нет и его, английский.
 
-- Редкие звуки в `audio.json` (371 из 500): список типа «звук ксилофона» взят из набора AudioSet, для многих звуков нет устойчивого туркменского названия. Переведены бытовые звуки и звуки для охраны.
-- Тонкие настройки FFmpeg, ONVIF, MQTT, прокси, TLS и моделей в `config/global.json` (393 из 775) и `config/cameras.json` (193 из 522): их меняет инженер, а термины без проверки специалистом были бы догадкой.
-- Названия готовых наборов FFmpeg в `views/settings.json` (46 из 1441): это имена, а не слова.
+Без перевода 209 строк из 5262. Полный список с причинами лежит в [tk-new-texts.md](tk-new-texts.md).
+
+- `audio.json`, 160 из 500: редкие инструменты, стили музыки и шумы, для которых мы не нашли принятого слова.
+- `config/global.json` (17 из 775) и `config/cameras.json` (10 из 522): поля для инженера и поля, которых нет на экране.
+- `views/settings.json`, 22 из 1441: в основном имена вроде `NVIDIA GPU` и `VAAPI`.
 
 ## Даты и числа
 
