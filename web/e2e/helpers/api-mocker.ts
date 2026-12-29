@@ -227,8 +227,11 @@ export class ApiMocker {
     // ffprobe. The Health tab's stream checks probe `camera:<name>`; the
     // wizard probes raw URLs. Both get a healthy h264 + aac answer by default.
     await this.page.route("**/api/ffprobe**", (route) => {
-      const url = new URL(route.request().url());
-      const paths = url.searchParams.get("paths") ?? "";
+      const request = route.request();
+      const paths: string =
+        request.method() === "POST"
+          ? request.postDataJSON().paths
+          : (new URL(request.url()).searchParams.get("paths") ?? "");
       const camera = paths.startsWith("camera:") ? paths.slice(7) : undefined;
       const entries = (camera && overrides?.ffprobe?.[camera]) || FFPROBE_OK;
       return route.fulfill({ json: entries });
