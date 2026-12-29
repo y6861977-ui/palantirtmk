@@ -29,6 +29,7 @@ from frigate.api.auth import (
     require_camera_access,
     require_role,
 )
+from frigate.action_log.media_auth import log_api_download
 from frigate.api.defs.query.media_query_parameters import (
     Extension,
     MediaEventsSnapshotQueryParams,
@@ -567,6 +568,18 @@ async def recording_clip(
     start_ts: float,
     end_ts: float,
 ):
+    # the download leaves the system: record it before the first byte, and
+    # refuse when the entry cannot be stored
+    refused = await log_api_download(
+        request,
+        "download.clip",
+        camera=camera_name,
+        range_start=int(start_ts * 1000),
+        range_end=int(end_ts * 1000),
+    )
+    if refused is not None:
+        return refused
+
     def get_clip_query(stream_type: str):
         return (
             Recordings.select(

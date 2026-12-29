@@ -22,6 +22,7 @@ from peewee import DoesNotExist
 from slowapi import Limiter
 
 from frigate.action_log.api import get_failed_login_grouping, log_auth_event
+from frigate.action_log.media_auth import classify_media_url, log_media_auth
 from frigate.api.defs.request.app_body import (
     AppPostLoginBody,
     AppPostUsersBody,
@@ -684,6 +685,28 @@ def resolve_role(
 
 
 # Endpoints
+
+
+def _log_media_delivery(
+    request: Request, actor_kind: str, actor: str | None, role: str | None
+) -> Response | None:
+    """Record a download authorized by /auth; 403 when it cannot be logged.
+
+    The subrequest answers before nginx sends a byte, so a strict download
+    that cannot be logged is refused here and nothing leaves the server.
+    """
+    media = classify_media_url(request.headers.get("x-original-url"))
+    if media is None:
+        return None
+
+    deny_status = log_media_auth(
+        request, media, actor_kind=actor_kind, actor=actor, role=role
+    )
+    if deny_status is not None:
+        return Response("", status_code=deny_status)
+    return None
+
+
 @router.get(
     "/auth",
     dependencies=[Depends(allow_public())],
@@ -751,6 +774,10 @@ def auth(request: Request):
         if deny_status is not None:
             return Response("", status_code=deny_status)
 
+        denied = _log_media_delivery(request, "internal_port", None, None)
+        if denied is not None:
+            return denied
+
         success_response.headers["remote-user"] = "anonymous"
         success_response.headers["remote-role"] = "admin"
         return success_response
@@ -795,6 +822,15 @@ def auth(request: Request):
         deny_status = deny_response_for_go2rtc_stream(original_url, role, request)
         if deny_status is not None:
             return Response("", status_code=deny_status)
+
+        denied = _log_media_delivery(
+            request,
+            "user",
+            success_response.headers["remote-user"],
+            role,
+        )
+        if denied is not None:
+            return denied
 
         return success_response
 
@@ -892,6 +928,10 @@ def auth(request: Request):
         deny_status = deny_response_for_go2rtc_stream(original_url, role, request)
         if deny_status is not None:
             return Response("", status_code=deny_status)
+
+        denied = _log_media_delivery(request, "user", user, role)
+        if denied is not None:
+            return denied
 
         return success_response
     except Exception as e:

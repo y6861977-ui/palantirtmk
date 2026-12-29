@@ -58,6 +58,7 @@ from frigate.api.defs.response.export_response import (
     StartExportResponse,
 )
 from frigate.api.defs.response.generic_response import GenericResponse
+from frigate.action_log.media_auth import log_api_download
 from frigate.api.defs.tags import Tags
 from frigate.api.media_auth import deny_response_for_media_uri
 from frigate.const import CLIPS_DIR, EXPORT_DIR
@@ -563,7 +564,7 @@ def _content_disposition(filename: str, ascii_fallback: str) -> str:
     summary="Download export case as zip",
     description="Streams a zip archive containing every completed export's mp4 for the given case.",
 )
-def download_export_case(
+async def download_export_case(
     request: Request,
     case_id: str,
     allowed_cameras: list[str] = Depends(get_allowed_cameras_for_filter),
@@ -595,6 +596,12 @@ def download_export_case(
     archive_base = sanitize_filename(case.name) if case.name else ""
     if not archive_base:
         archive_base = case_id
+
+    # the download leaves the system: record it before the first byte, and
+    # refuse when the entry cannot be stored
+    refused = await log_api_download(request, "download.case", object_id=case_id)
+    if refused is not None:
+        return refused
 
     return StreamingResponse(
         _stream_case_archive(exports, request.app.frigate_config.ui.timezone),

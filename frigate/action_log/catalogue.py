@@ -19,11 +19,11 @@ STRICT = "strict"  # С: not logged, not executed
 MILD = "mild"  # М: executed, the entry follows
 
 # route is logged by a dedicated handler instead of the generic dependency:
-# "auth" (login/logout live in frigate/api/auth.py),
-# "part3" (the /auth subrequest, logged with file downloads),
+# "auth" (login/logout and the /auth download check live in frigate/api/auth.py),
+# "handler" (download clips and case ZIP, logged in their media handlers),
 # "part5" (chat, VLM monitoring, WebSocket, MQTT)
 SPECIAL_AUTH = "auth"
-SPECIAL_PART3 = "part3"
+SPECIAL_HANDLER = "handler"
 SPECIAL_PART5 = "part5"
 
 
@@ -70,7 +70,7 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
     ("/login", ActionSpec("auth.login", methods=POST, special=SPECIAL_AUTH)),
     ("/logout", ActionSpec("auth.logout", methods=GET, special=SPECIAL_AUTH)),
     # the nginx auth subrequest is logged with downloads in part 3
-    ("/auth", ActionSpec("access.check", methods=GET, special=SPECIAL_PART3)),
+    ("/auth", ActionSpec("access.check", methods=GET, special=SPECIAL_AUTH)),
     # chat and VLM monitoring arrive with part 5
     ("/chat/tools", ActionSpec("chat.tools", methods=GET, special=SPECIAL_PART5)),
     (
@@ -179,7 +179,9 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
     ),
     (
         "/review/{review_id}/clip.mp4",
-        ActionSpec("download.clip", STRICT, object_param="review_id"),
+        ActionSpec(
+            "download.clip", STRICT, object_param="review_id", special=SPECIAL_HANDLER
+        ),
     ),
     (
         "/{camera_name}/start/{start_ts}/end/{end_ts}/preview.gif",
@@ -214,7 +216,9 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
     # downloads leave the system, so they are strict
     (
         "/events/{event_id}/clip.mp4",
-        ActionSpec("download.clip", STRICT, object_param="event_id"),
+        ActionSpec(
+            "download.clip", STRICT, object_param="event_id", special=SPECIAL_HANDLER
+        ),
     ),
     (
         "/{camera_name}/start/{start_ts}/end/{end_ts}/clip.mp4",
@@ -223,17 +227,24 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
             STRICT,
             camera_param="camera_name",
             range_params=("start_ts", "end_ts"),
+            special=SPECIAL_HANDLER,
         ),
     ),
     (
         "/{camera_name}/{label}/clip.mp4",
         ActionSpec(
-            "download.clip", STRICT, camera_param="camera_name", object_param="label"
+            "download.clip",
+            STRICT,
+            camera_param="camera_name",
+            object_param="label",
+            special=SPECIAL_HANDLER,
         ),
     ),
     (
         "/cases/{case_id}/download",
-        ActionSpec("download.case", STRICT, object_param="case_id"),
+        ActionSpec(
+            "download.case", STRICT, object_param="case_id", special=SPECIAL_HANDLER
+        ),
     ),
     # exports and deletions
     (
