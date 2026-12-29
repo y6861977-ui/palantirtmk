@@ -27,6 +27,14 @@
             "algorithm": "Алгоритм"
         }
     },
+    "snapshots": {
+        "global": {
+            "display": "Глобальное отображение"
+        },
+        "cameras": {
+            "display": "Отображение"
+        }
+    },
     "detect": {
         "global": {
             "resolution": "Глобальное разрешение",
@@ -49,11 +57,11 @@
     },
     "record": {
         "global": {
-            "retention": "Глобальное сохранение данных",
+            "retention": "Глобальный срок хранения",
             "events": "Глобальные события"
         },
         "cameras": {
-            "retention": "Сохранение данных",
+            "retention": "Срок хранения",
             "events": "События"
         }
     },

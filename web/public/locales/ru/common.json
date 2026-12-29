@@ -17,28 +17,34 @@
     "1hour": "1 час",
     "12hours": "12 часов",
     "24hours": "24 часа",
+    "custom": "Своё значение…",
     "pm": "pm",
     "am": "am",
     "yr": "{{time}} л",
     "year_one": "{{time}} год",
     "year_few": "{{time}} года",
     "year_many": "{{time}} лет",
+    "year_other": "{{time}} года",
     "mo": "{{time}} мес",
     "month_one": "{{time}} месяц",
     "month_few": "{{time}} месяца",
     "month_many": "{{time}} месяцев",
+    "month_other": "{{time}} месяца",
     "d": "{{time}} д",
     "h": "{{time}} ч",
     "hour_one": "{{time}} час",
     "hour_few": "{{time}} часа",
     "hour_many": "{{time}} часов",
+    "hour_other": "{{time}} часа",
     "m": "{{time}} мин",
     "minute_one": "{{time}} минута",
     "minute_few": "{{time}} минуты",
     "minute_many": "{{time}} минут",
+    "minute_other": "{{time}} минуты",
     "day_one": "{{time}} день",
     "day_few": "{{time}} дня",
     "day_many": "{{time}} дней",
+    "day_other": "{{time}} дня",
     "lastWeek": "На прошлой неделе",
     "lastMonth": "В прошлом месяце",
     "10minutes": "10 минут",
@@ -46,6 +52,7 @@
     "second_one": "{{time}} секунда",
     "second_few": "{{time}} секунды",
     "second_many": "{{time}} секунд",
+    "second_other": "{{time}} секунды",
     "formattedTimestamp2": {
       "24hour": "d MMM HH:mm:ss",
       "12hour": "dd/MM h:mm:ssa"
@@ -102,7 +109,7 @@
     "delete": "Удалить",
     "yes": "Да",
     "no": "Нет",
-    "download": "Загрузить",
+    "download": "Скачать",
     "info": "Информация",
     "suspended": "Приостановлено",
     "cancel": "Отменить",
@@ -146,7 +153,8 @@
     "ID": "ID",
     "all": "Все",
     "none": "Ничего",
-    "other": "Другой"
+    "other": "Другой",
+    "notAvailable": "Н/Д"
   },
   "unit": {
     "speed": {
@@ -313,7 +321,7 @@
     "title": "Роль",
     "admin": "Администратор",
     "viewer": "Наблюдатель",
-    "desc": "Администраторы имеют полный доступ ко всем функциям в интерфейсе Frigate. Наблюдатели ограничены просмотром камер, элементов просмотра и архивных записей."
+    "desc": "Администраторы имеют полный доступ ко всем функциям в интерфейсе Frigate. Наблюдатели ограничены просмотром камер, элементов обзора и архивных записей."
   },
   "readTheDocumentation": "Читать документацию",
   "information": {
@@ -341,6 +349,10 @@
     "partial": "Часть интерфейса перестала работать.",
     "copyDetails": "Скопировать сведения",
     "copyFailed": "Не удалось скопировать сведения в буфер обмена"
+  },
+  "plusRateLimited": {
+    "retryIn": "Frigate+ ограничивает частоту запросов. Повторите попытку через {{duration}}.",
+    "retryLater": "Frigate+ ограничивает частоту запросов. Повторите попытку позже."
   },
   "commandMenu": {
     "title": "Меню команд",

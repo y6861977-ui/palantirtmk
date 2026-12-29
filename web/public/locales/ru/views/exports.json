@@ -25,7 +25,12 @@
     "editName": "Изменить название",
     "deleteExport": "Удалить экспорт",
     "assignToCase": "Добавить в случай",
-    "removeFromCase": "Убрать из случая"
+    "removeFromCase": "Убрать из случая",
+    "caseOptions": "Действия со случаем",
+    "shareCase": "Поделиться случаем",
+    "downloadCase": "Скачать случай",
+    "editCase": "Редактировать случай",
+    "deleteCase": "Удалить случай"
   },
   "headings": {
     "cases": "Случаи",
@@ -63,6 +68,7 @@
     "copying": "Копирование",
     "encoding": "Кодирование",
     "encodingRetry": "Кодирование (повтор)",
+    "merging": "Объединение",
     "finalizing": "Завершение"
   },
   "caseView": {
@@ -70,8 +76,12 @@
     "createdAt": "Создан {{value}}",
     "exportCount_one": "1 экспорт",
     "exportCount_other": "{{count}} экспорта",
+    "exportCount_few": "{{count}} экспорта",
+    "exportCount_many": "{{count}} экспортов",
     "cameraCount_one": "1 камера",
     "cameraCount_other": "{{count}} камеры",
+    "cameraCount_few": "{{count}} камеры",
+    "cameraCount_many": "{{count}} камер",
     "showMore": "Показать больше",
     "showLess": "Свернуть",
     "emptyTitle": "Этот случай пуст",
@@ -90,10 +100,14 @@
     "empty": "Нет экспортов без категории, подходящих под этот поиск.",
     "addButton_one": "Добавить 1 экспорт",
     "addButton_other": "Добавить {{count}} экспорта",
+    "addButton_few": "Добавить {{count}} экспорта",
+    "addButton_many": "Добавить {{count}} экспортов",
     "adding": "Добавление…"
   },
   "selected_one": "{{count}} выбран",
   "selected_other": "{{count}} выбрано",
+  "selected_few": "{{count}} выбрано",
+  "selected_many": "{{count}} выбрано",
   "bulkActions": {
     "addToCase": "Добавить в случай",
     "moveToCase": "Переместить в случай",
@@ -104,12 +118,16 @@
   "bulkDelete": {
     "title": "Удалить экспорты",
     "desc_one": "Вы уверены, что хотите удалить {{count}} экспорт?",
-    "desc_other": "Вы уверены, что хотите удалить {{count}} экспорта?"
+    "desc_other": "Вы уверены, что хотите удалить {{count}} экспорта?",
+    "desc_few": "Вы уверены, что хотите удалить {{count}} экспорта?",
+    "desc_many": "Вы уверены, что хотите удалить {{count}} экспортов?"
   },
   "bulkRemoveFromCase": {
     "title": "Убрать из случая",
     "desc_one": "Убрать {{count}} экспорт из этого случая?",
     "desc_other": "Убрать {{count}} экспорта из этого случая?",
+    "desc_few": "Убрать {{count}} экспорта из этого случая?",
+    "desc_many": "Убрать {{count}} экспортов из этого случая?",
     "descKeepExports": "Экспорты будут перемещены в раздел без категории.",
     "descDeleteExports": "Экспорты будут удалены безвозвратно.",
     "deleteExports": "Вместо этого удалить экспорты"

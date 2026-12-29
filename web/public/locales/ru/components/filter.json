@@ -7,7 +7,9 @@
       "short": "Метки"
     },
     "count_one": "{{count}} Метка",
-    "count_other": "{{count}} меток"
+    "count_other": "{{count}} метки",
+    "count_few": "{{count}} метки",
+    "count_many": "{{count}} меток"
   },
   "zones": {
     "all": {
@@ -131,7 +133,9 @@
       "title": "Все классы"
     },
     "count_one": "{{count}} класс",
-    "count_other": "{{count}} классы"
+    "count_other": "{{count}} класса",
+    "count_few": "{{count}} класса",
+    "count_many": "{{count}} классов"
   },
   "attributes": {
     "label": "Атрибуты классификации",

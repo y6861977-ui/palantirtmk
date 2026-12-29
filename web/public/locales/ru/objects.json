@@ -116,5 +116,16 @@
   "nzpost": "NZPost",
   "postnord": "PostNord",
   "gls": "GLS",
-  "dpd": "DPD"
+  "dpd": "DPD",
+  "canada_post": "Canada Post",
+  "royal_mail": "Royal Mail",
+  "school_bus": "Школьный автобус",
+  "skunk": "Скунс",
+  "kangaroo": "Кенгуру",
+  "baby": "Младенец",
+  "baby_stroller": "Детская коляска",
+  "rickshaw": "Рикша",
+  "rodent": "Грызун",
+  "possum": "Опоссум",
+  "garbage_truck": "Мусоровоз"
 }
