@@ -1,0 +1,265 @@
+{
+  "documentTitle": "Gözleg - Frigate",
+  "generativeAI": "Emeli aň",
+  "exploreMore": "Ýene şeýle obýektler: {{label}}",
+  "exploreIsUnavailable": {
+    "title": "Gözleg häzir elýeterli däl",
+    "embeddingsReindexing": {
+      "context": "Obýektleriň embedding maglumatlary täzeden indekslenenden soň gözlegi ulanyp bilersiňiz.",
+      "startingUp": "Işe girizilýär…",
+      "estimatedTime": "Takmynan galan wagt:",
+      "finishingShortly": "Az wagtdan tamamlanar",
+      "step": {
+        "thumbnailsEmbedded": "Işlenen kiçi suratlar: ",
+        "descriptionsEmbedded": "Işlenen beýanlar: ",
+        "trackedObjectsProcessed": "Işlenen obýektler: "
+      }
+    },
+    "downloadingModels": {
+      "context": "Frigate many boýunça gözleg üçin gerekli modelleri ýükläp alýar. Internetiň tizligine görä bu birnäçe minut dowam edip biler.",
+      "setup": {
+        "visionModel": "Surat modeli",
+        "visionModelFeatureExtractor": "Surat modeliniň alamat çykaryjysy",
+        "textModel": "Tekst modeli",
+        "textTokenizer": "Tekst modeliniň tokenizatory"
+      },
+      "tips": {
+        "context": "Modeller ýüklenenden soň obýektleriňizi täzeden indekslemek peýdaly bolar."
+      },
+      "error": "Ýalňyşlyk ýüze çykdy. Frigate-iň žurnalyny barlaň."
+    }
+  },
+  "trackedObjectDetails": "Obýekt barada jikme-jik",
+  "type": {
+    "details": "jikme-jik",
+    "snapshot": "surat",
+    "thumbnail": "kiçi surat",
+    "video": "wideo",
+    "tracking_details": "yzarlama"
+  },
+  "trackingDetails": {
+    "title": "Yzarlama barada jikme-jik",
+    "noImageFound": "Bu wagt üçin surat tapylmady.",
+    "createObjectMask": "Obýekt maskasyny döretmek",
+    "adjustAnnotationSettings": "Bellikleriň sazlamalaryny üýtgetmek",
+    "scrollViewTips": "Obýektiň möhüm pursatlaryny görmek üçin basyň.",
+    "autoTrackingTips": "Awtomatik yzarlaýan kameralarda çarçuwanyň ýeri takyk bolmaýar.",
+    "count": "{{first}} / {{second}}",
+    "trackedPoint": "Yzarlanan nokat",
+    "lifecycleItemDesc": {
+      "visible": "{{label}} anyklandy",
+      "entered_zone": "{{label}} zolaga girdi: {{zones}}",
+      "active": "{{label}} hereketlendi",
+      "stationary": "{{label}} durdy",
+      "attribute": {
+        "faceOrLicense_plate": "{{label}}: {{attribute}} anyklandy",
+        "other": "{{label}} tanaldy: {{attribute}}"
+      },
+      "gone": "{{label}} gitdi",
+      "heard": "{{label}} eşidildi",
+      "external": "{{label}} anyklandy",
+      "header": {
+        "zones": "Zolaklar",
+        "ratio": "Gatnaşygy",
+        "area": "Meýdany",
+        "score": "Takyklyk",
+        "computedScore": "Hasaplanan takyklyk",
+        "topScore": "Iň ýokary takyklyk",
+        "toggleAdvancedScores": "Goşmaça takyklyk bahalaryny görkezmek ýa-da gizlemek"
+      }
+    },
+    "annotationSettings": {
+      "title": "Bellikleriň sazlamalary",
+      "showAllZones": {
+        "title": "Ähli zolaklary görkezmek",
+        "desc": "Obýekt zolaga giren kadrlarda zolaklary hemişe görkezmek."
+      },
+      "offset": {
+        "label": "Bellikleriň süýşmesi",
+        "desc": "Bu maglumat kameranyň «detect» akymyndan gelýär, ýöne «record» akymynyň şekiliniň üstünde görkezilýär. Iki akym wagt boýunça doly gabat gelmeýär, şonuň üçin çarçuwa bilen şekil biraz tapawutlanyp biler. Bu sazlama bilen bellikleri öňe ýa-da yza süýşürip, ýazgy bilen gabat getirip bilersiňiz.",
+        "millisecondsToOffset": "«detect» bellikleri näçe millisekunt süýşürmeli. <em>Başdaky baha: 0</em>",
+        "tips": "Wideo çarçuwadan öňe geçýän bolsa, bahany azaldyň; wideo yza galýan bolsa, artdyryň. Baha otrisatel bolup biler.",
+        "toast": {
+          "success": "{{camera}} üçin bellikleriň süýşmesi konfigurasiýa faýlynda ýatda saklandy."
+        }
+      }
+    },
+    "carousel": {
+      "previous": "Öňki surat",
+      "next": "Indiki surat"
+    }
+  },
+  "details": {
+    "item": {
+      "title": "Waka barada jikme-jik",
+      "desc": "Waka barada jikme-jik",
+      "button": {
+        "share": "Bu wakany paýlaşmak",
+        "viewInExplore": "Gözlegde görmek"
+      },
+      "tips": {
+        "mismatch_one": "Bu wakada anyklanan {{count}} obýekt elýeterli däl. Ol duýduryşa ýa-da anyklama gabat gelmedik ýa-da eýýäm pozulan.",
+        "mismatch_other": "Bu wakada anyklanan {{count}} obýekt elýeterli däl. Olar duýduryşa ýa-da anyklama gabat gelmedik ýa-da eýýäm pozulan.",
+        "hasMissingObjects": "Frigate şu bellikli obýektleri ýatda saklar ýaly konfigurasiýany üýtgediň: <em>{{objects}}</em>"
+      },
+      "toast": {
+        "success": {
+          "regenerate": "Täze beýan soraldy: {{provider}}. Prowaýderiň tizligine görä, beýanyň taýýar bolmagy biraz wagt alyp biler.",
+          "updatedSublabel": "Goşmaça bellik täzelendi.",
+          "updatedLPR": "Ulag belgisi täzelendi.",
+          "updatedAttributes": "Alamatlar täzelendi.",
+          "audioTranscription": "Sesi tekste öwürmek soraldy. Frigate serweriniň tizligine görä, bu biraz wagt alyp biler."
+        },
+        "error": {
+          "regenerate": "Täze beýan alyp bolmady ({{provider}}): {{errorMessage}}",
+          "updatedSublabelFailed": "Goşmaça belligi täzeläp bolmady: {{errorMessage}}",
+          "updatedLPRFailed": "Ulag belgisini täzeläp bolmady: {{errorMessage}}",
+          "updatedAttributesFailed": "Alamatlary täzeläp bolmady: {{errorMessage}}",
+          "audioTranscription": "Sesi tekste öwürmegi sorap bolmady: {{errorMessage}}"
+        }
+      }
+    },
+    "label": "Bellik",
+    "editSubLabel": {
+      "title": "Goşmaça belligi üýtgetmek",
+      "desc": "Şu obýekt üçin täze goşmaça bellik giriziň: {{label}}",
+      "descNoLabel": "Şu obýekt üçin täze goşmaça bellik giriziň"
+    },
+    "editLPR": {
+      "title": "Ulag belgisini üýtgetmek",
+      "desc": "Şu obýekt üçin täze ulag belgisini giriziň: {{label}}",
+      "descNoLabel": "Şu obýekt üçin täze ulag belgisini giriziň"
+    },
+    "editAttributes": {
+      "title": "Alamatlary üýtgetmek",
+      "desc": "Şu obýekt üçin klassifikasiýa alamatlaryny saýlaň: {{label}}"
+    },
+    "snapshotScore": {
+      "label": "Suratyň takyklygy"
+    },
+    "topScore": {
+      "label": "Iň ýokary takyklyk",
+      "info": "Bu obýektiň iň ýokary orta takyklygydyr. Şonuň üçin ol gözleg netijesindäki kiçi suratda görkezilen takyklykdan tapawutlanyp biler."
+    },
+    "score": {
+      "label": "Takyklyk"
+    },
+    "recognizedLicensePlate": "Tanalan ulag belgisi",
+    "attributes": "Klassifikasiýa alamatlary",
+    "estimatedSpeed": "Çak edilýän tizlik",
+    "objects": "Obýektler",
+    "camera": "Kamera",
+    "zones": "Zolaklar",
+    "timestamp": "Sene we wagt",
+    "button": {
+      "findSimilar": "Meňzeşlerini tapmak",
+      "regenerate": {
+        "title": "Täzeden döretmek",
+        "label": "Obýektiň beýanyny täzeden döretmek"
+      }
+    },
+    "description": {
+      "label": "Beýan",
+      "placeholder": "Obýektiň beýany",
+      "aiTips": "Frigate emeli aňdan beýany diňe obýekt kadrdan gidenden soň soraýar."
+    },
+    "expandRegenerationMenu": "Täzeden döretmek menýusyny açmak",
+    "regenerateFromSnapshot": "Suratdan täzeden döretmek",
+    "regenerateFromThumbnails": "Kiçi suratlardan täzeden döretmek",
+    "tips": {
+      "descriptionSaved": "Beýan ýatda saklandy",
+      "saveDescriptionFailed": "Beýany täzeläp bolmady: {{errorMessage}}"
+    },
+    "title": {
+      "label": "Ady"
+    },
+    "scoreInfo": "Takyklyk barada"
+  },
+  "itemMenu": {
+    "downloadVideo": {
+      "label": "Wideony ýükläp almak",
+      "aria": "Wideony ýükläp almak"
+    },
+    "downloadSnapshot": {
+      "label": "Suraty ýükläp almak",
+      "aria": "Suraty ýükläp almak"
+    },
+    "downloadCleanSnapshot": {
+      "label": "Bellikleri ýok suraty ýükläp almak",
+      "aria": "Bellikleri ýok suraty ýükläp almak"
+    },
+    "viewTrackingDetails": {
+      "label": "Yzarlama barada jikme-jik",
+      "aria": "Yzarlama barada jikme-jik maglumaty görkezmek"
+    },
+    "findSimilar": {
+      "label": "Meňzeşlerini tapmak",
+      "aria": "Meňzeş obýektleri tapmak"
+    },
+    "addTrigger": {
+      "label": "Trigger goşmak",
+      "aria": "Bu obýekt üçin trigger goşmak"
+    },
+    "audioTranscription": {
+      "label": "Tekste öwürmek",
+      "aria": "Sesi tekste öwürmegi soramak"
+    },
+    "submitToPlus": {
+      "label": "Frigate+ hyzmatyna ibermek",
+      "aria": "Frigate Plus hyzmatyna ibermek"
+    },
+    "viewInHistory": {
+      "label": "Taryhda görmek",
+      "aria": "Taryhda görmek"
+    },
+    "deleteTrackedObject": {
+      "label": "Bu obýekti pozmak"
+    },
+    "showObjectDetails": {
+      "label": "Obýektiň ýoluny görkezmek"
+    },
+    "hideObjectDetails": {
+      "label": "Obýektiň ýoluny gizlemek"
+    },
+    "debugReplay": {
+      "label": "Ýazgyda barlag",
+      "aria": "Bu obýekti ýazgyda barlag görnüşinde görmek"
+    },
+    "more": {
+      "aria": "Ýene"
+    }
+  },
+  "dialog": {
+    "confirmDelete": {
+      "title": "Pozmagy tassyklaň",
+      "desc": "Bu obýekt pozulsa, onuň suraty, ýatda saklanan embedding maglumatlary we yzarlama taryhy hem pozulýar. «Taryh» sahypasyndaky wideo ýazgy <em>POZULMAÝAR</em>.<br /><br />Dowam etmek isleýärsiňizmi?"
+    },
+    "toast": {
+      "error": "Bu obýekti pozup bolmady: {{errorMessage}}"
+    }
+  },
+  "noTrackedObjects": "Obýekt tapylmady",
+  "fetchingTrackedObjectsFailed": "Obýektleri alyp bolmady: {{errorMessage}}",
+  "trackedObjectsCount_one": "{{count}} obýekt ",
+  "trackedObjectsCount_other": "{{count}} obýekt ",
+  "searchResult": {
+    "tooltip": "Gabat geldi: {{type}}, {{confidence}}%",
+    "previousTrackedObject": "Öňki obýekt",
+    "nextTrackedObject": "Indiki obýekt",
+    "deleteTrackedObject": {
+      "toast": {
+        "success": "Obýekt pozuldy.",
+        "error": "Obýekti pozup bolmady: {{errorMessage}}"
+      }
+    }
+  },
+  "aiAnalysis": {
+    "title": "Emeli aňyň seljermesi"
+  },
+  "concerns": {
+    "label": "Üns beriň"
+  },
+  "objectLifecycle": {
+    "noImageFound": "Bu obýekt üçin surat tapylmady."
+  }
+}

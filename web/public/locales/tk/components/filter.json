@@ -1,0 +1,140 @@
+{
+  "filter": "Süzgüç",
+  "classes": {
+    "label": "Synplar",
+    "all": {
+      "title": "Ähli synplar"
+    },
+    "count_one": "{{count}} synp",
+    "count_other": "{{count}} synp"
+  },
+  "labels": {
+    "label": "Bellikler",
+    "all": {
+      "title": "Ähli bellikler",
+      "short": "Bellikler"
+    },
+    "count_one": "{{count}} bellik",
+    "count_other": "{{count}} bellik"
+  },
+  "zones": {
+    "label": "Zolaklar",
+    "all": {
+      "title": "Ähli zolaklar",
+      "short": "Zolaklar"
+    }
+  },
+  "dates": {
+    "selectPreset": "Taýýar warianty saýlaň…",
+    "all": {
+      "title": "Ähli seneler",
+      "short": "Seneler"
+    }
+  },
+  "more": "Ýene süzgüçler",
+  "reset": {
+    "label": "Süzgüçleri başdaky ýagdaýyna getirmek"
+  },
+  "timeRange": "Wagt aralygy",
+  "subLabels": {
+    "label": "Goşmaça bellikler",
+    "all": "Ähli goşmaça bellikler"
+  },
+  "attributes": {
+    "label": "Klassifikasiýa alamatlary",
+    "all": "Ähli alamatlar"
+  },
+  "score": "Takyklyk",
+  "estimatedSpeed": "Çak edilýän tizlik ({{unit}})",
+  "features": {
+    "label": "Aýratynlyklar",
+    "hasSnapshot": "Suraty bar",
+    "hasVideoClip": "Wideosy bar",
+    "submittedToFrigatePlus": {
+      "label": "Frigate+ hyzmatyna iberilen",
+      "tips": "Ilki suraty bar obýektleri süzgüçde saýlaň.<br /><br />Suraty ýok obýektleri Frigate+ hyzmatyna iberip bolmaýar."
+    }
+  },
+  "sort": {
+    "label": "Tertip",
+    "dateAsc": "Sene (köneden täzä)",
+    "dateDesc": "Sene (täzeden könä)",
+    "scoreAsc": "Takyklyk (pesden ýokara)",
+    "scoreDesc": "Takyklyk (ýokardan pese)",
+    "speedAsc": "Çak edilýän tizlik (pesden ýokara)",
+    "speedDesc": "Çak edilýän tizlik (ýokardan pese)",
+    "relevance": "Gabat gelşi boýunça"
+  },
+  "cameras": {
+    "label": "Kamera süzgüji",
+    "all": {
+      "title": "Ähli kameralar",
+      "short": "Kameralar"
+    }
+  },
+  "review": {
+    "showReviewed": "Görlenleri görkezmek"
+  },
+  "motion": {
+    "showMotionOnly": "Diňe hereketi görkezmek"
+  },
+  "explore": {
+    "settings": {
+      "title": "Sazlamalar",
+      "defaultView": {
+        "title": "Adaty görnüş",
+        "desc": "Süzgüç saýlanmadyk wagty her bellik boýunça soňky obýektleri ýa-da ähli obýektleriň setkasyny görkeziň.",
+        "summary": "Gysgaça",
+        "unfilteredGrid": "Ähli obýektler"
+      },
+      "gridColumns": {
+        "title": "Setkanyň sütünleri",
+        "desc": "Setkadaky sütünleriň sanyny saýlaň."
+      },
+      "searchSource": {
+        "label": "Nireden gözlemeli",
+        "desc": "Obýektleriň kiçi suratlaryndan ýa-da beýanlaryndan gözlemegi saýlaň.",
+        "options": {
+          "thumbnailImage": "Kiçi surat",
+          "description": "Beýan"
+        }
+      }
+    },
+    "date": {
+      "selectDateBy": {
+        "label": "Süzmek üçin sene saýlaň"
+      }
+    }
+  },
+  "logSettings": {
+    "label": "Žurnalyň derejesi boýunça süzmek",
+    "filterBySeverity": "Žurnaly möhümligi boýunça süzmek",
+    "loading": {
+      "title": "Ýüklenýär",
+      "desc": "Žurnalyň aşagyna çenli geçseňiz, täze ýazgylar özi goşulyp durýar."
+    },
+    "disableLogStreaming": "Žurnalyň awtomatik täzelenmegini öçürmek",
+    "allLogs": "Ähli žurnallar"
+  },
+  "trackedObjectDelete": {
+    "title": "Pozmagy tassyklaň",
+    "desc": "Saýlanan obýektler ({{objectLength}}) pozulsa, olaryň suratlary, ýatda saklanan embedding maglumatlary we hereket taryhy hem pozulýar. «Taryh» sahypasyndaky wideo ýazgylar <em>POZULMAÝAR</em>.<br /><br />Dowam etmek isleýärsiňizmi?<br /><br />Bu soragyň indi çykmazlygy üçin pozanyňyzda <em>Shift</em> düwmesini basyp saklaň.",
+    "toast": {
+      "success": "Obýektler pozuldy.",
+      "error": "Obýektleri pozup bolmady: {{errorMessage}}"
+    }
+  },
+  "zoneMask": {
+    "filterBy": "Zolagyň maskasy boýunça süzmek"
+  },
+  "recognizedLicensePlates": {
+    "title": "Tanalan ulag belgileri",
+    "loadFailed": "Tanalan ulag belgilerini ýükläp bolmady.",
+    "loading": "Tanalan ulag belgileri ýüklenýär…",
+    "placeholder": "Ulag belgisini gözläň…",
+    "noLicensePlatesFound": "Ulag belgisi tapylmady.",
+    "selectPlatesFromList": "Sanawdan bir ýa-da birnäçe belgi saýlaň.",
+    "selectAll": "Ählisini saýlamak",
+    "clearAll": "Ählisini arassalamak"
+  }
+}

@@ -31,7 +31,8 @@ i18n
   .use(initReactI18next)
   .use(HttpBackend)
   .init({
-    fallbackLng: "en", // use en if detected lng is not available
+    // use en if detected lng is not available; readers of Turkmen know Russian
+    fallbackLng: { tk: ["ru", "en"], default: ["en"] },
 
     backend: {
       loadPath: `${baseUrl}locales/{{lng}}/{{ns}}.json?v=${import.meta.env.VITE_GIT_COMMIT_HASH || "unknown"}`,
@@ -142,5 +143,13 @@ i18n
         .join(" ");
     },
   });
+
+// Turkmen has the same plural forms as English (one, other). A browser without
+// Turkmen data would silently use the rule of its own language, for example the
+// Russian "few", and the text would fall back to Russian.
+const { pluralResolver } = i18n.services;
+const getPluralRule = pluralResolver.getRule.bind(pluralResolver);
+pluralResolver.getRule = (code: string, options?: object) =>
+  getPluralRule(code === "tk" ? "en" : code, options);
 
 export default i18n;

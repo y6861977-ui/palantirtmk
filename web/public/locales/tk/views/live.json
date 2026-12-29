@@ -1,0 +1,283 @@
+{
+  "documentTitle": {
+    "default": "Göni ýaýlym - Frigate",
+    "withCamera": "{{camera}} - Göni ýaýlym - Frigate"
+  },
+  "lowBandwidthMode": "Haýal internet tertibi",
+  "twoWayTalk": {
+    "enable": "Ikitaraplaýyn sesi açmak",
+    "disable": "Ikitaraplaýyn sesi öçürmek",
+    "requiresWebRTC": "Ikitaraplaýyn ses üçin WebRTC gerek, ol häzir elýeterli däl",
+    "error": {
+      "microphone": "Mikrofona girip bolmady",
+      "refused": "Ikitaraplaýyn ses açylmady. Jikme-jik maglumat brauzeriň konsolynda."
+    }
+  },
+  "cameraAudio": {
+    "enable": "Kameranyň sesini açmak",
+    "disable": "Kameranyň sesini öçürmek"
+  },
+  "ptz": {
+    "move": {
+      "clickMove": {
+        "label": "Kamerany gönükdirmek üçin kadryň içine basyň",
+        "enable": "Basyp öwürmegi açmak",
+        "enableWithZoom": "Basyp öwürmegi, süýräp ýakynlaşdyrmagy açmak",
+        "disable": "Basyp öwürmegi öçürmek"
+      },
+      "left": {
+        "label": "PTZ kamerany çepe öwürmek"
+      },
+      "up": {
+        "label": "PTZ kamerany ýokary öwürmek"
+      },
+      "down": {
+        "label": "PTZ kamerany aşak öwürmek"
+      },
+      "right": {
+        "label": "PTZ kamerany saga öwürmek"
+      }
+    },
+    "zoom": {
+      "in": {
+        "label": "PTZ kamerany ýakynlaşdyrmak"
+      },
+      "out": {
+        "label": "PTZ kamerany daşlaşdyrmak"
+      }
+    },
+    "focus": {
+      "in": {
+        "label": "PTZ kameranyň fokusyny ýakyna getirmek"
+      },
+      "out": {
+        "label": "PTZ kameranyň fokusyny uzaga äkitmek"
+      }
+    },
+    "frame": {
+      "center": {
+        "label": "PTZ kamerany gönükdirmek üçin kadryň içine basyň"
+      }
+    },
+    "presets": "PTZ kameranyň taýýar ýagdaýlary"
+  },
+  "camera": {
+    "turnOn": "Kamerany işletmek",
+    "turnOff": "Kamerany öçürmek"
+  },
+  "muteCameras": {
+    "enable": "Ähli kameralaryň sesini öçürmek",
+    "disable": "Ähli kameralaryň sesini açmak"
+  },
+  "detect": {
+    "enable": "Anyklamagy açmak",
+    "disable": "Anyklamagy öçürmek"
+  },
+  "recording": {
+    "enable": "Ýazgyny açmak",
+    "disable": "Ýazgyny öçürmek",
+    "disabledInConfig": "Ilki sazlamalarda bu kamera üçin ýazgyny açyň."
+  },
+  "snapshots": {
+    "enable": "Suratlary açmak",
+    "disable": "Suratlary öçürmek"
+  },
+  "snapshot": {
+    "takeSnapshot": "Häzirki suraty ýükläp almak",
+    "noVideoSource": "Surat üçin wideo ýok.",
+    "captureFailed": "Surat alyp bolmady.",
+    "downloadStarted": "Surat ýüklenip başlady."
+  },
+  "audioDetect": {
+    "enable": "Ses anyklamagy açmak",
+    "disable": "Ses anyklamagy öçürmek"
+  },
+  "transcription": {
+    "enable": "Sesi göni tekste öwürmegi açmak",
+    "disable": "Sesi göni tekste öwürmegi öçürmek"
+  },
+  "autotracking": {
+    "enable": "Awtomatik yzarlamagy açmak",
+    "disable": "Awtomatik yzarlamagy öçürmek"
+  },
+  "streamStats": {
+    "enable": "Akymyň maglumatlaryny görkezmek",
+    "disable": "Akymyň maglumatlaryny gizlemek"
+  },
+  "manualRecording": {
+    "title": "El bilen ýazgy",
+    "tips": "Häzirki suraty ýükläp alyň ýa-da şu kameranyň saklanyş möhletine laýyklykda el bilen ýazgy başlaň.",
+    "playInBackground": {
+      "label": "Arka planda oýnatmak",
+      "desc": "Pleýer gizlenende-de ýaýlymy dowam etdirmek."
+    },
+    "showStats": {
+      "label": "Maglumatlary görkezmek",
+      "desc": "Akymyň maglumatlaryny kameranyň şekiliniň üstünde görkezmek."
+    },
+    "debugView": "Barlag görnüşi",
+    "start": "El bilen ýazgyny başlamak",
+    "started": "El bilen ýazgy başlandy.",
+    "failedToStart": "El bilen ýazgyny başlap bolmady.",
+    "recordDisabledTips": "Bu kamerada ýazgy öçük ýa-da çäklendirilen, şonuň üçin diňe surat saklanar.",
+    "end": "El bilen ýazgyny tamamlamak",
+    "ended": "El bilen ýazgy tamamlandy.",
+    "failedToEnd": "El bilen ýazgyny tamamlap bolmady."
+  },
+  "streamingSettings": "Ýaýlym sazlamalary",
+  "notifications": "Bildirişler",
+  "audio": "Ses",
+  "suspend": {
+    "forTime": "Wagtlaýyn duruzmak: "
+  },
+  "stream": {
+    "title": "Akym",
+    "auto": {
+      "label": "Awtomatik",
+      "tips": "Akymy internet birikmäňize görä çalşyrýar",
+      "selected": "Awtomatik · {{stream}}",
+      "floorLabel": "Haýal internet",
+      "retry": "Iň ýokary hili synap görmek",
+      "reason": {
+        "bandwidth": "Tor ýokary hili çekip bilmänsoň, {{stream}} görkezilýär",
+        "codec": "Bu brauzer ýokary hili açyp bilmänsoň, {{stream}} görkezilýär",
+        "saveData": "Trafik tygşytlamak açyk bolansoň, {{stream}} görkezilýär",
+        "floor": "Tor hiç bir akymy çekip bilmänsoň, iň pes hil görkezilýär"
+      }
+    },
+    "audio": {
+      "tips": {
+        "title": "Ses kameradan gelmeli we bu akym üçin go2rtc-de sazlanan bolmaly."
+      },
+      "available": "Bu akymda ses bar",
+      "unavailable": "Bu akymda ses ýok"
+    },
+    "debug": {
+      "picker": "Barlag görnüşinde akymy saýlap bolmaýar. Barlag görnüşi hemişe «detect» roly berlen akymy ulanýar.",
+      "technology": "Barlag görnüşinde ýaýlymyň tehnologiýasyny saýlap bolmaýar."
+    },
+    "twoWayTalk": {
+      "tips": "Ikitaraplaýyn ses üçin enjamyňyz bu mümkinçiligi goldamaly we WebRTC sazlanan bolmaly.",
+      "available": "Bu akymda ikitaraplaýyn ses bar",
+      "unavailable": "Bu akymda ikitaraplaýyn ses ýok"
+    },
+    "lowBandwidth": {
+      "tips": "Şekil haýal ýüklenýändigi ýa-da akymda ýalňyşlyk bolandygy üçin göni ýaýlym haýal internet tertibine geçdi.",
+      "resetStream": "Akymy täzeden açmak",
+      "force": {
+        "label": "Hemişe haýal internet tertibi",
+        "desc": "Saýlanan akymyň ýerine hemişe Frigate-iň pes hilli akymyny oýnatmak. Islendik internetde işleýär, ýöne hili pes we sesi ýok."
+      }
+    },
+    "playInBackground": {
+      "label": "Arka planda oýnatmak",
+      "tips": "Pleýer gizlenende-de ýaýlymy dowam etdirmek."
+    },
+    "metadata": {
+      "loading": "Akym barada maglumat alynýar…"
+    },
+    "mode": "Ýaýlymyň tehnologiýasy",
+    "technology": {
+      "description": "Ýaýlymyň tehnologiýasyny saýlaň. Oýnatmakda ýa-da torda ýalňyşlyk bolsa, Frigate haýal internet tertibine geçip biler.",
+      "name": {
+        "mse": "MSE",
+        "webrtc": "WebRTC",
+        "jsmpeg": "JSMpeg",
+        "debug": "Barlag"
+      },
+      "tips": {
+        "mse": "Maslahat berilýär: köp enjamda işleýär we şekil bökdençsiz",
+        "webrtc": "Goşmaça sazlama gerek, ähli enjamda işlemeýär"
+      },
+      "unavailable": {
+        "browser": "Brauzeriňiz WebRTC-ni goldamaýar.",
+        "not-configured": "Açmak üçin go2rtc → webrtc → candidates bölümine şu serweriň IP:8555 salgysyny goşuň.",
+        "notConfiguredOptional": "Hökmany däl: göni ýaýlym onsuz hem işleýär. WebRTC esasan ikitaraplaýyn ses üçin gerek.",
+        "unreachable": "WebRTC birigip bilmedi. 8555 portunyň açykdygyny we STUN/TURN serweriniň dogrudygyny barlaň.",
+        "video-codec": "Bu akymyň wideo kodegini şu brauzerde WebRTC goldamaýar.",
+        "audio-codec": "Bu akymyň ses kodegini WebRTC goldamaýar. go2rtc arkaly sesi opus ýa-da G.711 görnüşine öwrüň.",
+        "checking": "WebRTC barlanýar…"
+      }
+    }
+  },
+  "cameraSettings": {
+    "title": "Sazlamalar: {{camera}}",
+    "camera": "Kamera",
+    "objectDetection": "Obýekt anyklama",
+    "recording": "Ýazgy",
+    "snapshots": "Suratlar",
+    "audioDetection": "Ses anyklama",
+    "transcription": "Sesi tekste öwürmek",
+    "autotracking": "Awtomatik yzarlama"
+  },
+  "history": {
+    "label": "Öňki ýazgylary görmek"
+  },
+  "effectiveRetainMode": {
+    "modes": {
+      "all": "Ählisi",
+      "motion": "Hereket",
+      "active_objects": "Hereketdäki obýektler"
+    }
+  },
+  "editLayout": {
+    "label": "Ýerleşişi üýtgetmek",
+    "group": {
+      "label": "Kamera toparyny üýtgetmek"
+    },
+    "exitEdit": "Üýtgetmegi tamamlamak"
+  },
+  "noCameras": {
+    "title": "Kamera goşulmadyk",
+    "description": "Başlamak üçin Frigate-e kamera birikdiriň.",
+    "buttonText": "Kamera goşmak",
+    "restricted": {
+      "title": "Elýeterli kamera ýok",
+      "description": "Bu topardaky kameralary görmäge rugsadyňyz ýok."
+    },
+    "default": {
+      "title": "Kamera goşulmadyk",
+      "description": "Başlamak üçin Frigate-e kamera birikdiriň.",
+      "buttonText": "Kamera goşmak"
+    },
+    "group": {
+      "title": "Toparda kamera ýok",
+      "description": "Bu topara kamera goşulmadyk ýa-da kameralary öçük.",
+      "buttonText": "Toparlary dolandyrmak"
+    }
+  },
+  "layout": {
+    "grid": "Hatarda iki kamera",
+    "list": "Hatarda bir kamera"
+  },
+  "cameraStatus": {
+    "working": "Işleýär",
+    "offline": "Jogap bermeýär",
+    "off": "Öçük",
+    "unknown": "Birikdirilýär"
+  },
+  "summary": {
+    "title": "Kameralar",
+    "all_one": "{{count}} kamera işleýär",
+    "all_other": "Ähli kameralar işleýär: {{count}}",
+    "some_one": "Işleýän kamera: {{count}} / {{total}}",
+    "some_other": "Işleýän kamera: {{count}} / {{total}}",
+    "none": "Hiç bir kamera işlemeýär",
+    "quoted": "«{{name}}»",
+    "offline_one": "Jogap bermeýär: {{names}}",
+    "offline_other": "Jogap bermeýär: {{names}}",
+    "offlineMore_one": "we ýene {{count}}",
+    "offlineMore_other": "we ýene {{count}}",
+    "addCamera": "Kamera goşmak",
+    "help": {
+      "button": "Nämäni barlamaly",
+      "title": "Kamera jogap bermeýär",
+      "power": "Kamerada elektrik barmy: çyrasy ýanýarmy, iýmit bloky rozetka dakylanmy.",
+      "cable": "Tor kabeli kamera we kommutatora ýa-da routere berk dakylanmy.",
+      "restart": "Kamerany elektrikden aýryň, 10 sekunt garaşyň we ýene dakyň. Ol bir-iki minutdan işläp başlar.",
+      "admin": "Kömek etmese, ulgamyň ýagdaýy sahypasyny açyň.",
+      "health": "Ulgamyň ýagdaýy",
+      "callAdmin": "Kömek etmese, administratora ýüz tutuň."
+    }
+  }
+}

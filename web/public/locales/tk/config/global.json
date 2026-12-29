@@ -1,0 +1,732 @@
+{
+  "version": {
+    "label": "Konfigurasiýanyň wersiýasy"
+  },
+  "safe_mode": {
+    "label": "Howpsuz tertip"
+  },
+  "logger": {
+    "label": "Žurnal",
+    "default": {
+      "label": "Žurnalyň derejesi"
+    }
+  },
+  "auth": {
+    "label": "Giriş we parollar",
+    "enabled": {
+      "label": "Giriş barlagyny açmak"
+    },
+    "reset_admin_password": {
+      "label": "Administrator parolyny täzelemek"
+    },
+    "session_length": {
+      "label": "Sessiýanyň dowamlylygy"
+    }
+  },
+  "database": {
+    "label": "Maglumat binýady"
+  },
+  "mqtt": {
+    "enabled": {
+      "label": "MQTT açmak"
+    },
+    "user": {
+      "label": "MQTT ulanyjy ady"
+    },
+    "password": {
+      "label": "MQTT paroly"
+    }
+  },
+  "notifications": {
+    "label": "Bildirişler",
+    "enabled": {
+      "label": "Bildirişleri açmak"
+    },
+    "email": {
+      "label": "Bildirişler üçin e-poçta",
+      "description": "Bildiriş hyzmaty üçin gerek bolan e-poçta salgysy."
+    },
+    "cooldown": {
+      "label": "Bildirişleriň aralygy",
+      "description": "Gaty köp bildiriş gelmez ýaly, iki bildirişiň arasyndaky wagt (sekunt)."
+    }
+  },
+  "networking": {
+    "label": "Tor",
+    "ipv6": {
+      "enabled": {
+        "label": "IPv6 açmak"
+      }
+    }
+  },
+  "proxy": {
+    "label": "Proksi",
+    "default_role": {
+      "label": "Adaty rol"
+    }
+  },
+  "telemetry": {
+    "label": "Telemetriýa",
+    "analytics": {
+      "label": "Anonim maglumaty paýlaşmak"
+    },
+    "stats": {
+      "label": "Ulgamyň görkezijileri"
+    },
+    "version_check": {
+      "label": "Täze wersiýany barlamak"
+    }
+  },
+  "tls": {
+    "enabled": {
+      "label": "TLS açmak"
+    }
+  },
+  "ui": {
+    "label": "Interfeýs",
+    "timezone": {
+      "label": "Sagat guşaklygy"
+    },
+    "time_format": {
+      "label": "Wagtyň görnüşi"
+    },
+    "unit_system": {
+      "label": "Ölçeg birlikleri"
+    }
+  },
+  "models": {
+    "label": "Anyklama modelleri",
+    "devices": {
+      "label": "Anyklama enjamy"
+    }
+  },
+  "genai": {
+    "api_key": {
+      "label": "API açary"
+    },
+    "model": {
+      "label": "Model"
+    },
+    "provider": {
+      "label": "Prowaýder"
+    },
+    "roles": {
+      "label": "Rollar"
+    }
+  },
+  "audio": {
+    "label": "Ses anyklama",
+    "enabled": {
+      "label": "Ses anyklamagy açmak"
+    },
+    "max_not_heard": {
+      "label": "Tamamlanýan wagty",
+      "description": "Gerekli ses şunça sekunt eşidilmese, ses wakasy tamamlanýar."
+    },
+    "min_volume": {
+      "label": "Iň pes ses derejesi",
+      "description": "Ses anyklamagyň işlemegi üçin iň pes RMS ses derejesi. Baha näçe pes bolsa, duýgurlyk şonça ýokary (mysal üçin: 200 ýokary, 500 orta, 1000 pes)."
+    },
+    "listen": {
+      "label": "Diňlenýän sesler",
+      "description": "Anyklanmaly ses görnüşleriniň sanawy (mysal üçin: bark, fire_alarm, speech, yell)."
+    },
+    "filters": {
+      "label": "Ses süzgüçleri",
+      "threshold": {
+        "label": "Sesiň iň pes takyklygy",
+        "description": "Ses wakasynyň hasaba alynmagy üçin iň pes takyklyk."
+      }
+    }
+  },
+  "birdseye": {
+    "label": "Birdseye",
+    "description": "Birnäçe kameranyň şekilini bir ekranda görkezýän Birdseye görnüşiniň sazlamalary.",
+    "enabled": {
+      "label": "Birdseye görnüşini açmak",
+      "description": "Birdseye görnüşini açmak ýa-da öçürmek."
+    },
+    "modes": {
+      "label": "Işjeňligiň görnüşleri",
+      "description": "Kameranyň Birdseye görnüşine haýsy ýagdaýda goşulýandygy."
+    },
+    "width": {
+      "label": "Ini"
+    },
+    "height": {
+      "label": "Beýikligi"
+    },
+    "layout": {
+      "label": "Ýerleşişi",
+      "max_cameras": {
+        "label": "Iň köp kamera"
+      }
+    },
+    "order": {
+      "label": "Ýeri",
+      "description": "Kameranyň Birdseye görnüşindäki tertip belgisi."
+    }
+  },
+  "detect": {
+    "label": "Obýekt anyklama",
+    "enabled": {
+      "label": "Obýekt anyklamagy açmak"
+    },
+    "height": {
+      "label": "Anyklama şekiliniň beýikligi",
+      "description": "Anyklama akymynyň kadrlarynyň beýikligi (piksel). Akymyň öz ölçegini ulanmak üçin boş goýuň."
+    },
+    "width": {
+      "label": "Anyklama şekiliniň ini",
+      "description": "Anyklama akymynyň kadrlarynyň ini (piksel). Akymyň öz ölçegini ulanmak üçin boş goýuň."
+    },
+    "scene": {
+      "label": "Anyklama sahnasy"
+    },
+    "fps": {
+      "label": "Sekuntda anyklanýan kadr",
+      "description": "Sekuntda näçe kadrda anyklama geçirmeli. Pes baha prosessory az ýükleýär. Maslahat berilýän baha 5; diňe örän çalt hereket edýän obýektler üçin ýokary goýuň, iň köp 10."
+    },
+    "stationary": {
+      "max_frames": {
+        "label": "Iň köp kadr"
+      }
+    }
+  },
+  "live": {
+    "label": "Göni ýaýlymy oýnatmak",
+    "streams": {
+      "label": "Göni ýaýlym akymlarynyň atlary"
+    },
+    "transcode": {
+      "qualities": {
+        "height": {
+          "label": "Beýikligi"
+        }
+      }
+    },
+    "height": {
+      "label": "Göni ýaýlymyň beýikligi"
+    },
+    "quality": {
+      "label": "Göni ýaýlymyň hili"
+    }
+  },
+  "motion": {
+    "label": "Hereket anyklama",
+    "enabled": {
+      "label": "Hereket anyklamagy açmak"
+    },
+    "threshold": {
+      "label": "Hereketiň duýgurlyk çägi",
+      "description": "Hereket hasaplanmagy üçin pikseliň näçe üýtgemelidigi. Baha näçe ýokary bolsa, duýgurlyk şonça pes (1-255)."
+    },
+    "lightning_threshold": {
+      "label": "Ýyldyrym çägi"
+    },
+    "improve_contrast": {
+      "label": "Kontrasty gowulandyrmak",
+      "description": "Hereketi gowy anyklamak üçin seljermezden öň kadryň kontrastyny gowulandyrmak."
+    },
+    "contour_area": {
+      "label": "Üýtgeşmäniň meýdany",
+      "description": "Hereket hasaplanmagy üçin üýtgän ýeriň iň kiçi meýdany (piksel)."
+    },
+    "frame_height": {
+      "label": "Kadryň beýikligi",
+      "description": "Hereket hasaplananda kadryň kiçeldilýän beýikligi (piksel)."
+    },
+    "mask": {
+      "label": "Maskanyň koordinatalary"
+    }
+  },
+  "objects": {
+    "label": "Obýektler",
+    "description": "Obýektleri yzarlamagyň sazlamalary: haýsy obýektleri yzarlamaly we her görnüş üçin süzgüçler.",
+    "track": {
+      "label": "Yzarlanýan obýektler"
+    },
+    "filters": {
+      "label": "Obýekt süzgüçleri",
+      "description": "Ýalňyş anyklamagy azaltmak üçin süzgüçler (meýdan, gatnaşyk, takyklyk).",
+      "min_area": {
+        "label": "Obýektiň iň kiçi meýdany",
+        "description": "Şu görnüşdäki obýektiň çarçuwasynyň iň kiçi meýdany. Pikselde (bitin san) ýa-da kadryň bölegi hökmünde (0.000001 bilen 0.99 aralygynda) görkeziň."
+      },
+      "max_area": {
+        "label": "Obýektiň iň uly meýdany",
+        "description": "Şu görnüşdäki obýektiň çarçuwasynyň iň uly meýdany. Pikselde (bitin san) ýa-da kadryň bölegi hökmünde (0.000001 bilen 0.99 aralygynda) görkeziň."
+      },
+      "min_ratio": {
+        "label": "Iň kiçi taraplar gatnaşygy",
+        "description": "Çarçuwanyň ininiň beýikligine iň kiçi gatnaşygy."
+      },
+      "max_ratio": {
+        "label": "Iň uly taraplar gatnaşygy",
+        "description": "Çarçuwanyň ininiň beýikligine iň uly gatnaşygy."
+      },
+      "threshold": {
+        "label": "Takyklyk çägi",
+        "description": "Obýektiň dogry anyklanan hasaplanmagy üçin ortaça takyklyk."
+      },
+      "min_score": {
+        "label": "Iň pes takyklyk",
+        "description": "Obýektiň hasaba alynmagy üçin bir kadrdaky iň pes takyklyk."
+      },
+      "mask": {
+        "label": "Süzgüjiň maskasy",
+        "description": "Bu süzgüjiň kadryň haýsy ýerinde işleýändigini görkezýän köpburçlugyň koordinatalary."
+      }
+    },
+    "mask": {
+      "label": "Obýekt maskasy",
+      "description": "Görkezilen ýerlerde obýekt anyklanmagynyň öňüni alýan maska."
+    },
+    "genai": {
+      "required_zones": {
+        "label": "Hökmany zolaklar"
+      }
+    },
+    "filters_attribute": {
+      "min_ratio": {
+        "label": "Iň kiçi taraplar gatnaşygy",
+        "description": "Çarçuwanyň ininiň beýikligine iň kiçi gatnaşygy."
+      },
+      "max_ratio": {
+        "label": "Iň uly taraplar gatnaşygy",
+        "description": "Çarçuwanyň ininiň beýikligine iň uly gatnaşygy."
+      },
+      "threshold": {
+        "label": "Takyklyk çägi"
+      },
+      "min_score": {
+        "label": "Iň pes takyklyk"
+      },
+      "mask": {
+        "label": "Süzgüjiň maskasy",
+        "description": "Bu süzgüjiň kadryň haýsy ýerinde işleýändigini görkezýän köpburçlugyň koordinatalary."
+      }
+    }
+  },
+  "record": {
+    "label": "Ýazgy",
+    "enabled": {
+      "label": "Ýazgyny açmak"
+    },
+    "expire_interval": {
+      "label": "Köne ýazgylary arassalamagyň aralygy",
+      "description": "Möhleti gutaran ýazgylaryň näçe minutdan bir pozulýandygy."
+    },
+    "continuous": {
+      "label": "Üznüksiz ýazgynyň saklanyş möhleti",
+      "description": "Obýekte we herekete garamazdan, ähli ýazgylaryň näçe gün saklanýandygy. Diňe duýduryşlaryň we anyklamalaryň ýazgysyny saklamak üçin 0 goýuň.",
+      "days": {
+        "label": "Saklanýan gün sany",
+        "description": "Ýazgylaryň näçe gün saklanýandygy."
+      }
+    },
+    "motion": {
+      "label": "Hereketli ýazgynyň saklanyş möhleti",
+      "description": "Obýekte garamazdan, hereket bolan ýazgylaryň näçe gün saklanýandygy. Diňe duýduryşlaryň we anyklamalaryň ýazgysyny saklamak üçin 0 goýuň.",
+      "days": {
+        "label": "Saklanýan gün sany",
+        "description": "Ýazgylaryň näçe gün saklanýandygy."
+      }
+    },
+    "detections": {
+      "label": "Anyklamalaryň saklanyş möhleti",
+      "description": "Anyklamalaryň ýazgysynyň saklanyş sazlamalary, şol sanda wakadan öňki we soňky wagt.",
+      "pre_capture": {
+        "label": "Wakadan öň (sekunt)",
+        "description": "Wakadan öň näçe sekundyň ýazga goşulýandygy."
+      },
+      "post_capture": {
+        "label": "Wakadan soň (sekunt)",
+        "description": "Wakadan soň näçe sekundyň ýazga goşulýandygy."
+      },
+      "retain": {
+        "label": "Wakalaryň saklanyş möhleti",
+        "description": "Anyklama wakalarynyň ýazgysynyň saklanyş sazlamalary.",
+        "days": {
+          "label": "Saklanýan gün sany",
+          "description": "Anyklama wakalarynyň ýazgysynyň näçe gün saklanýandygy."
+        },
+        "mode": {
+          "label": "Saklamagyň tertibi",
+          "description": "Nämäni saklamaly: all (ähli bölekler), motion (hereketli bölekler) ýa-da active_objects (hereketdäki obýektli bölekler)."
+        }
+      }
+    },
+    "alerts": {
+      "label": "Duýduryşlaryň saklanyş möhleti",
+      "description": "Duýduryşlaryň ýazgysynyň saklanyş sazlamalary, şol sanda wakadan öňki we soňky wagt.",
+      "pre_capture": {
+        "label": "Wakadan öň (sekunt)",
+        "description": "Wakadan öň näçe sekundyň ýazga goşulýandygy."
+      },
+      "post_capture": {
+        "label": "Wakadan soň (sekunt)",
+        "description": "Wakadan soň näçe sekundyň ýazga goşulýandygy."
+      },
+      "retain": {
+        "label": "Wakalaryň saklanyş möhleti",
+        "description": "Anyklama wakalarynyň ýazgysynyň saklanyş sazlamalary.",
+        "days": {
+          "label": "Saklanýan gün sany",
+          "description": "Anyklama wakalarynyň ýazgysynyň näçe gün saklanýandygy."
+        },
+        "mode": {
+          "label": "Saklamagyň tertibi",
+          "description": "Nämäni saklamaly: all (ähli bölekler), motion (hereketli bölekler) ýa-da active_objects (hereketdäki obýektli bölekler)."
+        }
+      }
+    },
+    "export": {
+      "label": "Eksport sazlamalary",
+      "max_concurrent": {
+        "label": "Birwagtda iň köp eksport",
+        "description": "Birwagtda näçe eksport işiniň ýerine ýetirilýändigi."
+      }
+    },
+    "preview": {
+      "label": "Gysga wideolaryň sazlamalary",
+      "description": "Interfeýsde görkezilýän gysga wideolaryň hilini dolandyrýan sazlamalar.",
+      "quality": {
+        "label": "Gysga wideolaryň hili",
+        "description": "Gysga wideolaryň hil derejesi (very_low, low, medium, high, very_high)."
+      }
+    },
+    "sub": {
+      "label": "Goşmaça akymyň ýazgysy",
+      "description": "Ikinji, pes hilli akymy ýazmagyň sazlamalary.",
+      "enabled": {
+        "label": "Goşmaça akymyň ýazgysyny açmak",
+        "description": "Internet haýal bolanda görmek we ýazgyny uzak saklamak üçin ikinji, pes hilli akymy ýazmak."
+      },
+      "continuous": {
+        "label": "Goşmaça akymyň üznüksiz ýazgysynyň saklanyş möhleti",
+        "description": "Obýekte we herekete garamazdan, goşmaça akymyň ýazgysynyň näçe gün saklanýandygy.",
+        "days": {
+          "label": "Saklanýan gün sany",
+          "description": "Ýazgylaryň näçe gün saklanýandygy."
+        }
+      },
+      "motion": {
+        "label": "Goşmaça akymyň hereketli ýazgysynyň saklanyş möhleti",
+        "description": "Goşmaça akymyň hereketli ýazgysynyň näçe gün saklanýandygy.",
+        "days": {
+          "label": "Saklanýan gün sany",
+          "description": "Ýazgylaryň näçe gün saklanýandygy."
+        }
+      },
+      "alerts": {
+        "label": "Goşmaça akymda duýduryşlaryň saklanyş möhleti",
+        "description": "Duýduryşlaryň goşmaça akymdaky ýazgysynyň saklanyş sazlamalary.",
+        "days": {
+          "label": "Saklanýan gün sany",
+          "description": "Anyklama wakalarynyň ýazgysynyň näçe gün saklanýandygy."
+        },
+        "mode": {
+          "label": "Saklamagyň tertibi",
+          "description": "Nämäni saklamaly: all (ähli bölekler), motion (hereketli bölekler) ýa-da active_objects (hereketdäki obýektli bölekler)."
+        }
+      },
+      "detections": {
+        "label": "Goşmaça akymda anyklamalaryň saklanyş möhleti",
+        "description": "Anyklamalaryň goşmaça akymdaky ýazgysynyň saklanyş sazlamalary.",
+        "days": {
+          "label": "Saklanýan gün sany",
+          "description": "Anyklama wakalarynyň ýazgysynyň näçe gün saklanýandygy."
+        },
+        "mode": {
+          "label": "Saklamagyň tertibi",
+          "description": "Nämäni saklamaly: all (ähli bölekler), motion (hereketli bölekler) ýa-da active_objects (hereketdäki obýektli bölekler)."
+        }
+      }
+    }
+  },
+  "review": {
+    "label": "Wakalar",
+    "alerts": {
+      "label": "Duýduryşlaryň sazlamalary",
+      "description": "Haýsy obýektleriň duýduryş döredýändiginiň sazlamalary.",
+      "enabled": {
+        "label": "Duýduryşlary açmak"
+      },
+      "labels": {
+        "label": "Duýduryş obýektleri",
+        "description": "Duýduryş hasaplanýan obýektleriň sanawy (mysal üçin: car, person)."
+      },
+      "required_zones": {
+        "label": "Hökmany zolaklar",
+        "description": "Duýduryş döremegi üçin obýektiň girmeli zolaklary. Islendik zolak üçin boş goýuň."
+      },
+      "cutoff_time": {
+        "label": "Duýduryşyň tamamlanýan wagty",
+        "description": "Duýduryşa sebäp bolan hereket kesilenden näçe sekunt soň duýduryşyň tamamlanýandygy."
+      }
+    },
+    "detections": {
+      "label": "Anyklamalaryň sazlamalary",
+      "description": "Haýsy obýektleriň anyklama (duýduryş däl) döredýändiginiň sazlamalary.",
+      "enabled": {
+        "label": "Anyklamalary açmak"
+      },
+      "labels": {
+        "label": "Anyklama obýektleri",
+        "description": "Anyklama hasaplanýan obýektleriň sanawy."
+      },
+      "required_zones": {
+        "label": "Hökmany zolaklar",
+        "description": "Anyklama döremegi üçin obýektiň girmeli zolaklary. Islendik zolak üçin boş goýuň."
+      },
+      "cutoff_time": {
+        "label": "Anyklamanyň tamamlanýan wagty",
+        "description": "Anyklama sebäp bolan hereket kesilenden näçe sekunt soň anyklamanyň tamamlanýandygy."
+      }
+    }
+  },
+  "snapshots": {
+    "label": "Suratlar",
+    "enabled": {
+      "label": "Suratlary açmak"
+    },
+    "timestamp": {
+      "label": "Suratda sene we wagt",
+      "description": "Suratyň üstünde sene we wagt görkezmek."
+    },
+    "bounding_box": {
+      "label": "Suratda çarçuwa",
+      "description": "Suratda obýektiň daşynda çarçuwa görkezmek."
+    },
+    "crop": {
+      "label": "Suraty kesmek",
+      "description": "Suraty anyklanan obýektiň çarçuwasy boýunça kesmek."
+    },
+    "required_zones": {
+      "label": "Hökmany zolaklar",
+      "description": "Suratyň ýatda saklanmagy üçin obýektiň girmeli zolaklary."
+    },
+    "height": {
+      "label": "Suratyň beýikligi",
+      "description": "Suratyň üýtgedilýän beýikligi (piksel). Asyl ölçegi saklamak üçin boş goýuň."
+    },
+    "retain": {
+      "label": "Suratlaryň saklanyş möhleti",
+      "default": {
+        "label": "Adaty saklanyş möhleti",
+        "description": "Suratlaryň adatça näçe gün saklanýandygy."
+      },
+      "objects": {
+        "label": "Obýekt boýunça saklanyş möhleti",
+        "description": "Aýry-aýry obýektler üçin suratlaryň näçe gün saklanýandygy."
+      }
+    },
+    "quality": {
+      "label": "Suratyň hili",
+      "description": "Ýatda saklanýan suratlaryň hili (0-100)."
+    }
+  },
+  "timestamp_style": {
+    "label": "Sene we wagtyň görnüşi",
+    "position": {
+      "label": "Sene we wagtyň ýeri",
+      "description": "Sene we wagtyň suratdaky ýeri (tl/tr/bl/br)."
+    },
+    "format": {
+      "label": "Sene we wagtyň formaty"
+    },
+    "color": {
+      "label": "Sene we wagtyň reňki",
+      "description": "Tekstiň RGB reňk bahalary (0-255).",
+      "red": {
+        "label": "Gyzyl",
+        "description": "Reňkdäki gyzyl bölek (0-255)."
+      },
+      "green": {
+        "label": "Ýaşyl",
+        "description": "Reňkdäki ýaşyl bölek (0-255)."
+      },
+      "blue": {
+        "label": "Gök",
+        "description": "Reňkdäki gök bölek (0-255)."
+      }
+    },
+    "thickness": {
+      "label": "Tekstiň galyňlygy",
+      "description": "Sene we wagt tekstiniň çyzyk galyňlygy."
+    },
+    "effect": {
+      "label": "Tekstiň effekti"
+    }
+  },
+  "audio_transcription": {
+    "label": "Sesi tekste öwürmek",
+    "description": "Göni ýaýlymyň we wakalaryň sesini tekste öwürmegiň sazlamalary.",
+    "enabled": {
+      "label": "Sesi tekste öwürmegi açmak"
+    },
+    "language": {
+      "label": "Sesiň dili"
+    },
+    "model_size": {
+      "label": "Modeliň ölçegi"
+    }
+  },
+  "classification": {
+    "label": "Obýekt klassifikasiýasy",
+    "bird": {
+      "enabled": {
+        "label": "Guşlary tanamak"
+      }
+    }
+  },
+  "semantic_search": {
+    "label": "Many boýunça gözleg",
+    "enabled": {
+      "label": "Many boýunça gözlegi açmak"
+    },
+    "model_size": {
+      "label": "Modeliň ölçegi"
+    },
+    "device": {
+      "label": "Enjam"
+    },
+    "triggers": {
+      "label": "Triggerler",
+      "friendly_name": {
+        "label": "Görünýän ady"
+      },
+      "enabled": {
+        "label": "Bu triggeri açmak"
+      },
+      "type": {
+        "label": "Triggeriň görnüşi"
+      },
+      "data": {
+        "label": "Triggeriň mazmuny"
+      },
+      "threshold": {
+        "label": "Triggeriň çägi"
+      },
+      "actions": {
+        "label": "Triggeriň hereketleri"
+      }
+    }
+  },
+  "face_recognition": {
+    "label": "Ýüz tanamak",
+    "enabled": {
+      "label": "Ýüz tanamagy açmak"
+    },
+    "model_size": {
+      "label": "Modeliň ölçegi"
+    },
+    "detection_threshold": {
+      "label": "Anyklama çägi"
+    },
+    "recognition_threshold": {
+      "label": "Tanamak çägi"
+    },
+    "min_area": {
+      "label": "Ýüzüň iň kiçi meýdany",
+      "description": "Tanamaga synanyşmak üçin ýüzüň iň kiçi meýdany (piksel)."
+    },
+    "device": {
+      "label": "Enjam"
+    }
+  },
+  "lpr": {
+    "label": "Ulag belgisini tanamak",
+    "description": "Ulag belgisini tanamagyň sazlamalary, şol sanda anyklama çäkleri, görnüşi we belli belgiler.",
+    "enabled": {
+      "label": "Ulag belgisini tanamagy açmak"
+    },
+    "model_size": {
+      "label": "Modeliň ölçegi"
+    },
+    "detection_threshold": {
+      "label": "Anyklama çägi"
+    },
+    "min_area": {
+      "label": "Ulag belgisiniň iň kiçi meýdany",
+      "description": "Tanamaga synanyşmak üçin ulag belgisiniň iň kiçi meýdany (piksel)."
+    },
+    "recognition_threshold": {
+      "label": "Tanamak çägi"
+    },
+    "known_plates": {
+      "label": "Belli ulag belgileri"
+    },
+    "enhancement": {
+      "label": "Şekili gowulandyrmagyň derejesi",
+      "description": "Belgini okamazdan öň şekili gowulandyrmagyň derejesi (0-10). Ýokary baha netijäni hemişe gowulandyrmaýar. 5-den ýokary derejeler köplenç diňe gije işleýär, seresaplylyk bilen ulanyň."
+    },
+    "device": {
+      "label": "Enjam"
+    }
+  },
+  "camera_groups": {
+    "label": "Kamera toparlary",
+    "cameras": {
+      "label": "Kameralaryň sanawy"
+    },
+    "icon": {
+      "label": "Toparyň nyşany"
+    },
+    "order": {
+      "label": "Tertip belgisi"
+    }
+  },
+  "profiles": {
+    "label": "Profiller",
+    "friendly_name": {
+      "label": "Görünýän ady"
+    }
+  },
+  "active_profile": {
+    "label": "Işjeň profil"
+  },
+  "camera_mqtt": {
+    "required_zones": {
+      "label": "Hökmany zolaklar"
+    }
+  },
+  "camera_ui": {
+    "label": "Kameranyň interfeýsi",
+    "description": "Kameranyň interfeýsdäki tertibi we görnüp-görünmeýändigi. Jikme-jik sazlamak üçin kamera toparlaryny ulanyň.",
+    "order": {
+      "label": "Tertip belgisi",
+      "description": "Kameranyň sanawlardaky tertip belgisi; uly sanlar soň görkezilýär."
+    },
+    "dashboard": {
+      "label": "Göni ýaýlym sahypasynda görkezmek",
+      "description": "Bu kamerany «Ähli kameralar» göni ýaýlym sahypasynda görkezmek ýa-da gizlemek. Beýleki ýerlerde, şol sanda kamera toparlarynda we sazlamalarda, kamera öňküsi ýaly elýeterli."
+    },
+    "review": {
+      "label": "Wakalarda görkezmek",
+      "description": "Bu kamerany «Wakalar» sahypasynda, onuň kamera süzgüjinde, hereketde we taryhda görkezmek ýa-da gizlemek."
+    }
+  },
+  "onvif": {
+    "autotracking": {
+      "label": "Awtomatik yzarlama",
+      "description": "PTZ kameranyň hereketdäki obýekti awtomatik yzarlap, kadryň ortasynda saklamagy.",
+      "enabled": {
+        "label": "Awtomatik yzarlamagy açmak",
+        "description": "PTZ kameranyň obýektleri awtomatik yzarlamagyny açmak ýa-da öçürmek."
+      },
+      "zooming": {
+        "label": "Ýakynlaşdyrmagyň tertibi"
+      },
+      "track": {
+        "label": "Yzarlanýan obýektler",
+        "description": "Awtomatik yzarlanýan obýekt görnüşleriniň sanawy."
+      },
+      "required_zones": {
+        "label": "Hökmany zolaklar",
+        "description": "Yzarlamagyň başlanmagy üçin obýektiň girmeli zolaklary."
+      }
+    }
+  }
+}

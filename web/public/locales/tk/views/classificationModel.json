@@ -1,0 +1,212 @@
+{
+  "documentTitle": "Klassifikasiýa modelleri - Frigate",
+  "disabled": "Öçük",
+  "details": {
+    "scoreInfo": "Takyklyk bu obýektiň ähli anyklamalary boýunça klassifikasiýanyň ortaça ynamlylygyny görkezýär.",
+    "none": "Ýok",
+    "unknown": "Näbelli"
+  },
+  "button": {
+    "deleteClassificationAttempts": "Klassifikasiýa suratlaryny pozmak",
+    "renameCategory": "Synpyň adyny üýtgetmek",
+    "deleteCategory": "Synpy pozmak",
+    "deleteImages": "Suratlary pozmak",
+    "trainModel": "Modeli öwretmek",
+    "addClassification": "Klassifikasiýa goşmak",
+    "deleteModels": "Modelleri pozmak",
+    "editModel": "Modeli üýtgetmek"
+  },
+  "tooltip": {
+    "trainingInProgress": "Model öwredilýär",
+    "noNewImages": "Öwretmek üçin täze surat ýok. Ilki ýene surat goşuň.",
+    "noChanges": "Soňky öwretmekden bäri suratlar üýtgemedi.",
+    "modelNotReady": "Model öwretmäge taýýar däl"
+  },
+  "toast": {
+    "success": {
+      "deletedModel_one": "{{count}} model pozuldy",
+      "deletedModel_other": "{{count}} model pozuldy",
+      "categorizedImage": "Surat synpa goşuldy",
+      "reclassifiedImage": "Surat başga synpa geçirildi",
+      "trainedModel": "Model öwredildi.",
+      "trainingModel": "Modeli öwretmek başlandy.",
+      "updatedModel": "Modeliň sazlamalary täzelendi",
+      "renamedCategory": "Synpyň täze ady: {{name}}",
+      "deletedCategory_one": "{{count}} synp pozuldy",
+      "deletedCategory_other": "{{count}} synp pozuldy",
+      "deletedImage_one": "{{count}} surat pozuldy",
+      "deletedImage_other": "{{count}} surat pozuldy"
+    },
+    "error": {
+      "deleteImageFailed": "Pozup bolmady: {{errorMessage}}",
+      "deleteCategoryFailed": "Synpy pozup bolmady: {{errorMessage}}",
+      "deleteModelFailed": "Modeli pozup bolmady: {{errorMessage}}",
+      "categorizeFailed": "Suraty synpa goşup bolmady: {{errorMessage}}",
+      "trainingFailed": "Modeli öwredip bolmady. Jikme-jik maglumat Frigate-iň žurnalynda.",
+      "trainingFailedToStart": "Modeli öwretmegi başlap bolmady: {{errorMessage}}",
+      "updateModelFailed": "Modeli täzeläp bolmady: {{errorMessage}}",
+      "renameCategoryFailed": "Synpyň adyny üýtgedip bolmady: {{errorMessage}}",
+      "reclassifyFailed": "Suraty başga synpa geçirip bolmady: {{errorMessage}}"
+    }
+  },
+  "deleteCategory": {
+    "title": "Synpy pozmak",
+    "desc": "Bu synpy pozmak isleýärsiňizmi: {{name}}? Oňa degişli ähli suratlar hemişelik pozular we modeli täzeden öwretmeli bolar.",
+    "minClassesTitle": "Synpy pozup bolmaýar",
+    "minClassesDesc": "Modelde azyndan 2 synp bolmaly. Muny pozmazdan öň başga synp goşuň."
+  },
+  "deleteModel": {
+    "title": "Klassifikasiýa modelini pozmak",
+    "single": "Bu modeli pozmak isleýärsiňizmi: {{name}}? Oňa degişli ähli maglumat, şol sanda suratlar hemişelik pozular. Muny yzyna gaýtaryp bolmaýar.",
+    "desc_one": "{{count}} modeli pozmak isleýärsiňizmi? Degişli ähli maglumat, şol sanda suratlar hemişelik pozular. Muny yzyna gaýtaryp bolmaýar.",
+    "desc_other": "{{count}} modeli pozmak isleýärsiňizmi? Degişli ähli maglumat, şol sanda suratlar hemişelik pozular. Muny yzyna gaýtaryp bolmaýar."
+  },
+  "edit": {
+    "title": "Klassifikasiýa modelini üýtgetmek",
+    "descriptionState": "Bu ýagdaý modeliniň synplaryny üýtgediň. Üýtgeşmelerden soň modeli täzeden öwretmeli.",
+    "descriptionObject": "Bu obýekt modeliniň obýekt we klassifikasiýa görnüşini üýtgediň.",
+    "enabled": "Açyk",
+    "enabledDesc": "Bu modeli işletmek. Öçürilse, model durýar we klassifikasiýa etmeýär.",
+    "saveAttempts": "Saklanýan surat sany",
+    "saveAttemptsDesc": "«Soňky klassifikasiýalar» bölüminde näçe surat saklamaly.",
+    "motion": "Hereket bolanda işletmek",
+    "motionDesc": "Bellenen ýerde hereket anyklananda klassifikasiýany işletmek.",
+    "interval": "Aralyk",
+    "intervalDesc": "Klassifikasiýanyň näçe sekuntdan gaýtalanjakdygy. Diňe hereket bolanda işletmek üçin boş goýuň.",
+    "intervalPlaceholder": "Aralyk ýok",
+    "stateClassesInfo": "Model täzelendi. Synplaryň üýtgeşmesi güýje girer ýaly modeli täzeden öwrediň.",
+    "errors": {
+      "saveAttemptsInvalid": "Saklanýan surat sany 0 ýa-da ondan uly bitin san bolmaly",
+      "intervalInvalid": "Aralyk 0-dan uly bitin san bolmaly"
+    }
+  },
+  "deleteDatasetImages": {
+    "title": "Suratlary pozmak",
+    "desc_one": "{{count}} suraty pozmak isleýärsiňizmi ({{dataset}})? Muny yzyna gaýtaryp bolmaýar, soň modeli täzeden öwretmeli bolar.",
+    "desc_other": "{{count}} suraty pozmak isleýärsiňizmi ({{dataset}})? Muny yzyna gaýtaryp bolmaýar, soň modeli täzeden öwretmeli bolar."
+  },
+  "deleteTrainImages": {
+    "title": "Öwretmek üçin suratlary pozmak",
+    "desc_one": "{{count}} suraty pozmak isleýärsiňizmi? Muny yzyna gaýtaryp bolmaýar.",
+    "desc_other": "{{count}} suraty pozmak isleýärsiňizmi? Muny yzyna gaýtaryp bolmaýar."
+  },
+  "renameCategory": {
+    "title": "Synpyň adyny üýtgetmek",
+    "desc": "Täze at giriziň. Häzirki ady: {{name}}. Ady güýje girer ýaly modeli täzeden öwretmeli bolar."
+  },
+  "description": {
+    "invalidName": "Ady nädogry. Atda diňe harp, san, boşluk, apostrof, aşaky çyzyk we defis bolup biler."
+  },
+  "train": {
+    "title": "Soňky klassifikasiýalar",
+    "titleShort": "Soňkular",
+    "aria": "Soňky klassifikasiýalary saýlamak"
+  },
+  "categories": "Synplar",
+  "createCategory": {
+    "new": "Täze synp döretmek"
+  },
+  "categorizeImageAs": "Suraty şu synpa goşmak:",
+  "categorizeImage": "Suraty synpa goşmak",
+  "reclassifyImageAs": "Suraty şu synpa geçirmek:",
+  "reclassifyImage": "Suraty başga synpa geçirmek",
+  "menu": {
+    "objects": "Obýektler",
+    "states": "Ýagdaýlar"
+  },
+  "noModels": {
+    "object": {
+      "title": "Obýekt klassifikasiýa modeli ýok",
+      "description": "Anyklanan obýektleri synplara bölmek üçin öz modeliňizi dörediň.",
+      "buttonText": "Obýekt modelini döretmek"
+    },
+    "state": {
+      "title": "Ýagdaý klassifikasiýa modeli ýok",
+      "description": "Kameranyň belli bir ýerindäki ýagdaý üýtgeşmesini yzarlamak üçin öz modeliňizi dörediň.",
+      "buttonText": "Ýagdaý modelini döretmek"
+    }
+  },
+  "wizard": {
+    "title": "Täze klassifikasiýa döretmek",
+    "steps": {
+      "nameAndDefine": "Ady we görnüşi",
+      "stateArea": "Gözegçilik ýeri",
+      "chooseExamples": "Mysallary saýlamak"
+    },
+    "step1": {
+      "description": "Ýagdaý modelleri kameranyň belli bir ýerindäki üýtgeşmä gözegçilik edýär (mysal üçin, gapy açyk ýa-da ýapyk). Obýekt modelleri anyklanan obýektleri synplara bölýär (mysal üçin, tanyş haýwanlar, eltip berijiler).",
+      "name": "Ady",
+      "namePlaceholder": "Modeliň adyny giriziň…",
+      "type": "Görnüşi",
+      "typeState": "Ýagdaý",
+      "typeObject": "Obýekt",
+      "objectLabel": "Obýektiň belligi",
+      "objectLabelPlaceholder": "Obýektiň görnüşini saýlaň…",
+      "classificationType": "Klassifikasiýanyň görnüşi",
+      "classificationTypeTip": "Klassifikasiýanyň görnüşleri barada",
+      "classificationTypeDesc": "Goşmaça bellik obýektiň belligine tekst goşýar (mysal üçin, «Adam: UPS»). Alamatlar obýektiň maglumatynda aýratyn saklanýar we gözlegde ulanylýar.",
+      "classificationSubLabel": "Goşmaça bellik",
+      "classificationAttribute": "Alamat",
+      "classes": "Synplar",
+      "states": "Ýagdaýlar",
+      "classesTip": "Synplar barada",
+      "classesStateDesc": "Kameranyň görýän ýeriniň dürli ýagdaýlaryny görkeziň. Mysal üçin, garaž gapysy üçin «açyk» we «ýapyk».",
+      "classesObjectDesc": "Anyklanan obýektleri haýsy synplara bölmelidigini görkeziň. Mysal üçin, adamlar üçin «eltip beriji», «ýaşaýjy», «nätanyş».",
+      "classPlaceholder": "Synpyň adyny giriziň…",
+      "errors": {
+        "nameRequired": "Modeliň adyny giriziň",
+        "nameLength": "Modeliň ady 64 belgiden uzyn bolmaly däl",
+        "nameOnlyNumbers": "Modeliň ady diňe sanlardan ybarat bolmaly däl",
+        "classRequired": "Azyndan 1 synp gerek",
+        "classesUnique": "Synplaryň atlary gaýtalanmaly däl",
+        "noneNotAllowed": "«none» atly synpa rugsat berilmeýär",
+        "stateRequiresTwoClasses": "Ýagdaý modelinde azyndan 2 synp bolmaly",
+        "objectLabelRequired": "Obýektiň belligini saýlaň",
+        "objectTypeRequired": "Klassifikasiýanyň görnüşini saýlaň"
+      }
+    },
+    "step2": {
+      "description": "Kameralary saýlaň we her kamera üçin gözegçilik ýerini belläň. Model şol ýerleriň ýagdaýyny kesgitlär.",
+      "cameras": "Kameralar",
+      "selectCamera": "Kamera saýlaň",
+      "noCameras": "Kamera goşmak üçin + düwmesine basyň",
+      "selectCameraPrompt": "Gözegçilik ýerini bellemek üçin sanawdan kamera saýlaň"
+    },
+    "step3": {
+      "selectImagesPrompt": "Şu synpa degişli ähli suratlary saýlaň: {{className}}",
+      "selectImagesDescription": "Suratlary saýlamak üçin üstüne basyň. Bu synp gutaranda «Dowam etmek» düwmesine basyň.",
+      "allImagesRequired_one": "Ähli suratlary synplara bölüň. {{count}} surat galdy.",
+      "allImagesRequired_other": "Ähli suratlary synplara bölüň. {{count}} surat galdy.",
+      "generating": {
+        "title": "Mysal suratlar taýýarlanýar",
+        "description": "Frigate ýazgylaryňyzdan mysal suratlary saýlap alýar. Biraz garaşyň…"
+      },
+      "training": {
+        "title": "Model öwredilýär",
+        "description": "Modeliňiz arka planda öwredilýär. Bu penjiräni ýapyp bilersiňiz: öwretmek tamamlanan badyna model işläp başlar."
+      },
+      "retryGenerate": "Gaýtadan taýýarlamak",
+      "noImages": "Mysal surat taýýarlanmady",
+      "classifying": "Synplara bölünýär we öwredilýär…",
+      "trainingStarted": "Öwretmek başlandy",
+      "modelCreated": "Model döredildi. «Soňky klassifikasiýalar» bölüminde ýetmeýän ýagdaýlar üçin surat goşuň, soň modeli öwrediň.",
+      "errors": {
+        "noCameras": "Kamera goşulmadyk",
+        "noObjectLabel": "Obýektiň belligi saýlanmady",
+        "generateFailed": "Mysallary taýýarlap bolmady: {{error}}",
+        "generationFailed": "Taýýarlap bolmady. Gaýtadan synanyşyň.",
+        "classifyFailed": "Suratlary synplara bölüp bolmady: {{error}}"
+      },
+      "generateSuccess": "Mysal suratlar taýýar",
+      "refreshExamples": "Täze mysallary taýýarlamak",
+      "refreshConfirm": {
+        "title": "Täze mysallary taýýarlamalymy?",
+        "description": "Täze suratlar taýýarlanar we ähli saýlawlaryňyz, şol sanda öňki synplar arassalanar. Ähli synplar üçin mysallary täzeden saýlamaly bolarsyňyz."
+      },
+      "missingStatesWarning": {
+        "title": "Käbir synplaryň mysaly ýok",
+        "description": "Ähli synplaryň mysaly ýok. Ýetmeýän synpy tapmak üçin täze mysallary taýýarlaň ýa-da dowam edip, suratlary soň «Soňky klassifikasiýalar» bölüminde goşuň."
+      }
+    }
+  }
+}
