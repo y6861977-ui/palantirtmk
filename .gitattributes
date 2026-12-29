@@ -1,0 +1,12 @@
+* text=auto
+
+# These files run inside Linux containers. A CRLF line end from a Windows
+# checkout breaks the image build ("/deps/install_go2rtc.sh: not found") and
+# the s6 service definitions, so they always check out with LF.
+docker/**     text eol=lf
+installer/**  text eol=lf
+*.sh          text eol=lf
+*.bash        text eol=lf
+Dockerfile    text eol=lf
+Dockerfile.*  text eol=lf
+Makefile      text eol=lf
