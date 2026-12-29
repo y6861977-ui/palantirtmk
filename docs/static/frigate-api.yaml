@@ -8146,7 +8146,7 @@ components:
           anyOf:
             - $ref: '#/components/schemas/ActionLogCheck'
             - type: 'null'
-          description: Last finished check since the program started.
+          description: Last finished check, also from before a restart.
       type: object
       required:
         - running
@@ -8511,19 +8511,19 @@ components:
             - type: string
             - type: 'null'
           title: Reason
-          description: tail_removed, damaged, or missing.
+          description: tail_removed, rolled_back, replaced, damaged, or missing.
         lost_from:
           anyOf:
             - type: integer
             - type: 'null'
           title: Lost From
-          description: First lost number (tail_removed).
+          description: First lost number, when known.
         lost_to:
           anyOf:
             - type: integer
             - type: 'null'
           title: Lost To
-          description: Last lost number (tail_removed).
+          description: Last lost number, when known.
         kept_files:
           items:
             type: string
@@ -8561,11 +8561,44 @@ components:
             - type: string
             - type: 'null'
           title: Cause
-          description: 'Why the log is unavailable: damaged, foreign, altered, newer_version,
-            no_space, no_rights, locked, io_error, closed, or unknown.'
+          description: 'Why the log is unavailable or cannot be written: damaged,
+            foreign, altered, newer_version, no_space, no_rights, locked, io_error,
+            closed, or unknown.'
         last_write_failed:
           type: boolean
           title: Last Write Failed
+        outage_since_ms:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Outage Since Ms
+          description: Since when entries cannot be stored, None when they can.
+        waiting_entries:
+          type: integer
+          title: Waiting Entries
+          description: Entries only in memory; a crash now would lose them.
+        lost_entries:
+          type: integer
+          title: Lost Entries
+          description: Entries of this outage that did not fit into the memory.
+        memory_limit:
+          type: integer
+          title: Memory Limit
+          description: How many entries the memory can hold.
+        checkpoint_ok:
+          anyOf:
+            - type: boolean
+            - type: 'null'
+          title: Checkpoint Ok
+          description: Whether the checkpoint outside the log could be written.
+        reserve_bytes:
+          type: integer
+          title: Reserve Bytes
+          description: Disk space set aside for the log now.
+        reserve_size:
+          type: integer
+          title: Reserve Size
+          description: Disk space that should be set aside.
         timezone:
           anyOf:
             - type: string
@@ -8603,6 +8636,13 @@ components:
         - available
         - cause
         - last_write_failed
+        - outage_since_ms
+        - waiting_entries
+        - lost_entries
+        - memory_limit
+        - checkpoint_ok
+        - reserve_bytes
+        - reserve_size
         - timezone
         - head
         - size_bytes

@@ -1107,8 +1107,8 @@ def export_recording_custom(
     if camera_validation_error is not None:
         return camera_validation_error
 
-    # Validate user-provided ffmpeg args to prevent injection and add to cases.
-    # Admin users are trusted and skip validation.
+    # Custom ffmpeg args are validated for everyone, the admin included: they
+    # could otherwise overwrite any file of the program, also the action log.
     is_admin = request.headers.get("remote-role", "") == "admin"
 
     playback_source = body.source
@@ -1149,23 +1149,22 @@ def export_recording_custom(
             status_code=400,
         )
 
-    if not is_admin:
-        for args_label, args_value in [
-            ("input", ffmpeg_input_args),
-            ("output", ffmpeg_output_args),
-        ]:
-            if args_value is not None:
-                valid, message = validate_ffmpeg_args(args_value)
-                if not valid:
-                    return JSONResponse(
-                        content=(
-                            {
-                                "success": False,
-                                "message": f"Invalid ffmpeg {args_label} arguments: {message}",
-                            }
-                        ),
-                        status_code=400,
-                    )
+    for args_label, args_value in [
+        ("input", ffmpeg_input_args),
+        ("output", ffmpeg_output_args),
+    ]:
+        if args_value is not None:
+            valid, message = validate_ffmpeg_args(args_value)
+            if not valid:
+                return JSONResponse(
+                    content=(
+                        {
+                            "success": False,
+                            "message": f"Invalid ffmpeg {args_label} arguments: {message}",
+                        }
+                    ),
+                    status_code=400,
+                )
 
     # Set default values if not provided (timelapse defaults)
     if ffmpeg_input_args is None:

@@ -62,9 +62,11 @@ class ActionLogLoss(BaseModel):
     seq: int
     ts_ms: int
     time: str | None
-    reason: str | None = Field(description="tail_removed, damaged, or missing.")
-    lost_from: int | None = Field(description="First lost number (tail_removed).")
-    lost_to: int | None = Field(description="Last lost number (tail_removed).")
+    reason: str | None = Field(
+        description="tail_removed, rolled_back, replaced, damaged, or missing."
+    )
+    lost_from: int | None = Field(description="First lost number, when known.")
+    lost_to: int | None = Field(description="Last lost number, when known.")
     kept_files: list[str]
 
 
@@ -89,7 +91,7 @@ class ActionLogCheckState(BaseModel):
     running: bool
     running_since_ms: int | None
     last: ActionLogCheck | None = Field(
-        description="Last finished check since the program started."
+        description="Last finished check, also from before a restart."
     )
 
 
@@ -112,11 +114,26 @@ class ActionLogStatusResponse(BaseModel):
     available: bool
     cause: str | None = Field(
         description=(
-            "Why the log is unavailable: damaged, foreign, altered, newer_version, "
+            "Why the log is unavailable or cannot be written: damaged, foreign, altered, newer_version, "
             "no_space, no_rights, locked, io_error, closed, or unknown."
         )
     )
     last_write_failed: bool
+    outage_since_ms: int | None = Field(
+        description="Since when entries cannot be stored, None when they can."
+    )
+    waiting_entries: int = Field(
+        description="Entries only in memory; a crash now would lose them."
+    )
+    lost_entries: int = Field(
+        description="Entries of this outage that did not fit into the memory."
+    )
+    memory_limit: int = Field(description="How many entries the memory can hold.")
+    checkpoint_ok: bool | None = Field(
+        description="Whether the checkpoint outside the log could be written."
+    )
+    reserve_bytes: int = Field(description="Disk space set aside for the log now.")
+    reserve_size: int = Field(description="Disk space that should be set aside.")
     timezone: str | None
     head: ActionLogHead | None
     size_bytes: int

@@ -16,6 +16,8 @@ import cv2
 import numpy as np
 from unidecode import unidecode
 
+from frigate.action_log.guard import REFUSAL, points_at_action_log
+
 logger = logging.getLogger(__name__)
 
 
@@ -1284,6 +1286,9 @@ def run_ffmpeg_snapshot(
     timeout: int | None = None,
 ) -> tuple[bytes | None, str]:
     """Run ffmpeg to extract a snapshot/image from a video source."""
+    if points_at_action_log(input_path):
+        return None, f"The path {REFUSAL}"
+
     ffmpeg_cmd = [
         ffmpeg.ffmpeg_path,
         "-hide_banner",

@@ -26,6 +26,7 @@ from frigate.action_log.reader import (
     ActionLogSummary,
     safe_text,
 )
+from frigate.action_log.service import ActionLogService
 from frigate.api.defs.query.action_log_query_parameters import (
     ActionLogExportParams,
     ActionLogFilterParams,
@@ -104,7 +105,7 @@ def _app_state(request: Request, name: str, factory: type) -> Any:
         return value
 
 
-def _installation_timezone(config: FrigateConfig) -> tuple[tzinfo, str | None]:
+def installation_timezone(config: FrigateConfig) -> tuple[tzinfo, str | None]:
     """Return the configured time zone, else the one of the server."""
     if config.ui.timezone:
         try:
@@ -237,7 +238,7 @@ def list_action_log(
     params: Annotated[ActionLogListParams, Query()],
 ):
     log: ActionLog = request.app.action_log
-    tz, tz_name = _installation_timezone(request.app.frigate_config)
+    tz, tz_name = installation_timezone(request.app.frigate_config)
     entry_filter = _filter(params, tz)
 
     try:
@@ -280,11 +281,15 @@ def action_log_status(
     ] = False,
 ):
     log: ActionLog = request.app.action_log
-    tz, tz_name = _installation_timezone(request.app.frigate_config)
+    tz, tz_name = installation_timezone(request.app.frigate_config)
     reader = ActionLogReader(log)
-    checker: IntegrityChecker = _app_state(
-        request, "action_log_checker", IntegrityChecker
-    )
+    health = None
+    if isinstance(log, ActionLogService):
+        # entries that wait in memory and the daily check belong to the service
+        health = log.health()
+        checker = log.checker
+    else:
+        checker = _app_state(request, "action_log_checker", IntegrityChecker)
 
     summary = ActionLogSummary()
     cause = str(log.cause) if log.cause else None
@@ -303,6 +308,9 @@ def action_log_status(
 
     running_since_ms, last = checker.state()
     write_failed = log.available and log.last_write_error is not None
+    if health is not None:
+        write_failed = log.available and health.outage_since_ms is not None
+        cause = cause or health.outage_cause
 
     if not readable:
         state = "unavailable"
@@ -324,6 +332,13 @@ def action_log_status(
         "available": readable,
         "cause": cause,
         "last_write_failed": write_failed,
+        "outage_since_ms": health.outage_since_ms if health else None,
+        "waiting_entries": health.waiting_entries if health else 0,
+        "lost_entries": health.lost_entries if health else 0,
+        "memory_limit": health.memory_limit if health else 0,
+        "checkpoint_ok": health.checkpoint_ok if health else None,
+        "reserve_bytes": health.reserve_bytes if health else 0,
+        "reserve_size": health.reserve_size if health else 0,
         "timezone": tz_name,
         "head": {
             "seq": summary.head[0],
@@ -431,7 +446,7 @@ def export_action_log(
     request: Request, params: Annotated[ActionLogExportParams, Query()]
 ):
     log: ActionLog = request.app.action_log
-    tz, tz_name = _installation_timezone(request.app.frigate_config)
+    tz, tz_name = installation_timezone(request.app.frigate_config)
     entry_filter = _filter(params, tz)
     filters = _filter_details(entry_filter)
     reader = ActionLogReader(log)

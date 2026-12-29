@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -50,7 +51,8 @@ class CheckResult:
 class IntegrityChecker:
     """Runs one check at a time and remembers the last result."""
 
-    def __init__(self) -> None:
+    def __init__(self, on_finish: Callable[[CheckResult], None] | None = None) -> None:
+        self._on_finish = on_finish
         self._lock = threading.Lock()
         self._running_since_ms: int | None = None
         self._last: CheckResult | None = None
@@ -86,6 +88,26 @@ class IntegrityChecker:
                 # abs: a clock that was set back must not stop the checks
                 if abs(now - last.checked_ms) < max_age * 1000:
                     return
+        self.start(db_path)
+
+    def seed(self, details: str | None) -> None:
+        """Take over a result that an earlier run stored as JSON."""
+        try:
+            result = CheckResult(**json.loads(details or ""))
+        except (TypeError, ValueError):
+            return
+        if type(result.checked_ms) is not int or not isinstance(result.status, str):
+            return
+        with self._lock:
+            if self._last is None:
+                self._last = result
+
+    def start(self, db_path: str) -> None:
+        """Start a check in the background unless one is running."""
+        now = int(time.time() * 1000)
+        with self._lock:
+            if self._running_since_ms is not None:
+                return
             self._running_since_ms = now
 
         try:
@@ -103,6 +125,8 @@ class IntegrityChecker:
         with self._lock:
             self._last = result
             self._running_since_ms = None
+        if self._on_finish is not None:
+            self._on_finish(result)
 
     def _run(self, db_path: str, started_ms: int) -> None:
         started = time.monotonic()
