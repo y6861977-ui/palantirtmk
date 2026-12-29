@@ -12,7 +12,11 @@ from frigate.api.fastapi_app import create_fastapi_app
 from frigate.config import FrigateConfig
 from frigate.config.camera.updater import CameraConfigUpdatePublisher
 from frigate.models import Event, Recordings, ReviewSegment
-from frigate.test.http_api.base_http_test import AuthTestClient, BaseTestHttp
+from frigate.test.http_api.base_http_test import (
+    AuthTestClient,
+    BaseTestHttp,
+    open_test_action_log,
+)
 
 
 class TestConfigSetZones(BaseTestHttp):
@@ -82,6 +86,7 @@ class TestConfigSetZones(BaseTestHttp):
             publisher,
             None,
             enforce_default_admin=False,
+            action_log=open_test_action_log(self),
         )
 
         async def mock_get_current_user(request: Request):

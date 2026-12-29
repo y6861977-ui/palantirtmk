@@ -13,6 +13,8 @@ from slowapi.middleware import SlowAPIMiddleware
 from starlette_context import middleware, plugins
 from starlette_context.plugins import Plugin
 
+from frigate.action_log import ActionLog, ActionLogUnavailable
+from frigate.action_log.api import action_log_dependency, action_log_middleware_hook
 from frigate.api import (
     analytics,
     auth,
@@ -82,6 +84,7 @@ def create_fastapi_app(
     enforce_default_admin: bool = True,
     config_holder: ConfigHolder | None = None,
     notice_registry: NoticeRegistry | None = None,
+    action_log: ActionLog | ActionLogUnavailable | None = None,
 ):
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -98,10 +101,13 @@ def create_fastapi_app(
         debug=False,
         lifespan=lifespan,
         swagger_ui_parameters={"apisSorter": "alpha", "operationsSorter": "alpha"},
-        dependencies=[Depends(require_admin_by_default())]
-        if enforce_default_admin
-        else [],
+        dependencies=(
+            [Depends(require_admin_by_default()), Depends(action_log_dependency)]
+            if enforce_default_admin
+            else [Depends(action_log_dependency)]
+        ),
     )
+    app.action_log = action_log if action_log is not None else ActionLogUnavailable()
 
     # update the request_address with the x-forwarded-for header from nginx
     # https://starlette-context.readthedocs.io/en/latest/plugins.html#forwarded-for
@@ -126,6 +132,7 @@ def create_fastapi_app(
             database.connect()
 
         response = await call_next(request)
+        action_log_middleware_hook(request, response.status_code)
 
         # After request https://stackoverflow.com/a/75487519
         if not database.is_closed():
