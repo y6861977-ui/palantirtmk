@@ -9,7 +9,9 @@ never be changed or deleted, by any role.
 """
 
 from frigate.action_log.storage import (
+    CUT_MARKER,
     HASH_FORMAT_VERSION,
+    REDACTED,
     SCHEMA_VERSION,
     ActionLog,
     ActionLogEntry,
@@ -23,7 +25,9 @@ from frigate.action_log.storage import (
 )
 
 __all__ = [
+    "CUT_MARKER",
     "HASH_FORMAT_VERSION",
+    "REDACTED",
     "SCHEMA_VERSION",
     "ActionLog",
     "ActionLogEntry",

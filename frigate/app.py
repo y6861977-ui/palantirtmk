@@ -280,7 +280,10 @@ class FrigateApp:
                     chown_to_runtime(db_file)
         except ActionLogError as err:
             logger.error("Unable to open the action log: %s", err)
-            self.action_log = ActionLogUnavailable()
+            self.action_log = ActionLogUnavailable(
+                reason=str(err),
+                db_path=default_action_log_db_path(),
+            )
 
     def init_go2rtc(self) -> None:
         for proc in psutil.process_iter(["pid", "name"]):
