@@ -24,7 +24,7 @@ from pathvalidate import sanitize_filename
 from peewee import DoesNotExist, fn
 from tzlocal import get_localzone_name
 
-from frigate.action_log.media_auth import log_api_download
+from frigate.action_log.api import set_finish_details
 from frigate.api.auth import (
     allow_any_authenticated,
     require_camera_access,
@@ -568,18 +568,6 @@ async def recording_clip(
     start_ts: float,
     end_ts: float,
 ):
-    # the download leaves the system: record it before the first byte, and
-    # refuse when the entry cannot be stored
-    refused = await log_api_download(
-        request,
-        "download.clip",
-        camera=camera_name,
-        range_start=int(start_ts * 1000),
-        range_end=int(end_ts * 1000),
-    )
-    if refused is not None:
-        return refused
-
     def get_clip_query(stream_type: str):
         return (
             Recordings.select(
@@ -1454,6 +1442,13 @@ async def event_snapshot_clean(request: Request, event_id: str, download: bool =
     )
 
 
+def _log_clip_time(request: Request, start_ts: float, end_ts: float) -> None:
+    """Tell the action log which video a clip address without times stands for."""
+    set_finish_details(
+        request, {"start_ms": int(start_ts * 1000), "end_ms": int(end_ts * 1000)}
+    )
+
+
 @router.get(
     "/events/{event_id}/clip.mp4",
 )
@@ -1481,9 +1476,9 @@ async def event_clip(
         if event.end_time is None
         else event.end_time + padding
     )
-    return await recording_clip(
-        request, event.camera, event.start_time - padding, end_ts
-    )
+    start_ts = event.start_time - padding
+    _log_clip_time(request, start_ts, end_ts)
+    return await recording_clip(request, event.camera, start_ts, end_ts)
 
 
 @router.get(
@@ -1508,9 +1503,9 @@ async def review_clip(
         if review.end_time is None
         else review.end_time + padding
     )
-    return await recording_clip(
-        request, review.camera, review.start_time - padding, end_ts
-    )
+    start_ts = review.start_time - padding
+    _log_clip_time(request, start_ts, end_ts)
+    return await recording_clip(request, review.camera, start_ts, end_ts)
 
 
 @router.get(

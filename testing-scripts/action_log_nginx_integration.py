@@ -1,418 +1,630 @@
-"""Real-nginx integration check for the action log downloads (part 3).
+"""Action log check of the downloads with the complete nginx.conf.
 
-Runs the Frigate API and nginx together inside the action-log-nginx:test
-image and checks the row-3 proof points against the live log file:
+Starts the API and the nginx of the product image with the configuration of
+this repository, both ports, and a real sign-in, then compares every request
+with what the log file holds. Not part of the unit test suite: it needs the
+vod module of the product's nginx and writes to /media/frigate, /config, and
+/tmp, so run it only in a throwaway container without any mounted video:
 
-- a direct link without the UI is recorded;
-- two full downloads give two entries;
-- a Range resume adds no entry, a first Range not from zero does;
-- when the log is broken the answer is 403 and no byte is sent.
-
-Usage (inside the container, repo mounted at /workspace):
-
-    python3 testing-scripts/action_log_nginx_integration.py
-
-Not part of the unit test suite: it needs nginx and binds local ports.
+    docker run --rm -v "$PWD":/workspace -w /workspace --shm-size 256m \
+        --entrypoint python3 <product image> \
+        testing-scripts/action_log_nginx_integration.py
 """
 
-import http.client
+import glob
 import json
-import logging
 import os
 import shutil
-import signal
+import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
-import threading
 import time
-import urllib.parse
+import unittest
+from types import ModuleType
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("action-log-nginx-check")
+MEDIA = "/media/frigate"
+CONFIG_FILE = "/config/config.yml"
+NGINX_SOURCE = f"{REPO_ROOT}/docker/main/rootfs/usr/local/nginx"
+NGINX_CONF = "/tmp/nginx/conf"
 
-MEDIA_ROOT = tempfile.mkdtemp(prefix="action_log_media_")
-API_PORT = 15001
-NGINX_PORT = 18080
+API_PORT = 5001
+INTERNAL_PORT = 5000
+EXTERNAL_PORT = 8971
 
-NGINX_CONF = """
-daemon off;
-pid /tmp/nginx-test.pid;
-error_log /tmp/nginx-test-error.log warn;
-events {{}}
-http {{
-    access_log off;
-    map $http_host $forwarded_host {{ default $http_host; }}
-    # set only by the go2rtc stream locations in the real nginx.conf
-    map $uri $go2rtc_stream_proxy {{ default ""; }}
-    upstream frigate_api {{ server 127.0.0.1:{api_port}; }}
-
-    server {{
-        listen 127.0.0.1:{port};
-
-        location /auth {{
-            internal;
-            proxy_pass http://127.0.0.1:{api_port}/auth;
-            uninitialized_variable_warn off;
-            proxy_pass_request_headers off;
-            include /workspace/docker/main/rootfs/usr/local/nginx/conf/auth_location.conf;
-            proxy_pass_request_body off;
-            proxy_http_version 1.1;
-            proxy_set_header Connection "";
-        }}
-
-        location /recordings/ {{
-            auth_request /auth;
-            auth_request_set $user $upstream_http_remote_user;
-            proxy_set_header Remote-User $user;
-            root {media_root_parent};
-        }}
-        location /exports/ {{
-            auth_request /auth;
-            auth_request_set $user $upstream_http_remote_user;
-            proxy_set_header Remote-User $user;
-            root {media_root_parent};
-        }}
-        location /clips/ {{
-            auth_request /auth;
-            auth_request_set $user $upstream_http_remote_user;
-            proxy_set_header Remote-User $user;
-            root {media_root_parent};
-        }}
-    }}
-}}
-"""
-
-PASSWORD = "correct horse battery staple"
+CAMERAS = ("front-door", "front_door", "front-door-2", "cam1", "1-gate")
+START = 1766952000
+HOUR = "2025-12-28/20"
+CLIP = f"/api/front-door/start/{START}/end/{START + 10}/clip.mp4"
+VOD = f"/vod/cam1/start/{START}/end/{START + 10}"
 
 
-def wait_for_port(port: int, process) -> None:
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        if process.poll() is not None:
-            raise RuntimeError(f"process on port {port} exited")
-        try:
-            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
-            conn.request("GET", "/")
-            conn.getresponse().read()
-            conn.close()
-            return
-        except OSError:
-            time.sleep(0.1)
-    raise TimeoutError(f"port {port} did not open")
+def run_api(log_path: str) -> None:
+    """Serve the API; an empty log path stands for a broken log."""
+    try:
+        import frigate.version  # noqa: F401
+    except ImportError:
+        # written only by the image build
+        version = ModuleType("frigate.version")
+        version.VERSION = "0.0-test"
+        sys.modules["frigate.version"] = version
+
+    import uvicorn
+    import yaml
+    from peewee import SqliteDatabase
+    from peewee_migrate import Router
+    from playhouse.sqliteq import SqliteQueueDatabase
+
+    from frigate.action_log import ActionLog, ActionLogUnavailable
+    from frigate.api.auth import hash_password
+    from frigate.api.fastapi_app import create_fastapi_app
+    from frigate.config import FrigateConfig
+    from frigate.debug_replay import DebugReplayManager
+    from frigate.models import (
+        Event,
+        Export,
+        ExportCase,
+        Recordings,
+        ReviewSegment,
+        User,
+    )
+
+    db_path = os.path.join(tempfile.mkdtemp(), "frigate.db")
+    migrate_db = SqliteDatabase(db_path)
+    Router(migrate_db, f"{REPO_ROOT}/migrations").run()
+    migrate_db.close()
+    db = SqliteQueueDatabase(db_path, pragmas={"journal_mode": "wal"})
+    db.bind([Event, Export, ExportCase, Recordings, ReviewSegment, User])
+
+    for name, role in (("boss", "admin"), ("bob", "only_cam1")):
+        User.insert(
+            username=name, role=role, password_hash=hash_password(f"pw-{name}")
+        ).execute()
+    for camera in ("front-door", "cam1"):
+        Recordings.insert(
+            id=f"r-{camera}",
+            camera=camera,
+            path=f"{MEDIA}/recordings/{HOUR}/{camera}/00.00.mp4",
+            start_time=START,
+            end_time=START + 10,
+            duration=10,
+            stream_type="main",
+        ).execute()
+    Event.insert(
+        id="event1",
+        label="person",
+        camera="front-door",
+        start_time=START + 1,
+        end_time=START + 5,
+        top_score=1,
+        score=1,
+        false_positive=False,
+        zones=[],
+        thumbnail="",
+        region=[],
+        box=[],
+        area=1,
+        has_clip=True,
+        has_snapshot=True,
+        ratio=1,
+        plus_id="",
+        data={},
+    ).execute()
+    ReviewSegment.insert(
+        id="review1",
+        camera="front-door",
+        start_time=START + 1,
+        end_time=START + 5,
+        severity="alert",
+        thumb_path="",
+        data={},
+    ).execute()
+    ExportCase.insert(
+        id="case1", name="case", description="", created_at=START, updated_at=START
+    ).execute()
+    Export.insert(
+        id="export1",
+        camera="front-door",
+        name="export",
+        date=START,
+        video_path=f"{MEDIA}/exports/export1.mp4",
+        thumb_path="",
+        in_progress=False,
+        export_case="case1",
+    ).execute()
+
+    with open(CONFIG_FILE) as file:
+        config = FrigateConfig(**yaml.safe_load(file))
+    app = create_fastapi_app(
+        config,
+        db,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        DebugReplayManager(),
+        action_log=(
+            ActionLog.open(log_path) if log_path else ActionLogUnavailable("broken")
+        ),
+    )
+    uvicorn.run(app, host="127.0.0.1", port=API_PORT, log_level="error")
 
 
-class ApiProcess:
-    """Runs the FastAPI app under uvicorn in a child process."""
+def write_files() -> None:
+    if any(files for _, _, files in os.walk(MEDIA)):
+        sys.exit(f"{MEDIA} is not empty, use a container without mounted video")
 
-    SCRIPT = f"""
-import sys
-sys.path.insert(0, {REPO_ROOT!r})
+    os.makedirs("/tmp/cache", exist_ok=True)
+    video = "/tmp/video.mp4"
+    ffmpeg = glob.glob("/usr/lib/ffmpeg/*/bin/ffmpeg")[0]
+    subprocess.run(
+        [ffmpeg, "-y", "-v", "error", "-f", "lavfi"]
+        + ["-i", "testsrc=size=320x240:rate=10:duration=10", "-c:v", "libx264"]
+        + ["-g", "10", "-pix_fmt", "yuv420p", video],
+        check=True,
+    )
+    picture = "/tmp/picture.webp"
+    with open(picture, "wb") as file:
+        file.write(b"PICTURE" * 100)
 
-import logging
-import os
-from unittest.mock import Mock, patch
+    paths = {"/exports/export1.mp4": video}
+    for camera in CAMERAS:
+        paths[f"/clips/{camera}-{START}.123456-abc123.mp4"] = video
+        paths[f"/clips/previews/{camera}/{START}.0-{START + 3600}.0.mp4"] = video
+        paths[f"/clips/thumbs/{camera}/{START}.1-abc.webp"] = picture
+        paths[f"/clips/review/thumb-{camera}-{START}.1-abc.webp"] = picture
+        for second in range(20):
+            paths[f"/recordings/{HOUR}/{camera}/00.{second:02}.mp4"] = video
+    for path, source in paths.items():
+        os.makedirs(os.path.dirname(MEDIA + path), exist_ok=True)
+        shutil.copy(source, MEDIA + path)
 
-from peewee import SqliteDatabase
-from peewee_migrate import Router
-from playhouse.sqliteq import SqliteQueueDatabase
+    cameras = {
+        name: {
+            "ffmpeg": {
+                "inputs": [{"path": "rtsp://10.0.0.1:554/v", "roles": ["detect"]}]
+            },
+            "detect": {"height": 720, "width": 1280, "fps": 5},
+        }
+        for name in CAMERAS
+    }
+    config = {
+        "mqtt": {"enabled": False},
+        "tls": {"enabled": False},
+        "auth": {"failed_login_rate_limit": None, "roles": {"only_cam1": ["cam1"]}},
+        "cameras": cameras,
+    }
+    os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
+    with open(CONFIG_FILE, "w") as file:
+        # JSON is YAML too
+        json.dump(config, file)
 
-from frigate.action_log import ActionLog, ActionLogUnavailable
-from frigate.api.auth import hash_password
-from frigate.api.fastapi_app import create_fastapi_app
-from frigate.config import FrigateConfig
-from frigate.debug_replay import DebugReplayManager
-from frigate.models import Event, Recordings, ReviewSegment, User
-from frigate.test.const import TEST_DB, TEST_DB_CLEANUPS, TEST_DB_PRAGMAS
 
-log_path, broken = sys.argv[1], sys.argv[2] == "broken"
+def write_nginx_conf() -> None:
+    """Do what the nginx run script of the image does at every start."""
+    shutil.rmtree("/tmp/nginx", ignore_errors=True)
+    shutil.copytree("/usr/local/nginx/conf", NGINX_CONF)
+    shutil.copytree(f"{NGINX_SOURCE}/conf", NGINX_CONF, dirs_exist_ok=True)
+    os.makedirs("/dev/shm/nginx_cache", exist_ok=True)
 
-for f in TEST_DB_CLEANUPS:
-    if os.path.exists(f):
-        os.remove(f)
-
-migrate_db = SqliteDatabase(TEST_DB, pragmas=TEST_DB_PRAGMAS)
-del logging.getLogger("peewee_migrate").handlers[:]
-Router(migrate_db).run()
-migrate_db.close()
-
-db = SqliteQueueDatabase(TEST_DB, pragmas=TEST_DB_PRAGMAS)
-db.bind([Event, Recordings, ReviewSegment])
-
-User.insert({{
-    User.username: "admin",
-    User.role: "admin",
-    User.password_hash: hash_password({PASSWORD!r}),
-}}).execute()
-
-config = FrigateConfig(**{{
-    "mqtt": {{"host": "mqtt"}},
-    "auth": {{"enabled": True, "failed_login_rate_limit": None}},
-    "cameras": {{
-        "front_door": {{
-            "ffmpeg": {{
-                "inputs": [
-                    {{"path": "rtsp://10.0.0.1:554/video", "roles": ["detect"]}}
-                ]
-            }},
-            "detect": {{"height": 1080, "width": 1920, "fps": 5}},
-        }}
-    }},
-}})
-
-if broken:
-    action_log = ActionLogUnavailable(reason="broken for the test")
-else:
-    action_log = ActionLog.open(log_path)
-
-app = create_fastapi_app(
-    config, db, None, None, None, None, None, None, None,
-    DebugReplayManager(), enforce_default_admin=False,
-    action_log=action_log,
-)
-
-import uvicorn
-uvicorn.run(app, host="127.0.0.1", port={API_PORT}, log_level="error")
-"""
-
-    def __init__(self, action_log_path: str, broken: bool = False) -> None:
-        self.proc = subprocess.Popen(
-            [
-                sys.executable,
-                "-c",
-                self.SCRIPT,
-                action_log_path,
-                "broken" if broken else "working",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=None,
+    settings = subprocess.run(
+        ["python3", f"{NGINX_SOURCE}/get_nginx_settings.py"],
+        check=True,
+        capture_output=True,
+        env={**os.environ, "PYTHONPATH": REPO_ROOT},
+    ).stdout
+    for template in ("base_path", "listen"):
+        subprocess.run(
+            ["tempio", "-template", f"{NGINX_SOURCE}/templates/{template}.gotmpl"]
+            + ["-out", f"{NGINX_CONF}/{template}.conf"],
+            input=settings,
+            check=True,
         )
+
+
+class Server:
+    """The API and nginx together, with or without a working log."""
+
+    def __init__(self, working_log: bool) -> None:
+        folder = tempfile.mkdtemp()
+        self.log_path = f"{folder}/log/action_log.db" if working_log else ""
+        self.processes = [
+            subprocess.Popen([sys.executable, __file__, "--api", self.log_path]),
+            subprocess.Popen(
+                [
+                    "nginx",
+                    "-e",
+                    "/tmp/nginx-error.log",
+                    "-c",
+                    f"{NGINX_CONF}/nginx.conf",
+                ],
+                stdout=subprocess.DEVNULL,
+            ),
+        ]
+        for port in (API_PORT, INTERNAL_PORT, EXTERNAL_PORT):
+            self._wait_for(port)
+        self.seen = 0
+
+    def _wait_for(self, port: int) -> None:
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if any(process.poll() is not None for process in self.processes):
+                break
+            try:
+                socket.create_connection(("127.0.0.1", port), 1).close()
+                return
+            except OSError:
+                time.sleep(0.1)
+        self.stop()
+        raise RuntimeError(f"Nothing listens on port {port}")
 
     def stop(self) -> None:
-        self.proc.send_signal(signal.SIGTERM)
-        try:
-            self.proc.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
+        for process in self.processes:
+            process.terminate()
+        for process in self.processes:
+            try:
+                process.wait(20)
+            except subprocess.TimeoutExpired:
+                process.kill()
+
+    def new_entries(self) -> list[dict]:
+        """Entries since the last call, without the sign-ins."""
+        # a finish entry follows the answer
+        time.sleep(0.15)
+        conn = sqlite3.connect(f"file:{self.log_path}?mode=ro", uri=True)
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT * FROM action_log WHERE seq > ? ORDER BY seq", (self.seen,)
+        ).fetchall()
+        conn.close()
+        if rows:
+            self.seen = rows[-1]["seq"]
+        return [dict(row) for row in rows if not row["action"].startswith("auth.")]
 
 
-def nginx_process() -> subprocess.Popen:
-    conf = NGINX_CONF.format(
-        port=NGINX_PORT,
-        api_port=API_PORT,
-        media_root_parent=MEDIA_ROOT,
+class Answer:
+    def __init__(self, raw: bytes) -> None:
+        head, _, self.body = raw.partition(b"\r\n\r\n")
+        lines = head.decode("latin1").split("\r\n")
+        self.status = int(lines[0].split()[1])
+        self.headers = {
+            name.lower(): value
+            for name, _, value in (line.partition(": ") for line in lines[1:])
+        }
+
+    @property
+    def has_file(self) -> bool:
+        return any(mark in self.body for mark in (b"ftyp", b"moov", b"PK\x03", b"PIC"))
+
+
+def send(
+    target: str,
+    headers: dict[str, str] | None = None,
+    *,
+    port: int = EXTERNAL_PORT,
+    method: str = "GET",
+    address: str = "127.0.0.1",
+    body: bytes = b"",
+) -> Answer:
+    """Send the target exactly as given: HTTP libraries would clean it."""
+    lines = {"Host": "cctv.local", "Connection": "close", **(headers or {})}
+    if body:
+        lines["Content-Length"] = str(len(body))
+    head = f"{method} {target} HTTP/1.1\r\n" + "".join(
+        f"{name}: {value}\r\n" for name, value in lines.items()
     )
-    conf_path = "/tmp/nginx-test.conf"
-    with open(conf_path, "w") as f:
-        f.write(conf)
-    # auth_location.conf includes proxy_trusted_headers.conf relative to
-    # this config's directory; point it at the real file
-    include_link = "/tmp/proxy_trusted_headers.conf"
-    if not os.path.exists(include_link):
-        os.symlink(
-            "/workspace/docker/main/rootfs/usr/local/nginx/conf/proxy_trusted_headers.conf",
-            include_link,
+    with socket.create_connection((address, port), 60) as connection:
+        connection.sendall(head.encode("latin1") + b"\r\n" + body)
+        raw = b""
+        while chunk := connection.recv(1 << 20):
+            raw += chunk
+    return Answer(raw)
+
+
+def sign_in(name: str) -> dict[str, str]:
+    answer = send(
+        "/api/login",
+        {"Content-Type": "application/json", "X-CSRF-TOKEN": "1"},
+        method="POST",
+        body=json.dumps({"user": name, "password": f"pw-{name}"}).encode(),
+    )
+    assert answer.status == 200, answer.status
+    return {"Cookie": answer.headers["set-cookie"].split(";")[0]}
+
+
+class NginxTestCase(unittest.TestCase):
+    WORKING_LOG = True
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.server = Server(cls.WORKING_LOG)
+        cls.addClassCleanup(cls.server.stop)
+        cls.boss = sign_in("boss")
+        cls.bob = sign_in("bob")
+        cls.export_count = 0
+
+    def new_export(self) -> str:
+        """A file nobody asked for yet, so tests do not share a group."""
+        type(self).export_count += 1
+        name = f"/exports/{type(self).__name__}{self.export_count}.mp4"
+        shutil.copy("/tmp/video.mp4", MEDIA + name)
+        return name
+
+
+class TestWorkingLog(NginxTestCase):
+    def setUp(self) -> None:
+        self.server.new_entries()
+
+    def assert_entries(self, count: int, message: str) -> list[dict]:
+        entries = self.server.new_entries()
+        self.assertEqual(len(entries), count, f"{message}: {entries}")
+        return entries
+
+    def test_every_spelling_of_a_path_is_recorded(self) -> None:
+        name = self.new_export()
+        size = os.path.getsize(MEDIA + name)
+        for target in (
+            name,
+            f"/{name}",
+            f"//{name}",
+            name.replace("/exports/", "/exports//"),
+            name.replace("/exports/", "/%2Fexports/"),
+            name.replace("/exports/", "/exports%2F"),
+            name.replace("/exports/", "/%65xports/"),
+            f"http://cctv.local{name}",
+            f"http://other/{name}",
+            f"{name}?token=SECRET",
+        ):
+            for port in (EXTERNAL_PORT, INTERNAL_PORT):
+                answer = send(target, self.boss, port=port)
+                self.assertEqual((answer.status, len(answer.body)), (200, size))
+                (entry,) = self.assert_entries(1, f"{target} on {port}")
+                self.assertEqual(entry["action"], "download.export")
+                self.assertNotIn("SECRET", str(entry))
+
+        for target in (f"/.{name}", f"/x/..{name}", f"/x/%2e%2e{name}"):
+            self.assertEqual(send(target, self.boss).status, 403, target)
+            self.assert_entries(target == f"/.{name}", "one refusal")
+            self.assertEqual(send(target, port=INTERNAL_PORT).status, 200, target)
+            self.assert_entries(1, target)
+
+    def test_ranges(self) -> None:
+        name = self.new_export()
+        size = os.path.getsize(MEDIA + name)
+        first = send(name, self.boss)
+        self.assert_entries(1, "whole file")
+        send(name, self.boss)
+        self.assert_entries(1, "whole file again")
+
+        etag = first.headers["etag"]
+        date = first.headers["last-modified"]
+        for headers in (
+            {"Range": "bytes=500-"},
+            {"Range": "bytes=500-", "If-Range": etag},
+            {"Range": "bytes=500-", "If-Range": date},
+        ):
+            answer = send(name, {**self.boss, **headers})
+            self.assertEqual((answer.status, len(answer.body)), (206, size - 500))
+            self.assert_entries(0, f"later part {headers}")
+
+        for headers in (
+            {"Range": "bytes=1-,0-"},
+            {"Range": "bytes=1-,1-"},
+            {"Range": "bytes=1-1,0-"},
+            {"Range": "bytes = 1-"},
+            {"Range": "bytes=1-", "If-Range": '"other"'},
+            {"Range": "bytes=1-", "If-Range": "Wed, 01 Jan 2020 00:00:00 GMT"},
+        ):
+            answer = send(name, {**self.boss, **headers})
+            self.assertEqual((answer.status, len(answer.body)), (200, size), headers)
+            self.assert_entries(1, f"whole file through {headers}")
+
+    def test_parts_only_and_one_byte_first(self) -> None:
+        name = self.new_export()
+        send(name, {**self.boss, "Range": "bytes=1-500"})
+        (entry,) = self.assert_entries(1, "first part")
+        self.assertEqual(
+            json.loads(entry["details"]), {"byte_start": 1, "byte_end": 500}
         )
-    proc = subprocess.Popen(
-        [
-            "nginx",
-            # relative includes in the real auth_location.conf resolve
-            # against the prefix
-            "-p",
-            "/workspace/docker/main/rootfs/usr/local/nginx/conf/",
-            "-c",
-            conf_path,
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=None,
-    )
-    wait_for_port(NGINX_PORT, proc)
-    return proc
+        send(name, {**self.boss, "Range": "bytes=501-"})
+        self.assert_entries(0, "second part")
 
+        name = self.new_export()
+        send(name, {**self.boss, "Range": "bytes=0-0"})
+        (entry,) = self.assert_entries(1, "one byte")
+        self.assertEqual(json.loads(entry["details"]), {"byte_start": 0, "byte_end": 0})
 
-def nginx_get(path: str, cookie: str, range_header: str | None = None):
-    headers = {"Cookie": cookie}
-    if range_header:
-        headers["Range"] = range_header
-    if "X-Forwarded-For" not in headers:
-        headers["X-Forwarded-For"] = "1.2.3.4"  # spoof attempt
-    conn = http.client.HTTPConnection("127.0.0.1", NGINX_PORT, timeout=10)
-    conn.request("GET", path, headers=headers)
-    response = conn.getresponse()
-    body = response.read()
-    status = response.status
-    conn.close()
-    return status, body
+    def test_the_internal_port_keeps_addresses_apart(self) -> None:
+        name = self.new_export()
+        own_address = socket.gethostbyname(socket.gethostname())
+        self.assertNotEqual(own_address, "127.0.0.1")
+        send(name, port=INTERNAL_PORT)
+        send(name, {"Range": "bytes=1-"}, port=INTERNAL_PORT, address=own_address)
 
+        entries = self.assert_entries(2, "two addresses")
+        self.assertEqual([e["ip"] for e in entries], ["127.0.0.1", own_address])
+        for entry in entries:
+            self.assertEqual(entry["actor_kind"], "internal_port")
+            self.assertIsNone(entry["actor"])
 
-def login_cookie() -> str:
-    conn = http.client.HTTPConnection("127.0.0.1", API_PORT, timeout=10)
-    body = json.dumps({"user": "admin", "password": PASSWORD})
-    conn.request(
-        "POST",
-        "/login",
-        body=body,
-        headers={"Content-Type": "application/json"},
-    )
-    response = conn.getresponse()
-    response.read()
-    conn.close()
-    cookie = response.getheader("set-cookie")
-    assert response.status == 200 and cookie, f"login failed: {response.status}"
-    return cookie.split(";")[0]
+    def test_head_is_not_a_download(self) -> None:
+        name = self.new_export()
+        self.assertEqual(send(name, self.boss, method="HEAD").status, 200)
+        self.assertEqual(send(CLIP, self.boss, method="HEAD").status, 200)
+        self.assert_entries(0, "HEAD")
+        send(name, {**self.boss, "Range": "bytes=1-"})
+        self.assert_entries(1, "download after HEAD")
 
+    def test_cameras_and_archive_hours(self) -> None:
+        for camera in CAMERAS:
+            for second in range(20):
+                path = f"/recordings/{HOUR}/{camera}/00.{second:02}.mp4"
+                self.assertEqual(send(path, self.boss).status, 200)
+            (entry,) = self.assert_entries(1, "one hour of one camera")
+            self.assertEqual(entry["action"], "download.recording")
+            self.assertEqual(entry["camera"], camera)
+            self.assertEqual(entry["object_id"], f"{HOUR}/{camera}/00.00.mp4")
+            self.assertEqual(entry["range_start"], START * 1000)
 
-def read_entries(db_path: str) -> list[tuple]:
-    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-    rows = conn.execute(
-        "SELECT action, actor, camera, object_id, ip FROM action_log ORDER BY seq"
-    ).fetchall()
-    conn.close()
-    return rows
-
-
-failures: list[str] = []
-
-
-def check(name: str, condition: bool, detail: str = "") -> None:
-    status = "ok" if condition else "FAIL"
-    logger.info("%s: %s %s", status, name, detail)
-    if not condition:
-        failures.append(name)
-
-
-def main() -> int:
-    # media files nginx can serve
-    os.makedirs(os.path.join(MEDIA_ROOT, "recordings", "front_door"))
-    os.makedirs(os.path.join(MEDIA_ROOT, "exports"))
-    os.makedirs(os.path.join(MEDIA_ROOT, "clips"))
-    for path in (
-        "recordings/front_door/segment.mp4",
-        "recordings/front_door/segment2.mp4",
-        "exports/export.mp4",
-        "clips/front_door-1766952000-person.mp4",
-        "clips/front_door-1766952000-person.jpg",
-    ):
-        with open(os.path.join(MEDIA_ROOT, path), "wb") as f:
-            f.write(b"\x00" * 2048)
-    # nginx workers run unprivileged and must read the files
-    for root, dirs, files in os.walk(MEDIA_ROOT):
-        os.chmod(root, 0o755)
-        for name in files:
-            os.chmod(os.path.join(root, name), 0o644)
-
-    log_dir = tempfile.mkdtemp(prefix="action_log_db_")
-    log_path = os.path.join(log_dir, "action_log.db")
-
-    api = ApiProcess(log_path)
-    nginx = None
-    try:
-        wait_for_port(API_PORT, api.proc)
-        nginx = nginx_process()
-        cookie = login_cookie()
-
-        # 1: a direct link without the UI is recorded
-        status, body = nginx_get("/recordings/front_door/segment.mp4", cookie)
-        check("direct link served", status == 200 and len(body) == 2048, str(status))
-        entries = read_entries(log_path)
-        recording = [e for e in entries if e[0] == "download.recording"]
-        check("direct link recorded", len(recording) == 1, repr(entries))
-        if recording:
-            check(
-                "camera and actor and peer ip",
-                recording[0][1] == "admin"
-                and recording[0][2] == "front_door"
-                and recording[0][4] != "1.2.3.4",
-                repr(recording[0]),
+            send(f"/clips/{camera}-{START}.123456-abc123.mp4", self.boss)
+            (entry,) = self.assert_entries(1, "clip")
+            self.assertEqual(
+                (entry["action"], entry["camera"]), ("download.clip", camera)
             )
 
-        # 2: two full downloads give two entries
-        nginx_get("/recordings/front_door/segment.mp4", cookie)
-        entries = read_entries(log_path)
-        check(
-            "two full downloads, two entries",
-            len([e for e in entries if e[0] == "download.recording"]) == 2,
-            repr(entries),
-        )
+    def test_pictures_previews_and_folders_are_not_downloads(self) -> None:
+        for path in (
+            f"/clips/previews/cam1/{START}.0-{START + 3600}.0.mp4",
+            f"/clips/thumbs/cam1/{START}.1-abc.webp",
+            f"/clips/review/thumb-cam1-{START}.1-abc.webp",
+            "/exports/",
+            f"/recordings/{HOUR}/",
+        ):
+            self.assertEqual(send(path, self.boss).status, 200, path)
+        self.assertEqual(send(f"/recordings/{HOUR}", self.boss).status, 301)
+        self.assert_entries(0, "viewing")
 
-        # 3: a Range resume adds no entry
-        nginx_get("/recordings/front_door/segment.mp4", cookie, "bytes=1000-")
-        entries = read_entries(log_path)
-        check(
-            "range resume adds nothing",
-            len([e for e in entries if e[0] == "download.recording"]) == 2,
-            repr(entries),
-        )
+    def test_a_missing_file_is_not_handed_out(self) -> None:
+        self.assertEqual(send("/exports/gone.mp4", self.boss).status, 404)
+        (entry,) = self.assert_entries(1, "missing file")
+        self.assertEqual(entry["result"], "error")
 
-        # 4: a first request with a Range not from zero is recorded; use a
-        # file never downloaded before, then resume it to prove the
-        # continuation window now applies
-        nginx_get("/recordings/front_door/segment2.mp4", cookie, "bytes=42-100")
-        nginx_get("/recordings/front_door/segment2.mp4", cookie, "bytes=200-")
-        entries = read_entries(log_path)
-        check(
-            "first range not from zero recorded, then resume quiet",
-            len([e for e in entries if e[0] == "download.recording"]) == 3,
-            repr(entries),
-        )
+    def test_forged_headers_change_nothing(self) -> None:
+        forged = {
+            "X-Forwarded-For": "6.6.6.6",
+            "X-Real-IP": "6.6.6.6",
+            "X-Original-Range": "bytes=5-",
+            "X-Original-If-Range": '"x"',
+            "X-Original-URL": "/nothing",
+            "X-Original-Method": "HEAD",
+            "X-Server-Port": str(INTERNAL_PORT),
+            "Remote-User": "forged",
+            "Remote-Role": "viewer",
+        }
+        name = self.new_export()
+        for target, count in ((name, 1), (CLIP, 2)):
+            send(target, {**self.boss, **forged})
+            for entry in self.assert_entries(count, target):
+                self.assertEqual(
+                    (entry["actor"], entry["role"], entry["ip"]),
+                    ("boss", "admin", "127.0.0.1"),
+                )
+        self.assertEqual(send(name, forged).status, 401)
 
-        # 5: exports through nginx are recorded
-        nginx_get("/exports/export.mp4", cookie)
-        entries = read_entries(log_path)
-        check(
-            "export recorded",
-            len([e for e in entries if e[0] == "download.export"]) == 1,
-            repr(entries),
-        )
-    finally:
-        api.stop()
-        if nginx is not None:
-            nginx.send_signal(signal.SIGTERM)
-            try:
-                nginx.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                nginx.kill()
+    def test_api_downloads(self) -> None:
+        for target, action, object_id in (
+            (CLIP, "download.clip", None),
+            ("/api/events/event1/clip.mp4", "download.clip", "event1"),
+            ("/api/review/review1/clip.mp4", "download.clip", "review1"),
+            ("/api/cases/case1/download", "download.case", "case1"),
+        ):
+            for port, kind, actor in (
+                (EXTERNAL_PORT, "user", "boss"),
+                (INTERNAL_PORT, "internal_port", None),
+            ):
+                headers = self.boss if port == EXTERNAL_PORT else {}
+                answer = send(f"{target}?token=SECRET", headers, port=port)
+                self.assertEqual(answer.status, 200, target)
+                self.assertTrue(answer.has_file, target)
 
-    # 6: with the log broken the answer is 403 and no byte is sent
-    broken_api = ApiProcess(log_path, broken=True)
-    nginx = None
-    try:
-        wait_for_port(API_PORT, broken_api.proc)
-        nginx = nginx_process()
-        cookie = login_cookie()
-        status, body = nginx_get("/recordings/front_door/segment.mp4", cookie)
-        check(
-            "broken log refuses with 403 and no file bytes",
-            status == 403 and body != bytes(2048) and len(body) < 2048,
-            f"status={status} bytes={len(body)}",
-        )
-        status, body = nginx_get("/clips/front_door-1766952000-person.jpg", cookie)
-        check(
-            "broken log still serves mild clip image views",
-            status == 200 and len(body) == 2048,
-            f"status={status}",
-        )
-    finally:
-        broken_api.stop()
-        if nginx is not None:
-            nginx.send_signal(signal.SIGTERM)
-            try:
-                nginx.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                nginx.kill()
-        shutil.rmtree(MEDIA_ROOT, ignore_errors=True)
-        shutil.rmtree(log_dir, ignore_errors=True)
+                start, finish = self.assert_entries(2, target)
+                self.assertEqual(start["request_id"], finish["request_id"])
+                self.assertEqual((start["phase"], start["result"]), ("start", "ok"))
+                self.assertEqual(
+                    (finish["phase"], finish["result"]), ("finish", "issued")
+                )
+                for entry in (start, finish):
+                    self.assertEqual(entry["action"], action)
+                    self.assertEqual(entry["object_id"], object_id)
+                    self.assertEqual(entry["actor_kind"], kind)
+                    self.assertEqual(entry["actor"], actor)
+                    self.assertEqual(entry["ip"], "127.0.0.1")
+                    self.assertNotIn("SECRET", str(entry))
+                    if object_id in ("event1", "review1"):
+                        details = json.loads(finish["details"])
+                        self.assertEqual(details["start_ms"], (START + 1) * 1000)
+                    if action == "download.clip":
+                        self.assertEqual(entry["camera"], "front-door")
 
-    if failures:
-        logger.error("FAILED: %s", ", ".join(failures))
-        return 1
-    logger.info("all nginx integration checks passed")
-    return 0
+    def test_refusals(self) -> None:
+        clip = f"/clips/front-door-{START}.123456-abc123.mp4"
+        for target, camera in (
+            (f"/recordings/{HOUR}/front-door/00.00.mp4", "front-door"),
+            (f"//recordings/{HOUR}/front-door-2/00.00.mp4", "front-door-2"),
+            ("/exports/export1.mp4", "front-door"),
+            (clip, "front-door"),
+            (CLIP, "front-door"),
+            ("/api/events/event1/clip.mp4", "front-door"),
+            ("/api/review/review1/clip.mp4", "front-door"),
+        ):
+            answer = send(target, self.bob)
+            self.assertEqual(answer.status, 403, target)
+            self.assertFalse(answer.has_file, target)
+            entries = self.server.new_entries()
+            self.assertTrue(entries, target)
+            self.assertEqual(entries[-1]["result"], "denied", target)
+            for entry in entries:
+                self.assertEqual(entry["actor"], "bob", target)
+                self.assertEqual(entry["camera"], camera, target)
+
+        send(f"/recordings/{HOUR}/front-door/00.01.mp4", self.bob)
+        self.assert_entries(0, "second refusal for the same camera")
+
+
+class TestBrokenLog(NginxTestCase):
+    WORKING_LOG = False
+
+    def test_downloads_stop_without_a_single_byte(self) -> None:
+        for path in (
+            "/exports/export1.mp4",
+            f"/recordings/{HOUR}/cam1/00.00.mp4",
+            f"/clips/cam1-{START}.123456-abc123.mp4",
+        ):
+            for target in (path, f"/{path}"):
+                for headers in ({}, {"Range": "bytes=5-"}):
+                    answer = send(target, {**self.boss, **headers})
+                    self.assertEqual(answer.status, 403, target)
+                    self.assertFalse(answer.has_file, target)
+            for target in (path, f"/.{path}"):
+                answer = send(target, port=INTERNAL_PORT)
+                self.assertEqual(answer.status, 403, target)
+                self.assertFalse(answer.has_file, target)
+
+        for target in (
+            CLIP,
+            "/api/events/event1/clip.mp4",
+            "/api/review/review1/clip.mp4",
+            "/api/cam1/person/clip.mp4",
+            "/api/cases/case1/download",
+        ):
+            answer = send(target, self.boss)
+            self.assertEqual(answer.status, 503, target)
+            self.assertFalse(answer.has_file, target)
+
+    def test_viewing_goes_on(self) -> None:
+        for target in (
+            f"{VOD}/master.m3u8",
+            f"{VOD}/seg-1-v1.m4s",
+            f"/clips/previews/cam1/{START}.0-{START + 3600}.0.mp4",
+            f"/clips/thumbs/cam1/{START}.1-abc.webp",
+            f"/api/cam1/recordings/{START + 1}/snapshot.jpg",
+        ):
+            answer = send(target, self.boss)
+            self.assertEqual(answer.status, 200, target)
+            self.assertTrue(answer.body, target)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if sys.argv[1:2] == ["--api"]:
+        run_api(sys.argv[2])
+    else:
+        write_files()
+        write_nginx_conf()
+        unittest.main(verbosity=2)
