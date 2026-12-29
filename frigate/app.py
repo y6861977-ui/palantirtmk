@@ -769,6 +769,7 @@ class FrigateApp:
                     self.profile_manager,
                     config_holder=self.config_holder,
                     notice_registry=self.notice_registry,
+                    action_log=self.action_log,
                 ),
                 host="127.0.0.1",
                 port=5001,

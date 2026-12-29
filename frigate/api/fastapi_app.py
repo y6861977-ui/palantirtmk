@@ -13,6 +13,10 @@ from slowapi.middleware import SlowAPIMiddleware
 from starlette_context import middleware, plugins
 from starlette_context.plugins import Plugin
 
+from frigate.action_log import ActionLog, ActionLogUnavailable
+from frigate.api import (
+    action_log as action_log_api,
+)
 from frigate.api import (
     analytics,
     auth,
@@ -82,6 +86,7 @@ def create_fastapi_app(
     enforce_default_admin: bool = True,
     config_holder: ConfigHolder | None = None,
     notice_registry: NoticeRegistry | None = None,
+    action_log: ActionLog | ActionLogUnavailable | None = None,
 ):
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -102,6 +107,7 @@ def create_fastapi_app(
         if enforce_default_admin
         else [],
     )
+    app.action_log = action_log if action_log is not None else ActionLogUnavailable()
 
     # update the request_address with the x-forwarded-for header from nginx
     # https://starlette-context.readthedocs.io/en/latest/plugins.html#forwarded-for
@@ -144,6 +150,7 @@ def create_fastapi_app(
 
     # Routes
     # Order of include_router matters: https://fastapi.tiangolo.com/tutorial/path-params/#order-matters
+    app.include_router(action_log_api.router)
     app.include_router(analytics.router)
     app.include_router(auth.router)
     app.include_router(camera.router)
