@@ -198,16 +198,17 @@ def create_fastapi_app(
             key_bytes = str(secret).encode("utf-8")
 
         app.jwt_token = OctKey.import_key(key_bytes)
+        # raw bytes of the same secret, used to sign the "known device" cookie
+        app.jwt_secret_bytes = key_bytes
         app.user_sessions = auth.load_user_sessions()
         app.revoked_sessions = auth.load_revoked_sessions()
     else:
         app.jwt_token = None
+        app.jwt_secret_bytes = None
         app.user_sessions = {}
         app.revoked_sessions = {}
 
     # Always-on throttle for failed logins and current-password checks.
-    app.login_throttle = auth.LoginThrottle(
-        auth.LOGIN_FAILURE_LIMIT, auth.LOGIN_FAILURE_WINDOW_S
-    )
+    app.login_throttle = auth.LoginThrottle()
 
     return app

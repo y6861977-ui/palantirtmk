@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import hmac
 import ipaddress
 import json
 import logging
@@ -314,62 +315,212 @@ class FailedLoginTracker:
 failed_logins = FailedLoginTracker()
 
 
-# Throttle for failed logins, always on. Unlike the optional slowapi limit
-# (auth.failed_login_rate_limit), this counts only failed attempts and never
-# blocks a correct password, so a guest guessing from the shared shop or Docker
-# address cannot keep the admin out: once the admin sends the right password it
-# is verified and accepted even while the key is blocked. A blocked key skips
-# the expensive password hash, so repeated guessing cannot pin the CPU either.
-LOGIN_FAILURE_LIMIT = 10
-LOGIN_FAILURE_WINDOW_S = 60
-# Cap the number of tracked keys so a flood of distinct addresses or names
-# cannot grow memory without bound; past this a new key is not tracked (the
-# attempt still returns the normal failure), mirroring MAX_OPEN_BURSTS above.
-MAX_THROTTLE_KEYS = 4096
+# Always-on protection against password guessing. An attempt takes a token from
+# every bucket it belongs to BEFORE the password is checked; with any of them
+# empty the password is not looked at. A device that never signed in as the user
+# draws on three buckets: address and username together, the username over all
+# addresses, and the address over all usernames. A known device (cookie below)
+# has a bucket of its own, so others guessing cannot use up its tokens.
+#
+# Each limit is (burst, tokens added per minute). The steady refill bounds the
+# checks per hour (burst + 60 * refill) without ever building up a longer wait:
+# an empty bucket has a token again after at most a minute. The username refills
+# faster than one address can drain it, so a single guesser cannot use up a
+# username for devices at other addresses.
+LOGIN_LIMIT_PAIR = (5, 1)
+LOGIN_LIMIT_USER = (10, 2)
+LOGIN_LIMIT_ADDR = (20, 4)
+LOGIN_LIMIT_KNOWN = (10, 2)
+
+# Names and addresses come from the request, so the buckets kept are capped.
+# Past the cap new keys share one bucket per scope: memory stays bounded and
+# filling the table does not switch the limit off.
+MAX_THROTTLE_KEYS = 8192
+
+TOO_MANY_ATTEMPTS_MESSAGE = "Too many failed attempts. Try again later."
+
+# (scope kind, key within that kind, (burst, tokens per minute))
+ThrottleScope = tuple[str, str, tuple[int, int]]
 
 
 class LoginThrottle:
-    """Sliding-window count of failed logins per (address, username) key."""
+    """Token buckets for password checks, in memory (a restart refills them)."""
 
-    def __init__(self, limit: int, window_s: int) -> None:
+    def __init__(self, max_keys: int = MAX_THROTTLE_KEYS) -> None:
         self._lock = threading.Lock()
-        self._limit = limit
-        self._window_s = window_s
-        self._fails: dict[str, list[float]] = {}
+        self._max_keys = max_keys
 
-    def _prune(self, key: str, now: float) -> list[float]:
-        cutoff = now - self._window_s
-        kept = [t for t in self._fails.get(key, []) if t > cutoff]
-        if kept:
-            self._fails[key] = kept
-        else:
-            self._fails.pop(key, None)
-        return kept
+        # (kind, key) -> (tokens, last update, limit)
+        self._buckets: dict[tuple[str, str], tuple[float, float, tuple[int, int]]] = {}
 
-    def is_blocked(self, key: str, now: float) -> bool:
+    @staticmethod
+    def _refilled(bucket: tuple[float, float, tuple[int, int]], now: float) -> float:
+        tokens, updated, (burst, per_minute) = bucket
+        return min(burst, tokens + (now - updated) * per_minute / 60)
+
+    def _resolve(self, kind: str, key: str, now: float) -> tuple[str, str]:
+        """Return the bucket to use, the shared one if the table is full."""
+        if (kind, key) in self._buckets or len(self._buckets) < self._max_keys:
+            return (kind, key)
+
+        # a full bucket is the same as no bucket
+        self._buckets = {
+            k: b for k, b in self._buckets.items() if self._refilled(b, now) < b[2][0]
+        }
+
+        if len(self._buckets) < self._max_keys:
+            return (kind, key)
+
+        return (kind, "")
+
+    def reserve(
+        self, scopes: list[ThrottleScope], now: float | None = None
+    ) -> list[tuple[str, str]] | None:
+        """Take one token from every scope, or from none if any is empty.
+
+        Returns:
+            The buckets charged, for refund(), or None when over a limit
+        """
+        # monotonic, so correcting the wall clock neither blocks nor refills
+        now = time.monotonic() if now is None else now
+
         with self._lock:
-            return len(self._prune(key, now)) >= self._limit
+            charged: dict[tuple[str, str], tuple[float, float, tuple[int, int]]] = {}
 
-    def record_failure(self, key: str, now: float) -> None:
+            for kind, key, limit in scopes:
+                bucket_id = self._resolve(kind, key, now)
+                bucket = self._buckets.get(bucket_id, (float(limit[0]), now, limit))
+                tokens = self._refilled(bucket, now)
+
+                if tokens < 1:
+                    return None
+
+                charged[bucket_id] = (tokens - 1, now, limit)
+
+            self._buckets.update(charged)
+            return list(charged)
+
+    def refund(self, bucket_ids: list[tuple[str, str]]) -> None:
+        """Give back the tokens of an attempt whose password was right.
+
+        Only its own tokens: emptying the counters would let anyone with an
+        account of their own reset the limit for their address.
+        """
         with self._lock:
-            kept = self._prune(key, now)
-            if key not in self._fails and len(self._fails) >= MAX_THROTTLE_KEYS:
-                return
-            kept.append(now)
-            self._fails[key] = kept
-
-    def clear(self, key: str) -> None:
-        with self._lock:
-            self._fails.pop(key, None)
-
-
-# The throttle lives on the app (set in create_fastapi_app) so every request
-# shares one instance and each test gets a fresh one.
-TOO_MANY_ATTEMPTS_MESSAGE = "Too many failed attempts. Try again later."
+            for bucket_id in bucket_ids:
+                if bucket_id in self._buckets:
+                    tokens, updated, limit = self._buckets[bucket_id]
+                    self._buckets[bucket_id] = (
+                        min(limit[0], tokens + 1),
+                        updated,
+                        limit,
+                    )
 
 
-def _throttle_key(remote_addr: str, username: str) -> str:
-    return f"{remote_addr}|{username[:MAX_NOTICE_USERNAME]}"
+def login_scopes(
+    addr: str, username: str, device_id: str | None
+) -> list[ThrottleScope]:
+    """The buckets one password check draws on."""
+    user = username[:MAX_NOTICE_USERNAME]
+
+    if device_id is not None:
+        return [("known", f"{device_id}|{user}", LOGIN_LIMIT_KNOWN)]
+
+    return [
+        ("pair", f"{addr}|{user}", LOGIN_LIMIT_PAIR),
+        ("user", user, LOGIN_LIMIT_USER),
+        ("addr", addr, LOGIN_LIMIT_ADDR),
+    ]
+
+
+# "known device" cookie: a signed, HttpOnly marker a browser keeps after it has
+# signed in as a user. It never carries a password and never logs anyone in; it
+# only moves the request onto its own throttle scope so guessing by others from
+# the same address cannot starve the real user. It is bound to the user's
+# current password hash, so it stops selecting that scope the moment the
+# password changes.
+KNOWN_DEVICE_TTL_S = 400 * 24 * 3600
+
+
+def known_device_cookie_name(auth_config: AuthConfig) -> str:
+    return f"{auth_config.cookie_name}_known_device"
+
+
+def _known_device_binding(user: "User | None") -> str:
+    # Ties the cookie to the current password: changing the password changes the
+    # stored hash and so invalidates every known-device cookie for that user.
+    return (user.password_hash or "") if user is not None else ""
+
+
+def _sign_known_device(
+    secret: bytes, username: str, device_id: str, binding: str
+) -> str:
+    msg = f"known-device\x00{username}\x00{device_id}\x00{binding}".encode()
+    return hmac.new(secret, msg, hashlib.sha256).hexdigest()
+
+
+def make_known_device_cookie(
+    secret: bytes, username: str, device_id: str, binding: str
+) -> str:
+    user_b64 = base64.urlsafe_b64encode(username.encode("utf-8")).decode("ascii")
+    sig = _sign_known_device(secret, username, device_id, binding)
+    return f"{user_b64}.{device_id}.{sig}"
+
+
+def read_known_device(
+    request: Request,
+    auth_config: AuthConfig,
+    secret: bytes | None,
+    username: str,
+    binding: str,
+) -> str | None:
+    """Return the device id when the request carries a valid known-device cookie
+    for this username bound to the current password, else None."""
+    if secret is None:
+        return None
+    raw = request.cookies.get(known_device_cookie_name(auth_config))
+    if not raw or raw.count(".") != 2:
+        return None
+    user_b64, device_id, sig = raw.split(".")
+    if not re.fullmatch(r"[0-9a-f]{32}", device_id) or not re.fullmatch(
+        r"[0-9a-f]{64}", sig
+    ):
+        return None
+    try:
+        cookie_user = base64.urlsafe_b64decode(user_b64.encode("ascii")).decode("utf-8")
+    except Exception:
+        return None
+    if cookie_user != username:
+        return None
+    expected = _sign_known_device(secret, username, device_id, binding)
+    if not secrets.compare_digest(sig, expected):
+        return None
+    return device_id
+
+
+def set_known_device_cookie(
+    request: Request,
+    response: Response,
+    username: str,
+    password_hash: str,
+    device_id: str | None,
+) -> None:
+    """Mark this browser as one that signed in, keeping its id if it has one."""
+    secret = getattr(request.app, "jwt_secret_bytes", None)
+
+    if secret is None:
+        return
+
+    response.set_cookie(
+        key=known_device_cookie_name(request.app.frigate_config.auth),
+        value=make_known_device_cookie(
+            secret, username, device_id or secrets.token_hex(16), password_hash
+        ),
+        httponly=True,
+        max_age=KNOWN_DEVICE_TTL_S,
+        secure=is_secure_request(request),
+        samesite="lax",
+    )
 
 
 def get_remote_addr(request: Request):
@@ -421,6 +572,23 @@ def get_remote_addr(request: Request):
 
     # every hop in the route was trusted, so fall back to the direct peer
     return direct_addr or "127.0.0.1"
+
+
+def _throttle_addr(request: Request) -> str:
+    """The client address used for throttling, IPv6 grouped by /64 so a client
+    cannot cheaply change address within its own prefix."""
+    addr = get_remote_addr(request)
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return addr
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        # otherwise every IPv4 client would share ::/64
+        return str(ip.ipv4_mapped)
+    if ip.version == 6:
+        net = ipaddress.ip_network(f"{addr}/64", strict=False)
+        return f"{net.network_address}/64"
+    return str(ip)
 
 
 def _cleanup_first_load_seen() -> None:
@@ -513,9 +681,9 @@ def verify_password(password, password_hash):
 
 MIN_PASSWORD_LENGTH = 12
 
-# Names that must not appear inside a password. The product name is always
+# Names that must not appear inside a password. The product names are always
 # rejected; the account's own username is added per call.
-FORBIDDEN_PASSWORD_WORDS = ("frigate",)
+FORBIDDEN_PASSWORD_WORDS = ("frigate", "palantirmk", "palantirtmk")
 
 # A small offline list of weak passwords to refuse even when they meet the
 # length rule. Kept short on purpose: the length rule and the trivial-pattern
@@ -1239,78 +1407,98 @@ def login(request: Request, body: AppPostLoginBody):
             content={"message": "Authentication is disabled"}, status_code=404
         )
 
-    JWT_COOKIE_NAME = request.app.frigate_config.auth.cookie_name
-    JWT_SESSION_LENGTH = request.app.frigate_config.auth.session_length
+    auth_config: AuthConfig = request.app.frigate_config.auth
+    JWT_COOKIE_NAME = auth_config.cookie_name
+    JWT_SESSION_LENGTH = auth_config.session_length
     user = body.user
     password = body.password
 
-    remote_addr = get_remote_addr(request)
-    throttle_key = _throttle_key(remote_addr, user)
+    remote_addr = _throttle_addr(request)
+    secret_bytes = getattr(request.app, "jwt_secret_bytes", None)
 
-    def failed_login_response() -> JSONResponse:
-        # The password is always verified first (see below), so a correct
-        # password is never turned away: a guest guessing from the shared shop
-        # or Docker address cannot lock the admin out. Once a key is over the
-        # failure limit its wrong attempts get 429 instead of 401, which drives
-        # the login page's existing rate-limit message; the key still clears the
-        # moment the right password arrives.
-        if request.app.login_throttle.is_blocked(throttle_key, time.time()):
-            return JSONResponse(
-                content={"message": TOO_MANY_ATTEMPTS_MESSAGE}, status_code=429
-            )
+    # Look the user up first so the known-device cookie can be checked against
+    # the current password hash. A missing user still runs exactly one password
+    # hash below, so the response time never reveals which usernames exist; the
+    # reply text ("Login failed") is identical for a wrong password and an
+    # unknown user.
+    try:
+        db_user: User | None = User.get_by_id(user)
+    except DoesNotExist:
+        db_user = None
+
+    binding = _known_device_binding(db_user)
+    device_id = read_known_device(request, auth_config, secret_bytes, user, binding)
+    scopes = login_scopes(remote_addr, user, device_id)
+    now = time.time()
+
+    def record_failure() -> None:
+        # Every refused attempt still reaches the grouped failed-login entry. A
+        # username that exists is marked "known" so it keeps getting a notice
+        # even under a flood of attempts on made-up names.
+        if db_user is not None:
+            failed_logins.record(user, now, known=True)
+        else:
+            failed_logins.record(user, now)
+
+    def refused_response() -> JSONResponse:
+        record_failure()
         return JSONResponse(content={"message": "Login failed"}, status_code=401)
 
-    try:
-        db_user: User = User.get_by_id(user)
-    except DoesNotExist:
-        # Hash anyway so response timing doesn't reveal which usernames exist
-        hash_password(
-            password, iterations=request.app.frigate_config.auth.hash_iterations
+    # Reserve the attempt before any password check. If the client is over a
+    # limit the password is never verified and the guess is simply refused, so a
+    # guesser gets only a fixed low number of real checks per minute and per
+    # hour (also when they change address or username), and parallel requests
+    # cannot slip past.
+    charged = request.app.login_throttle.reserve(scopes)
+    if charged is None:
+        record_failure()
+        logger.warning(f"Login throttled for user '{user}' from {remote_addr}")
+        return JSONResponse(
+            content={"message": TOO_MANY_ATTEMPTS_MESSAGE}, status_code=429
         )
+
+    if db_user is None:
+        # equalise timing with the real-user path so existence does not leak
+        hash_password(password, iterations=auth_config.hash_iterations)
         logger.warning(f"Login failed for unknown user '{user}' from {remote_addr}")
-        failed_logins.record(user, time.time())
-        request.app.login_throttle.record_failure(throttle_key, time.time())
-        return failed_login_response()
+        return refused_response()
 
-    password_hash = db_user.password_hash
-    if verify_password(password, password_hash):
-        role = db_user.role
-        if role not in request.app.frigate_config.auth.roles:
-            logger.warning(
-                "Login refused for user '%s' with role '%s', which is not in the config",
-                user,
-                role,
-            )
-            failed_logins.record(user, time.time(), known=True)
-            request.app.login_throttle.record_failure(throttle_key, time.time())
-            return failed_login_response()
-
-        # a correct password clears the key, so a legitimate login is never
-        # delayed by someone else's failed guesses from the same address
-        request.app.login_throttle.clear(throttle_key)
-        expiration = int(time.time()) + JWT_SESSION_LENGTH
-        encoded_jwt = create_encoded_jwt(user, role, expiration, request.app.jwt_token)
-        response = Response("", 200)
-        set_jwt_cookie(
-            response,
-            JWT_COOKIE_NAME,
-            encoded_jwt,
-            JWT_SESSION_LENGTH,
-            is_secure_request(request),
+    if not verify_password(password, db_user.password_hash):
+        logger.warning(
+            f"Login failed for user '{user}' (invalid password) from {remote_addr}"
         )
-        # Clear admin_first_time_login flag after successful admin login so the
-        # UI stops showing the first-time login documentation link.
-        if role == "admin":
-            request.app.frigate_config.auth.admin_first_time_login = False
+        return refused_response()
 
-        return response
+    role = db_user.role
+    if role not in auth_config.roles:
+        logger.warning(
+            "Login refused for user '%s' with role '%s', which is not in the config",
+            user,
+            role,
+        )
+        return refused_response()
 
-    logger.warning(
-        f"Login failed for user '{user}' (invalid password) from {remote_addr}"
+    # a successful login does not count toward the limits
+    request.app.login_throttle.refund(charged)
+    expiration = int(now) + JWT_SESSION_LENGTH
+    encoded_jwt = create_encoded_jwt(user, role, expiration, request.app.jwt_token)
+    response = Response("", 200)
+    set_jwt_cookie(
+        response,
+        JWT_COOKIE_NAME,
+        encoded_jwt,
+        JWT_SESSION_LENGTH,
+        is_secure_request(request),
     )
-    failed_logins.record(user, time.time(), known=True)
-    request.app.login_throttle.record_failure(throttle_key, time.time())
-    return failed_login_response()
+
+    set_known_device_cookie(request, response, user, db_user.password_hash, device_id)
+
+    # Clear admin_first_time_login flag after successful admin login so the
+    # UI stops showing the first-time login documentation link.
+    if role == "admin":
+        auth_config.admin_first_time_login = False
+
+    return response
 
 
 @router.get(
@@ -1427,27 +1615,41 @@ async def update_password(
 
     # Require old_password when non-admin user is changing any password
     # Admin users changing passwords do NOT need to provide the current password
+    device_id = None
     if current_role != "admin":
-        # throttle the current-password check the same way as login, so this
-        # route cannot be used to brute-force a password (GHSA-74fj-g666-3rv9).
-        # the password is verified first, so a correct current password is
-        # always accepted and the key clears.
-        pw_throttle_key = _throttle_key(get_remote_addr(request), username)
+        # Throttle the current-password check the same way as login, reserving
+        # the attempt before the check, so this route cannot be used to
+        # brute-force a password (GHSA-74fj-g666-3rv9) and a client that is over
+        # a limit gets no check at all.
+        auth_config: AuthConfig = request.app.frigate_config.auth
+        remote_addr = _throttle_addr(request)
+        secret_bytes = getattr(request.app, "jwt_secret_bytes", None)
+        binding = _known_device_binding(user)
+        device_id = read_known_device(
+            request, auth_config, secret_bytes, username, binding
+        )
+        scopes = login_scopes(remote_addr, username, device_id)
+        now = time.time()
 
         if not body.old_password:
             return JSONResponse(
                 content={"message": "Current password is required"},
                 status_code=400,
             )
+
+        charged = request.app.login_throttle.reserve(scopes)
+        if charged is None:
+            # a refused attempt still reaches the grouped failed-login entry
+            failed_logins.record(username, now, known=True)
+            return JSONResponse(
+                content={"message": TOO_MANY_ATTEMPTS_MESSAGE},
+                status_code=429,
+            )
+
         if verify_password(body.old_password, user.password_hash):
-            request.app.login_throttle.clear(pw_throttle_key)
+            request.app.login_throttle.refund(charged)
         else:
-            request.app.login_throttle.record_failure(pw_throttle_key, time.time())
-            if request.app.login_throttle.is_blocked(pw_throttle_key, time.time()):
-                return JSONResponse(
-                    content={"message": TOO_MANY_ATTEMPTS_MESSAGE},
-                    status_code=429,
-                )
+            failed_logins.record(username, now, known=True)
             return JSONResponse(
                 content={"message": "Current password is incorrect"},
                 status_code=401,
@@ -1489,6 +1691,8 @@ async def update_password(
             JWT_SESSION_LENGTH,
             is_secure_request(request),
         )
+        # the old cookie died with the old password
+        set_known_device_cookie(request, response, username, password_hash, device_id)
 
     return response
 
