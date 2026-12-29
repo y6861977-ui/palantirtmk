@@ -1,10 +1,11 @@
 """Tests for the action log storage (work plan row 1).
 
 Covers: the append-only triggers refusing UPDATE, DELETE, and INSERT OR
-REPLACE; the hash chain finding a changed or removed entry; ten threads
-producing sequence numbers without gaps; and confirmed entries surviving a
-kill -9. Tail truncation is not detectable by the chain alone, which the
-design reserves for the checkpoint marker in a later step.
+REPLACE; the hash chain finding a changed or removed entry, and tail removal
+through sqlite_sequence; ten threads producing sequence numbers without
+gaps; confirmed entries surviving a kill -9; failed writes leaving nothing
+behind; and the unavailable state the system starts with when the log file
+cannot be opened.
 """
 
 import os
@@ -25,6 +26,7 @@ from frigate.action_log import (
     ActionLog,
     ActionLogEntryError,
     ActionLogError,
+    ActionLogUnavailable,
     ActionLogWriteError,
     NewActionLogEntry,
 )
@@ -81,6 +83,7 @@ class ActionLogTestCase(unittest.TestCase):
 class TestSchema(ActionLogTestCase):
     def test_creates_file_table_and_indexes(self) -> None:
         self.assertTrue(os.path.isfile(self.db_path))
+        self.assertTrue(self.log.available)
 
         user_version = self.log._conn.execute("PRAGMA user_version").fetchone()[0]
         self.assertEqual(user_version, SCHEMA_VERSION)
@@ -114,6 +117,17 @@ class TestSchema(ActionLogTestCase):
         self.assertEqual(dir_mode, 0o700)
         self.assertEqual(file_mode, 0o600)
 
+    @unittest.skipIf(sys.platform == "win32", "posix permissions")
+    def test_sidecar_files_are_owner_only(self) -> None:
+        self.log.append(make_entry(0))
+        self.log.append(make_entry(1))
+
+        for suffix in ("-wal", "-shm"):
+            sidecar = self.db_path + suffix
+            if os.path.exists(sidecar):
+                mode = stat.S_IMODE(os.stat(sidecar).st_mode)
+                self.assertEqual(mode, 0o600, sidecar)
+
     def test_refuses_newer_schema_version(self) -> None:
         self.log.close()
         conn = sqlite3.connect(self.db_path)
@@ -134,11 +148,65 @@ class TestSchema(ActionLogTestCase):
         with self.assertRaises(ActionLogError):
             ActionLog.open(self.db_path)
 
+    def test_damaged_file_is_left_untouched(self) -> None:
+        # the file is evidence: opening must never repair or replace it
+        self.log.close()
+        with open(self.db_path, "wb") as damaged:
+            damaged.write(os.urandom(4096))
+        before = os.path.getsize(self.db_path)
+
+        with self.assertRaises(ActionLogError):
+            ActionLog.open(self.db_path)
+
+        self.assertEqual(os.path.getsize(self.db_path), before)
+
+    def test_directory_in_place_of_the_file_is_refused(self) -> None:
+        self.log.close()
+        os.remove(self.db_path)
+        os.mkdir(self.db_path)
+
+        try:
+            with self.assertRaises(ActionLogError):
+                ActionLog.open(self.db_path)
+            self.assertTrue(os.path.isdir(self.db_path))
+        finally:
+            os.rmdir(self.db_path)
+
+    def test_table_with_missing_columns_is_refused(self) -> None:
+        self.log.close()
+        os.remove(self.db_path)
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("CREATE TABLE action_log (seq INTEGER PRIMARY KEY, ts_ms INTEGER)")
+        conn.commit()
+        conn.close()
+
+        with self.assertRaises(ActionLogError):
+            ActionLog.open(self.db_path)
+
+    def test_table_with_missing_trigger_is_refused(self) -> None:
+        self.log.close()
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("DROP TRIGGER action_log_refuse_delete")
+        conn.commit()
+        conn.close()
+
+        with self.assertRaises(ActionLogError):
+            ActionLog.open(self.db_path)
+
     def test_open_wraps_os_errors(self) -> None:
         # runs as root in the test container, so simulate a permission error
         with mock.patch.object(os, "makedirs", side_effect=PermissionError("denied")):
             with self.assertRaises(ActionLogError):
                 ActionLog.open(self.db_path)
+
+    def test_open_tolerates_filesystem_without_chmod(self) -> None:
+        self.log.close()
+        with mock.patch.object(os, "chmod", side_effect=OSError("not supported")):
+            log = ActionLog.open(self.db_path)
+            entry = log.append(make_entry())
+            self.assertEqual(entry.seq, 1)
+            self.assertTrue(log.verify().valid)
+            log.close()
 
 
 class TestAppendOnlyTriggers(ActionLogTestCase):
@@ -271,9 +339,11 @@ class TestHashChain(ActionLogTestCase):
         self.assertFalse(result.valid)
         self.assertEqual(result.broken_seq, removed.seq + 1)
 
-    def test_removed_last_entry_is_not_found_by_chain(self) -> None:
-        # the chain alone cannot see tail truncation; the design covers it
-        # with the checkpoint marker in a later step
+    def test_removed_last_entry_is_flagged_through_sqlite_sequence(self) -> None:
+        # the chain alone cannot see tail truncation, but AUTOINCREMENT never
+        # decrements sqlite_sequence, so the simple case is found for free;
+        # an attacker can fix that counter too, so the checkpoint marker in a
+        # later step remains necessary
         self.log.append(make_entry(0))
         self.log.append(make_entry(1))
 
@@ -283,8 +353,29 @@ class TestHashChain(ActionLogTestCase):
         conn.close()
 
         result = self.log.verify()
-        self.assertTrue(result.valid)
+        self.assertFalse(result.valid)
+        self.assertTrue(result.tail_truncated)
         self.assertEqual(result.head_seq, 1)
+
+    def test_head_waits_for_the_lock(self) -> None:
+        # head() must never answer from a transaction that has not committed
+        # yet, so it takes the same lock as append
+        self.log.append(make_entry(0))
+        self.log._lock.acquire()
+        seen: list = []
+
+        def reader() -> None:
+            seen.append(self.log.head())
+
+        thread = threading.Thread(target=reader)
+        thread.start()
+        time.sleep(0.1)
+        self.assertEqual(seen, [])
+        self.log._lock.release()
+        thread.join(timeout=5)
+
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0][0], 1)
 
 
 class TestConcurrency(ActionLogTestCase):
@@ -390,6 +481,74 @@ for i in range(50):
             self.assertLessEqual(seq, result.head_seq)
 
 
+@unittest.skipIf(sys.platform == "win32", "tested on Linux")
+class TestFailedWritesLeaveNoEntry(ActionLogTestCase):
+    """A caller that gets ActionLogWriteError must never find the entry later."""
+
+    def test_locked_file_refuses_after_the_busy_timeout(self) -> None:
+        blocker = sqlite3.connect(self.db_path)
+        blocker.execute("BEGIN IMMEDIATE")
+
+        start = time.monotonic()
+        try:
+            with self.assertRaises(ActionLogWriteError):
+                self.log.append(make_entry())
+        finally:
+            blocker.execute("ROLLBACK")
+            blocker.close()
+        elapsed = time.monotonic() - start
+
+        # the wait is the busy timeout, not a minute, and not forever
+        self.assertGreaterEqual(elapsed, 4)
+        self.assertLess(elapsed, 30)
+
+        result = self.log.verify()
+        self.assertTrue(result.valid)
+        self.assertEqual(result.checked_entries, 0)
+
+    def test_full_disk_refuses_and_stores_nothing(self) -> None:
+        import resource
+
+        for i in range(20):
+            self.log.append(make_entry(i))
+
+        soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+        current_size = os.path.getsize(self.db_path)
+        previous_handler = signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (current_size + 8192, hard))
+        try:
+            with self.assertRaises(ActionLogWriteError) as raised:
+                for i in range(200):
+                    self.log.append(make_entry(100 + i))
+            message = str(raised.exception).lower()
+            self.assertTrue(
+                "full" in message or "i/o error" in message,
+                f"unexpected failure mode: {message}",
+            )
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+            signal.signal(signal.SIGXFSZ, previous_handler)
+
+        result = self.log.verify()
+        self.assertTrue(result.valid)
+        self.assertEqual(result.checked_entries, 20)
+
+
+class TestUnavailableLog(unittest.TestCase):
+    """The state the system starts with when the log cannot be opened."""
+
+    def test_refuses_every_append(self) -> None:
+        log = ActionLogUnavailable()
+        self.assertFalse(log.available)
+
+        with self.assertRaises(ActionLogWriteError):
+            log.append(make_entry())
+
+        self.assertFalse(log.verify().valid)
+        self.assertIsNone(log.head())
+        log.close()
+
+
 class TestEntryRules(ActionLogTestCase):
     def test_camera_address_with_credentials_is_refused(self) -> None:
         with self.assertRaises(ActionLogEntryError):
@@ -421,9 +580,12 @@ class TestEntryRules(ActionLogTestCase):
         with self.assertRaises(ActionLogEntryError):
             self.log.append(make_entry(details={"bad": object()}))
 
-    def test_names_limited_to_100_characters(self) -> None:
-        with self.assertRaises(ActionLogEntryError):
-            self.log.append(make_entry(actor="a" * 101))
+    def test_over_long_names_are_truncated_and_the_event_is_logged(self) -> None:
+        # a 5000-character user name must never lose the event: the name is
+        # truncated to the design limit and the entry still lands
+        entry = self.log.append(make_entry(actor="a" * 5000))
+        self.assertEqual(entry.actor, "a" * 100)
+        self.assertEqual(entry.seq, 1)
 
     def test_unknown_enums_are_refused(self) -> None:
         for override in (
@@ -438,6 +600,30 @@ class TestEntryRules(ActionLogTestCase):
     def test_ts_ms_must_be_an_integer(self) -> None:
         with self.assertRaises(ActionLogEntryError):
             self.log.append(make_entry(ts_ms="now"))  # type: ignore[arg-type]
+
+    def test_oversized_integers_are_refused_without_breaking_the_log(self) -> None:
+        # above 64 bits sqlite would raise OverflowError mid-transaction;
+        # validation must catch it before anything is written
+        for override in (
+            {"ts_ms": 2**70},
+            {"range_start": 2**63},
+            {"range_end": -(2**70)},
+        ):
+            with self.assertRaises(ActionLogEntryError):
+                self.log.append(make_entry(**override))
+
+        entry = self.log.append(make_entry())
+        self.assertEqual(entry.seq, 1)
+
+    def test_bool_values_are_refused(self) -> None:
+        # bool is an int subclass, but True is not a valid time or range
+        for override in (
+            {"ts_ms": True},
+            {"range_start": True},
+            {"range_end": False},
+        ):
+            with self.assertRaises(ActionLogEntryError):
+                self.log.append(make_entry(**override))
 
     def test_failed_write_raises_and_nothing_is_stored(self) -> None:
         self.log.append(make_entry(0))

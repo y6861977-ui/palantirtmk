@@ -16,7 +16,12 @@ import uvicorn
 from peewee import SqliteDatabase
 from peewee_migrate import Router
 
-from frigate.action_log import ActionLog, ActionLogError
+from frigate.action_log import (
+    ActionLog,
+    ActionLogError,
+    ActionLogUnavailable,
+)
+from frigate.action_log import default_db_path as default_action_log_db_path
 from frigate.analytics.reporter import AnalyticsReporter
 from frigate.api.auth import hash_password
 from frigate.api.fastapi_app import create_fastapi_app
@@ -123,7 +128,7 @@ class FrigateApp:
         self.processes: dict[str, int] = {}
         self.embeddings: EmbeddingsContext | None = None
         self.config_holder = ConfigHolder(config)
-        self.action_log: ActionLog | None = None
+        self.action_log: ActionLog | ActionLogUnavailable | None = None
 
     @property
     def config(self) -> FrigateConfig:
@@ -264,12 +269,18 @@ class FrigateApp:
 
     def init_action_log(self) -> None:
         # the log must never stop the system from starting: a damaged or
-        # unwritable file is reported, cameras keep recording, and later
-        # parts decide which actions to block while the log is unavailable
+        # unwritable file is reported, cameras keep recording, appends are
+        # refused with ActionLogWriteError, and the damaged file is left
+        # untouched as evidence
         try:
             self.action_log = ActionLog.open()
+            for suffix in ("", "-wal", "-shm"):
+                db_file = default_action_log_db_path() + suffix
+                if os.path.exists(db_file):
+                    chown_to_runtime(db_file)
         except ActionLogError as err:
             logger.error("Unable to open the action log: %s", err)
+            self.action_log = ActionLogUnavailable()
 
     def init_go2rtc(self) -> None:
         for proc in psutil.process_iter(["pid", "name"]):

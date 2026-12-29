@@ -9,12 +9,20 @@ guards against a programming mistake, not against someone with file access.
 Each entry carries `prev_hash`, the hash of the previous entry, and
 `hash = SHA-256(prev_hash + canonical JSON of all fields)`. Changing or
 removing an entry in the middle breaks the chain and is found by verify().
-Truncating the tail is not detectable by the chain alone; the checkpoint
-marker planned in a later step covers that.
+Removing the newest entries is flagged by comparing the last entry with
+`sqlite_sequence`, which AUTOINCREMENT never decrements; the checkpoint
+marker planned in a later step remains necessary.
+
+Caller contract: pass field values as they are known. String fields are
+truncated to 100 characters (design section 1.5), oversized integers and
+`details` are refused with ActionLogEntryError, and text that looks like a
+credential (userinfo in a URL, authorization headers, credential query
+arguments) is refused, so a secret never reaches the log. A refused entry
+is a programming error at the collection layer; a caller must not skip
+logging the event because of it.
 
 As a safety net for section 1.5 of the design, append refuses text that looks
-like a credential (userinfo in a URL, authorization headers, credential
-query arguments), so a collection-layer mistake fails loudly in tests instead
+like a credential, so a collection-layer mistake fails loudly in tests instead
 of writing a secret into the log.
 """
 
@@ -47,13 +55,25 @@ GENESIS_PREV_HASH = "0" * 64
 DETAILS_MAX_BYTES = 4096
 NAME_MAX_CHARS = 100
 
+# How long an append waits for a locked database before it fails. The log is
+# written by a single process, so contention is brief; a caller must get a
+# fast answer, not a minute-long stall.
+BUSY_TIMEOUT_SECONDS = 5
+
+INT64_MIN = -(2**63)
+INT64_MAX = 2**63 - 1
+
 ACTOR_KINDS = frozenset({"user", "unknown", "internal_port", "mqtt", "system"})
 VIAS = frozenset({"web", "nginx", "ws", "mqtt", "ai_chat", "system"})
 PHASES = frozenset({"start", "finish", "single"})
 RESULTS = frozenset({"ok", "denied", "error", "issued"})
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS action_log (
+_TABLE_NAME = "action_log"
+_UPDATE_TRIGGER = "action_log_refuse_update"
+_DELETE_TRIGGER = "action_log_refuse_delete"
+
+_CREATE_TABLE = """
+CREATE TABLE action_log (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     ts_ms INTEGER NOT NULL,
     actor_kind TEXT NOT NULL,
@@ -73,7 +93,9 @@ CREATE TABLE IF NOT EXISTS action_log (
     prev_hash TEXT NOT NULL,
     hash TEXT NOT NULL
 );
+"""
 
+_CREATE_INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_action_log_ts_ms ON action_log (ts_ms);
 CREATE INDEX IF NOT EXISTS idx_action_log_actor_ts_ms
     ON action_log (actor, ts_ms);
@@ -81,14 +103,16 @@ CREATE INDEX IF NOT EXISTS idx_action_log_action_ts_ms
     ON action_log (action, ts_ms);
 CREATE INDEX IF NOT EXISTS idx_action_log_camera_ts_ms
     ON action_log (camera, ts_ms);
+"""
 
-CREATE TRIGGER IF NOT EXISTS action_log_refuse_update
+_CREATE_TRIGGERS = """
+CREATE TRIGGER action_log_refuse_update
 BEFORE UPDATE ON action_log
 BEGIN
     SELECT RAISE(ABORT, 'action_log is append-only: UPDATE is refused');
 END;
 
-CREATE TRIGGER IF NOT EXISTS action_log_refuse_delete
+CREATE TRIGGER action_log_refuse_delete
 BEFORE DELETE ON action_log
 BEGIN
     SELECT RAISE(ABORT, 'action_log is append-only: DELETE is refused');
@@ -114,6 +138,9 @@ _HASHED_COLUMNS = (
     "request_id",
     "details",
 )
+
+_EXPECTED_COLUMNS = frozenset(_HASHED_COLUMNS + ("prev_hash", "hash"))
+_EXPECTED_TRIGGERS = frozenset((_UPDATE_TRIGGER, _DELETE_TRIGGER))
 
 # userinfo in a URL, e.g. rtsp://admin:password@192.168.1.5
 _URL_WITH_CREDENTIALS = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/'\"]*@")
@@ -146,6 +173,12 @@ class ActionLogWriteError(ActionLogError):
 @dataclass(frozen=True)
 class NewActionLogEntry:
     """An entry to append. Field rules follow design section 1.2.
+
+    Pass values as they are known: strings longer than 100 characters are
+    truncated, so an over-long user name never loses the event. Values that
+    cannot be stored safely (integers above 64 bits, details over 4 KB, text
+    that looks like a credential) raise ActionLogEntryError and must be
+    treated as a collection-layer bug, not a reason to skip the event.
 
     Args:
         ts_ms: UTC time in milliseconds.
@@ -196,11 +229,15 @@ class VerificationResult:
     """Outcome of walking the hash chain.
 
     Attributes:
-        valid: True when every entry matches its stored hash.
+        valid: True when every entry matches its stored hash and no tail
+            loss is visible in sqlite_sequence.
         checked_entries: Number of entries examined.
         head_seq: Sequence number of the last entry, None for an empty log.
         head_hash: Hash of the last entry, None for an empty log.
         broken_seq: First entry whose stored hash does not match, if any.
+        tail_truncated: True when sqlite_sequence remembers a higher
+            sequence number than the last entry, which means the newest
+            entries were removed.
     """
 
     valid: bool
@@ -208,6 +245,7 @@ class VerificationResult:
     head_seq: int | None
     head_hash: str | None
     broken_seq: int | None = None
+    tail_truncated: bool = False
 
 
 def default_db_path() -> str:
@@ -229,6 +267,14 @@ def _looks_like_secret(text: str) -> bool:
     return any(pattern.search(text) for pattern in _SECRET_PATTERNS)
 
 
+def _chmod_best_effort(path: str, mode: int) -> None:
+    """Apply permissions, ignoring filesystems that do not support chmod."""
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
+
+
 class ActionLog:
     """Append-only, hash-chained action log. One instance per process.
 
@@ -238,6 +284,8 @@ class ActionLog:
     any failure it raises ActionLogWriteError and the caller must treat the
     action as not logged.
     """
+
+    available = True
 
     def __init__(self, db_path: str) -> None:
         self._db_path = db_path
@@ -256,6 +304,10 @@ class ActionLog:
     def open(cls, db_path: str | None = None) -> "ActionLog":
         """Open the log, creating the file, table, and triggers if needed.
 
+        An existing file is used only when its table has exactly the expected
+        columns and both append-only triggers; anything else is refused, and
+        the file is never repaired, replaced, or renamed silently.
+
         Args:
             db_path: Database file path. Defaults to /config/action_log.
 
@@ -264,7 +316,8 @@ class ActionLog:
 
         Raises:
             ActionLogError: The file cannot be opened or initialized, e.g.
-                damaged, unreadable, or written by a newer version.
+                damaged, unreadable, an unexpected schema, or written by a
+                newer version.
         """
         path = db_path or default_db_path()
         db_dir = os.path.dirname(path)
@@ -272,19 +325,25 @@ class ActionLog:
         try:
             if db_dir:
                 os.makedirs(db_dir, exist_ok=True)
-                os.chmod(db_dir, 0o700)
+                _chmod_best_effort(db_dir, 0o700)
 
             # apply permissions even when the file already exists, e.g. after a
             # copy that lost them
             if os.path.exists(path):
-                os.chmod(path, 0o600)
+                _chmod_best_effort(path, 0o600)
 
-            return cls(path)
+            log = cls(path)
+            log._secure_files()
+            return log
         except (sqlite3.Error, OSError) as err:
             raise ActionLogError(f"Unable to open action log at {path}: {err}") from err
 
     def _open_connection(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self._db_path, timeout=60, check_same_thread=False)
+        conn = sqlite3.connect(
+            self._db_path,
+            timeout=BUSY_TIMEOUT_SECONDS,
+            check_same_thread=False,
+        )
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=FULL")
         # without this, INSERT OR REPLACE fires no delete trigger and can
@@ -302,7 +361,14 @@ class ActionLog:
             )
 
         with self._lock:
-            self._conn.executescript(_SCHEMA)
+            if self._has_table():
+                self._check_existing_schema()
+                # indexes are performance only, so missing ones may be added
+                self._conn.executescript(_CREATE_INDEXES)
+            else:
+                self._conn.executescript(
+                    _CREATE_TABLE + _CREATE_INDEXES + _CREATE_TRIGGERS
+                )
 
             if user_version == 0:
                 self._conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
@@ -310,7 +376,49 @@ class ActionLog:
         if not os.path.exists(self._db_path):
             raise ActionLogError(f"Action log file was not created at {self._db_path}")
 
-        os.chmod(self._db_path, 0o600)
+        _chmod_best_effort(self._db_path, 0o600)
+
+    def _has_table(self) -> bool:
+        row = self._conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+            (_TABLE_NAME,),
+        ).fetchone()
+        return row is not None
+
+    def _check_existing_schema(self) -> None:
+        """Refuse a table that was altered or stripped of its triggers.
+
+        The file is evidence; a mismatch is reported, not repaired.
+        """
+        columns = {
+            row[1] for row in self._conn.execute(f"PRAGMA table_info({_TABLE_NAME})")
+        }
+        if columns != _EXPECTED_COLUMNS:
+            raise ActionLogError(
+                f"Action log table has unexpected columns: {sorted(columns)}"
+            )
+
+        triggers = {
+            row[0]
+            for row in self._conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name=?",
+                (_TABLE_NAME,),
+            )
+        }
+        if not _EXPECTED_TRIGGERS <= triggers:
+            missing = sorted(_EXPECTED_TRIGGERS - triggers)
+            raise ActionLogError(
+                f"Action log is missing append-only triggers: {missing}"
+            )
+
+    def _secure_files(self) -> None:
+        """Restrict the database and its sidecar files to the owner."""
+        _chmod_best_effort(self._db_path, 0o600)
+
+        for suffix in ("-wal", "-shm"):
+            sidecar = self._db_path + suffix
+            if os.path.exists(sidecar):
+                _chmod_best_effort(sidecar, 0o600)
 
     def close(self) -> None:
         """Close the log. Appends after this raise."""
@@ -324,10 +432,15 @@ class ActionLog:
         self.close()
 
     def head(self) -> tuple[int, str] | None:
-        """Return (seq, hash) of the last entry, or None for an empty log."""
-        row = self._conn.execute(
-            "SELECT seq, hash FROM action_log ORDER BY seq DESC LIMIT 1"
-        ).fetchone()
+        """Return (seq, hash) of the last committed entry, None when empty.
+
+        Takes the write lock so the answer never comes from a transaction
+        that has not committed yet.
+        """
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT seq, hash FROM action_log ORDER BY seq DESC LIMIT 1"
+            ).fetchone()
         return (row[0], row[1]) if row else None
 
     def append(self, entry: NewActionLogEntry) -> ActionLogEntry:
@@ -335,11 +448,15 @@ class ActionLog:
 
         The entry is committed with synchronous=FULL before returning, so a
         returned entry survives a process kill or power loss. Any failure
-        raises ActionLogWriteError; the caller must then treat the action as
+        rolls the transaction back and raises ActionLogWriteError, and the
+        entry is then not in the log; the caller must treat the action as
         not logged.
 
         Args:
-            entry: The entry to append.
+            entry: The entry to append. String fields are truncated to 100
+                characters; oversized integers and details, and text that
+                looks like a credential, raise ActionLogEntryError before
+                anything is written.
 
         Returns:
             The stored entry with its assigned sequence number and hashes.
@@ -353,9 +470,11 @@ class ActionLog:
         with self._lock:
             try:
                 self._conn.execute("BEGIN IMMEDIATE")
-                prev = self.head()
-                prev_hash = prev[1] if prev else GENESIS_PREV_HASH
-                seq = (prev[0] if prev else 0) + 1
+                row = self._conn.execute(
+                    "SELECT seq, hash FROM action_log ORDER BY seq DESC LIMIT 1"
+                ).fetchone()
+                prev_hash = row[1] if row else GENESIS_PREV_HASH
+                seq = (row[0] if row else 0) + 1
 
                 stored = {**columns, "seq": seq}
                 entry_hash = _entry_hash(prev_hash, stored)
@@ -369,7 +488,8 @@ class ActionLog:
                     [stored[col] for col in _HASHED_COLUMNS] + [prev_hash, entry_hash],
                 )
                 self._conn.execute("COMMIT")
-            except sqlite3.Error as err:
+                self._secure_files()
+            except Exception as err:
                 try:
                     self._conn.execute("ROLLBACK")
                 except sqlite3.Error:
@@ -387,23 +507,8 @@ class ActionLog:
 
     def _validate(self, entry: NewActionLogEntry) -> dict[str, Any]:
         """Validate an entry and return its hashable column values."""
-        if not isinstance(entry.ts_ms, int):
-            raise ActionLogEntryError("ts_ms must be an integer")
-
-        for attr, allowed in (
-            ("actor_kind", ACTOR_KINDS),
-            ("via", VIAS),
-            ("phase", PHASES),
-            ("result", RESULTS),
-        ):
-            value = getattr(entry, attr)
-            if value not in allowed:
-                raise ActionLogEntryError(
-                    f"{attr} must be one of {sorted(allowed)}, got {value!r}"
-                )
-
         columns: dict[str, Any] = {
-            "ts_ms": entry.ts_ms,
+            "ts_ms": self._check_int("ts_ms", entry.ts_ms, required=True),
             "actor_kind": entry.actor_kind,
             "actor": self._check_name("actor", entry.actor),
             "role": self._check_name("role", entry.role),
@@ -414,11 +519,23 @@ class ActionLog:
             "result": entry.result,
             "camera": self._check_name("camera", entry.camera),
             "object_id": self._check_name("object_id", entry.object_id),
-            "range_start": entry.range_start,
-            "range_end": entry.range_end,
+            "range_start": self._check_int("range_start", entry.range_start),
+            "range_end": self._check_int("range_end", entry.range_end),
             "request_id": self._check_name("request_id", entry.request_id),
             "details": self._check_details(entry.details),
         }
+
+        for attr, allowed in (
+            ("actor_kind", ACTOR_KINDS),
+            ("via", VIAS),
+            ("phase", PHASES),
+            ("result", RESULTS),
+        ):
+            value = columns[attr]
+            if value not in allowed:
+                raise ActionLogEntryError(
+                    f"{attr} must be one of {sorted(allowed)}, got {value!r}"
+                )
 
         for attr in (
             "actor",
@@ -441,14 +558,26 @@ class ActionLog:
         return columns
 
     @staticmethod
+    def _check_int(attr: str, value: int | None, required: bool = False) -> int | None:
+        if value is None:
+            if required:
+                raise ActionLogEntryError(f"{attr} is required")
+            return None
+        # bool is an int subclass, but True is not a valid timestamp or range
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ActionLogEntryError(f"{attr} must be an integer")
+        if not INT64_MIN <= value <= INT64_MAX:
+            raise ActionLogEntryError(f"{attr} exceeds the 64-bit integer range")
+        return value
+
+    @staticmethod
     def _check_name(attr: str, value: str | None) -> str | None:
         if value is None:
             return None
         if not isinstance(value, str):
             raise ActionLogEntryError(f"{attr} must be a string")
-        if len(value) > NAME_MAX_CHARS:
-            raise ActionLogEntryError(f"{attr} exceeds {NAME_MAX_CHARS} characters")
-        return value
+        # truncated, not refused: an over-long name must never lose the event
+        return value[:NAME_MAX_CHARS]
 
     @staticmethod
     def _check_details(details: dict[str, Any] | None) -> str | None:
@@ -468,8 +597,10 @@ class ActionLog:
         """Walk the hash chain and report the first broken entry.
 
         Reads through a separate read-only connection, so verification does
-        not block appends. Truncating the newest entries is not detectable
-        here; the checkpoint marker planned in a later step covers the tail.
+        not block appends. Removing the newest entries is flagged through
+        sqlite_sequence, which AUTOINCREMENT never decrements; an attacker
+        can fix that counter too, so the checkpoint marker planned in a
+        later step remains necessary.
 
         Returns:
             A VerificationResult with the validity and the head of the chain.
@@ -513,6 +644,17 @@ class ActionLog:
                 head_seq = columns["seq"]
                 head_hash = stored_hash
 
+            highest_allocated = self._highest_allocated_seq(conn)
+
+            if highest_allocated > (head_seq or 0):
+                return VerificationResult(
+                    valid=False,
+                    checked_entries=checked,
+                    head_seq=head_seq,
+                    head_hash=head_hash,
+                    tail_truncated=True,
+                )
+
             return VerificationResult(
                 valid=True,
                 checked_entries=checked,
@@ -521,3 +663,50 @@ class ActionLog:
             )
         finally:
             conn.close()
+
+    @staticmethod
+    def _highest_allocated_seq(conn: sqlite3.Connection) -> int:
+        """Return the highest number AUTOINCREMENT handed out, if recorded."""
+        has_sequence = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+            ("sqlite_sequence",),
+        ).fetchone()
+        if has_sequence is None:
+            return 0
+        row = conn.execute(
+            "SELECT seq FROM sqlite_sequence WHERE name=?", (_TABLE_NAME,)
+        ).fetchone()
+        return row[0] if row else 0
+
+
+class ActionLogUnavailable:
+    """Stand-in when the log could not be opened.
+
+    Every append raises ActionLogWriteError, so later parts automatically
+    block strict actions while the log is down. The system keeps running and
+    recording video; init keeps a damaged file untouched as evidence.
+    """
+
+    available = False
+
+    def append(self, entry: NewActionLogEntry) -> ActionLogEntry:
+        """Refuse every append: the log is not available."""
+        raise ActionLogWriteError(
+            "The action log is not available, the entry was not written"
+        )
+
+    def verify(self) -> VerificationResult:
+        """Nothing to verify when the log is unavailable."""
+        return VerificationResult(
+            valid=False,
+            checked_entries=0,
+            head_seq=None,
+            head_hash=None,
+        )
+
+    def head(self) -> tuple[int, str] | None:
+        """No head when the log is unavailable."""
+        return None
+
+    def close(self) -> None:
+        """Nothing to close."""
