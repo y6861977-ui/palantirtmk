@@ -1,0 +1,27 @@
+# palantirtmk: starting configuration for a customer server.
+# The installer copies this file to /opt/palantirtmk/config/config.yml on the
+# system disk. Cameras are added in the web interface (setup wizard); when a
+# camera is added, its streams are written back into this file.
+
+# Object detection models for CPU are already inside the image.
+mqtt:
+  enabled: false
+
+# The server has no internet: never check for a new version.
+telemetry:
+  version_check: false
+
+# Without this, the browser asks Google's STUN server for WebRTC. The server
+# is used on the local network only, so no STUN is needed.
+go2rtc:
+  webrtc:
+    ice_servers: []
+
+# Continuous recording; adjust retention days per customer.
+record:
+  enabled: true
+  continuous:
+    days: 14
+
+# No cameras yet: the setup wizard in the web interface creates them.
+cameras: {}

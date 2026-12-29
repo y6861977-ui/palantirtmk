@@ -1,0 +1,38 @@
+# Reference compose file for a palantirtmk customer server.
+# Managed by the offline installer; do not edit paths here by hand,
+# use the ptmk commands or the installer from the USB kit.
+#
+# Rules for this file:
+#   - image is pinned by the installer to an exact version, never "latest"
+#   - restart: unless-stopped brings the system back after a power loss
+#   - port 5000 is intentionally NOT published: it has no password
+#   - only the needed ports are published: 8971 (web, TLS) and 8555 (WebRTC)
+#   - 8554 (RTSP re-stream) stays closed unless a customer explicitly needs it
+
+name: palantirtmk
+
+services:
+  palantirtmk:
+    container_name: palantirtmk
+    image: ${PTMK_IMAGE:?PTMK_IMAGE is set by the installer from the kit version}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    shm_size: ${PTMK_SHM_SIZE:-512m}
+    environment:
+      TZ: Asia/Ashgabat
+    volumes:
+      # config and the database live on the system disk
+      - /opt/palantirtmk/config:/config
+      # recordings live on the separate archive disk, mounted by the
+      # ptmk-archive guard; if the disk is missing the container is not
+      # started at all, so recordings can never fall back to the system disk
+      - /mnt/ptmk-archive/recordings:/media/frigate
+      - type: tmpfs
+        target: /tmp/cache
+        tmpfs:
+          size: ${PTMK_CACHE_SIZE:-2g}
+    ports:
+      - "8971:8971" # web interface, HTTPS with a self-signed certificate
+      - "8555:8555/tcp" # WebRTC
+      - "8555:8555/udp" # WebRTC
+    # healthcheck is inherited from the image (300s start period)

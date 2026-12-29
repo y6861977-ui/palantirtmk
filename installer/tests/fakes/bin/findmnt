@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Fake `findmnt` for installer tests. $FAKE_STATE/mounts lists mounted targets.
+set -u
+state="${FAKE_STATE:?}"
+args="$*"
+
+is_mounted() {
+  local t="$1"
+  [ -f "$state/mounts" ] && grep -qx "$t" "$state/mounts"
+}
+
+if grep -q -- "--target" <<<"$args"; then
+  t="${!#}"
+  if is_mounted "$t"; then
+    echo "/dev/sdb $t ext4 rw,noatime"
+    exit 0
+  fi
+  exit 1
+fi
+
+if grep -q -- "-o SOURCE" <<<"$args"; then
+  # findmnt -n -o SOURCE /  -> system disk partition
+  awk '$3 == "system" { print "/dev/" $1 "1"; exit }' "$state/disks"
+  exit 0
+fi
+
+# findmnt <dir>
+t="${!#}"
+if is_mounted "$t"; then
+  echo "TARGET SOURCE FSTYPE OPTIONS"
+  echo "$t /dev/sdb ext4 rw,noatime"
+  exit 0
+fi
+exit 1

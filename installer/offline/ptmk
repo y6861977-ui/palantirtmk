@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# palantirtmk server command. Installed as /usr/local/bin/ptmk by the
+# installer; forwards to the scripts kept in the system directory.
+set -euo pipefail
+
+PTMK_ROOT="${PTMK_ROOT:-/opt/palantirtmk}"
+
+if [ -f "$PTMK_ROOT/scripts/install.sh" ]; then
+  exec bash "$PTMK_ROOT/scripts/install.sh" "$@"
+fi
+
+echo "Система palantirtmk не установлена. Запустите установщик с USB-накопителя:" >&2
+echo "  sudo ./install.sh" >&2
+exit 1

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Fake `mount`/`umount`/`blkid`/`mkfs.ext4`/`wipefs` for installer tests.
+set -u
+state="${FAKE_STATE:?}"
+
+cmd="$(basename "$0")"
+case "$cmd" in
+  _disktool) cmd="${PTMK_FAKE_CMD:-}" ;;
+esac
+
+case "$cmd" in
+  mount)
+    t="${!#}"
+    mkdir -p "$t"
+    grep -qx "$t" "$state/mounts" 2>/dev/null || echo "$t" >> "$state/mounts"
+    ;;
+  umount)
+    t="${!#}"; t="${t#/dev/}"
+    if [ -f "$state/mounts" ]; then
+      grep -vx "$t" "$state/mounts" > "$state/mounts.new" || true
+      mv "$state/mounts.new" "$state/mounts"
+    fi
+    ;;
+  blkid)
+    dev="${!#}"
+    n="${dev#/dev/}"
+    uuid=$(awk -v n="$n" '$1 == n { print $1 }' "$state/disks" | md5sum | cut -c1-8)
+    echo "UUID=1111-2222-3333-${uuid:-deadbeef}"
+    ;;
+  mkfs.ext4)
+    dev=""
+    for a in "$@"; do case "$a" in /dev/*) dev="$a" ;; esac; done
+    n="${dev#/dev/}"
+    awk -v n="$n" '{ if ($1 == n) $3 = "ext4"; print }' "$state/disks" > "$state/disks.new"
+    mv "$state/disks.new" "$state/disks"
+    ;;
+  wipefs)
+    : # nothing to clean in a virtual disk
+    ;;
+esac
+exit 0

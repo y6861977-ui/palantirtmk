@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PTMK_FAKE_CMD=mount
+exec "$d/_disktool" "$@"

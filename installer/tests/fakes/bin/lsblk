@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Fake `lsblk` for installer tests. Reads the virtual disk table from
+# $FAKE_STATE/disks. Each line:  name size state
+# state is one of: system, blank, ext4, partitioned, otherfs.
+set -u
+state="${FAKE_STATE:?}"
+disks="$state/disks"
+
+disk_line() { # $1 = device path like /dev/sdb or sdb
+  local n="${1#/dev/}"; n="${n%[0-9]*}"
+  awk -v n="$n" '$1 == n { print; exit }' "$disks"
+}
+
+size_bytes() {
+  local s="$1"
+  case "$s" in
+    *G) echo $(( ${s%G} * 1024 * 1024 * 1024 )) ;;
+    *M) echo $(( ${s%M} * 1024 * 1024 )) ;;
+    *T) echo $(( ${s%T} * 1024 * 1024 * 1024 * 1024 )) ;;
+    *) echo "$s" ;;
+  esac
+}
+
+if grep -q -- "-d -p" <<<"$*"; then
+  echo "NAME MODEL SIZE TYPE"
+  while read -r name size st; do
+    echo "/dev/$name FAKEDISK $size disk"
+  done < "$disks"
+  exit 0
+fi
+
+dev=""
+cols=""
+bytes=0
+pretty=0
+i=1
+while [ "$i" -le "$#" ]; do
+  a="${!i}"
+  case "$a" in
+    /dev/*) dev="$a" ;;
+    -b) bytes=1 ;;
+    -d|-p|-n) ;;
+    -o) i=$((i+1)); eval "cols=\"\${$i}\"" ;;
+    *) cols="$a" ;;
+  esac
+  i=$((i+1))
+done
+[ -z "$dev" ] && exit 0
+case "$cols" in
+  NAME,SIZE,FSTYPE,LABEL,MOUNTPOINT) pretty=1 ;;
+esac
+line=$(disk_line "$dev") || exit 0
+[ -z "$line" ] && exit 0
+read -r name size st <<<"$line"
+
+if [ "$pretty" -eq 1 ]; then
+  echo "NAME SIZE FSTYPE LABEL MOUNTPOINT"
+  case "$st" in
+    partitioned)
+      echo "$name ${size%,*} part ext4 OLDLABEL"
+      ;;
+    system)
+      echo "$name 1 part ext4"
+      echo "${name}1 $(( $(size_bytes "$size") / 2 )) part ext4 ROOT"
+      ;;
+    *)
+      echo "$name $size $([ "$st" = ext4 ] && echo ext4)"
+      ;;
+  esac
+  exit 0
+fi
+
+case "$cols" in
+  PKNAME)
+    awk '$3 == "system" { print $1; exit }' "$disks"
+    ;;
+  NAME)
+    echo "$name"
+    ;;
+  TYPE)
+    echo disk
+    [ "$st" = partitioned ] && echo part
+    ;;
+  FSTYPE)
+    [ "$st" = ext4 ] && echo ext4
+    [ "$st" = otherfs ] && echo xfs
+    ;;
+  SIZE)
+    if [ "$bytes" -eq 1 ]; then size_bytes "$size"; else echo "$size"; fi
+    ;;
+esac
+exit 0
