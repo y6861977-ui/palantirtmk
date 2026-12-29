@@ -77,6 +77,8 @@ case "$sub" in
     echo "compose $cmd" >> "$state/compose.log"
     case "$cmd" in
       up)
+        # a broken image refuses to start; used by the rollback drill
+        [ -f "$state/compose-up-fail" ] && exit 1
         touch "$state/container"
         img=$(awk -F= '/^PTMK_IMAGE=/{print $2}' "$envfile" 2>/dev/null)
         [ -n "$img" ] && echo "$img" > "$state/container-image"

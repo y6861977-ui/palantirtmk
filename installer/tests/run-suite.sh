@@ -191,8 +191,38 @@ t_noavx() {
   check "$t" "avx required" grep -q "без набора команд AVX" "$WORK/out-noavx.log"
 }
 
+# Drill: update to a broken image that will not start, then roll back and
+# prove that .env, the running image, the settings and the recordings are
+# the old ones again.
+t_rollback_broken_image() {
+  reset_state "sdb 4000G blank"
+  printf '/dev/sdb\nСТЕРЕТЬ\n4\n' | run_install "$KIT1" > /dev/null 2>&1
+  echo "customer setting" >> "$PTMK_ROOT/config/config.yml"
+  echo "precious recording" > "$PTMK_ARCHIVE/recordings/sentinel"
+  touch "$PTMK_ROOT/config/frigate.db"
+  echo "palantirtmk:0.2.0" > "$FAKE_STATE/kit-image"
+
+  # the new image is broken: the system does not come up after the update
+  touch "$FAKE_STATE/compose-up-fail"
+  run_install "$KIT2" < /dev/null > "$WORK/out-broken-update.log" 2>&1
+  local t=t_rollback_broken_image
+  check "$t" "update with broken image fails" sh -c "! grep -q 'Обновление готово' '$WORK/out-broken-update.log'"
+  check "$t" "backup of old image kept" test -f "$FAKE_STATE/images/palantirtmk#0.1.0"
+
+  # operator rolls back
+  rm -f "$FAKE_STATE/compose-up-fail"
+  run_install "$PTMK_ROOT" rollback <<<'ДА' > "$WORK/out-rollback2.log" 2>&1
+  check "$t" "rollback succeeds" grep -q "Откат готово" "$WORK/out-rollback2.log"
+  check "$t" ".env points at old image" grep -q "^PTMK_IMAGE=palantirtmk:0.1.0" "$PTMK_ROOT/compose/.env"
+  check "$t" "state records old image" grep -q "^INSTALLED_IMAGE=palantirtmk:0.1.0" "$PTMK_ROOT/state.env"
+  check "$t" "running image is the old one" grep -qx "palantirtmk:0.1.0" "$FAKE_STATE/container-image"
+  check "$t" "settings restored" grep -q "customer setting" "$PTMK_ROOT/config/config.yml"
+  check "$t" "recordings intact" grep -q "precious recording" "$PTMK_ARCHIVE/recordings/sentinel"
+  check "$t" "container running again" test -f "$FAKE_STATE/container"
+}
+
 # ---------------------------------------------------------------------------
-TESTS="t_happy_install t_wrong_checksum t_small_disk t_missing_disk t_busy_port t_second_run_update t_interrupted_run t_guard_blocks_missing_disk t_support_info t_noavx"
+TESTS="t_happy_install t_wrong_checksum t_small_disk t_missing_disk t_busy_port t_second_run_update t_interrupted_run t_guard_blocks_missing_disk t_support_info t_rollback_broken_image"
 [ -n "${ONLY:-}" ] && TESTS="$ONLY"
 
 for tst in $TESTS; do

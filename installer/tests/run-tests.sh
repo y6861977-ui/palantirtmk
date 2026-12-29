@@ -18,7 +18,7 @@ export MSYS2_ARG_CONV_EXCL='*' MSYS_NO_PATHCONV=1
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALLER="$(cd "$HERE/.." && pwd)"
-HOST_WORK="$HERE/.work"
+HOST_WORK="${PTMK_TEST_WORK:-$HERE/.work}"
 FAKES="$HERE/fakes"
 
 rm -rf "$HOST_WORK"
@@ -51,7 +51,7 @@ step "building fake kits"
 bash "$HERE/make-kit.sh" "$HOST_WORK/kits/v1" 0.1.0 "$INSTALLER" "$FAKES"
 bash "$HERE/make-kit.sh" "$HOST_WORK/kits/v2" 0.2.0 "$INSTALLER" "$FAKES"
 
-DEFAULT_TESTS="t_happy_install t_wrong_checksum t_small_disk t_missing_disk t_busy_port t_second_run_update t_interrupted_run t_guard_blocks_missing_disk t_support_info"
+DEFAULT_TESTS="t_happy_install t_wrong_checksum t_small_disk t_missing_disk t_busy_port t_second_run_update t_interrupted_run t_guard_blocks_missing_disk t_support_info t_rollback_broken_image"
 
 run_suite() { # run_suite <image> <only> [extra docker args...]
   local image="$1" only="$2"; shift 2
