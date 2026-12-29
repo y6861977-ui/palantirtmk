@@ -31,12 +31,12 @@ config_file = find_config_file()
 
 try:
     with open(config_file) as f:
-        raw_config = f.read()
-
-    if config_file.endswith((".yaml", ".yml")):
-        config: dict[str, Any] = yaml.load(raw_config)
-    elif config_file.endswith(".json"):
-        config: dict[str, Any] = json.loads(raw_config)
+        # from the file, not a string: a YAML error for a string quotes the
+        # faulty line, which can hold a password, into the container log
+        if config_file.endswith((".yaml", ".yml")):
+            config: dict[str, Any] = yaml.load(f)
+        elif config_file.endswith(".json"):
+            config: dict[str, Any] = json.load(f)
 except FileNotFoundError:
     config: dict[str, Any] = {}
 

@@ -1,4 +1,4 @@
-import { baseUrl } from "@/api/baseUrl";
+import axios from "axios";
 import { generateFixedHash, isValidId } from "./stringUtil";
 import type { LiveStreamMetadata } from "@/types/live";
 import type { StreamConfig } from "@/types/cameraWizard";
@@ -48,24 +48,12 @@ export async function detectReolinkCamera(
   password: string,
 ): Promise<"http-flv" | "rtsp" | null> {
   try {
-    const params = new URLSearchParams({
+    // in the body, since the server logs request addresses
+    const { data } = await axios.post("reolink/detect", {
       host,
       username,
       password,
     });
-
-    const response = await fetch(
-      `${baseUrl}api/reolink/detect?${params.toString()}`,
-      {
-        method: "GET",
-      },
-    );
-
-    if (!response.ok) {
-      return null;
-    }
-
-    const data = await response.json();
 
     if (data.success && data.protocol) {
       return data.protocol;

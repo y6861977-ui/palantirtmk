@@ -369,18 +369,32 @@ class TestGo2rtcStreamAccess(BaseTestHttp):
                 "expr:bar",
                 "  exec:/tmp/rev.sh",
             ):
-                resp = client.put(f"/go2rtc/streams/revshell?src={src}")
+                resp = client.put("/go2rtc/streams/revshell", json={"src": src})
                 assert resp.status_code == 400, (
                     f"Expected 400 for restricted src {src!r}; got {resp.status_code}"
                 )
                 assert resp.json().get("success") is False
+
+    def test_add_stream_does_not_take_the_source_from_the_query(self):
+        """A source can hold a password and access logs record the query."""
+        app = self._make_app(_MULTI_CAMERA_CONFIG)
+        with patch("frigate.api.camera.requests.put") as mock_put:
+            with AuthTestClient(app) as client:
+                resp = client.put(
+                    "/go2rtc/streams/legit",
+                    params={"src": "rtsp://admin:invented-pw@10.0.0.1/video"},
+                )
+        assert resp.status_code == 422
+        mock_put.assert_not_called()
 
     def test_add_stream_allows_non_restricted_source(self):
         """A normal stream URL should pass the restricted-source check and reach
         the (unavailable in tests) go2rtc proxy — so we expect 500, not 400."""
         app = self._make_app(_MULTI_CAMERA_CONFIG)
         with AuthTestClient(app) as client:
-            resp = client.put("/go2rtc/streams/legit?src=rtsp://10.0.0.1:554/video")
+            resp = client.put(
+                "/go2rtc/streams/legit", json={"src": "rtsp://10.0.0.1:554/video"}
+            )
             assert resp.status_code != 400, (
                 f"Non-restricted source should not be rejected with 400; got {resp.status_code}"
             )
@@ -395,7 +409,9 @@ class TestGo2rtcStreamAccess(BaseTestHttp):
                 "frigate.api.camera.requests.put", return_value=mock_response
             ) as mock_put:
                 with AuthTestClient(app) as client:
-                    resp = client.put("/go2rtc/streams/legit?src=exec:/tmp/something")
+                    resp = client.put(
+                        "/go2rtc/streams/legit", json={"src": "exec:/tmp/something"}
+                    )
                 assert resp.status_code == 200, (
                     f"Restricted src should be forwarded when override set; got {resp.status_code}"
                 )
@@ -411,7 +427,9 @@ class TestGo2rtcStreamAccess(BaseTestHttp):
         with patch.dict(os.environ, {"GO2RTC_ALLOW_ARBITRARY_EXEC": "true"}):
             with patch("frigate.api.camera.requests.put") as mock_put:
                 with AuthTestClient(app) as client:
-                    resp = client.put("/go2rtc/streams/legit?src=exec:/tmp/something")
+                    resp = client.put(
+                        "/go2rtc/streams/legit", json={"src": "exec:/tmp/something"}
+                    )
         # A live go2rtc would also answer 400, so assert on the forward.
         mock_put.assert_not_called()
         assert resp.status_code == 400
@@ -438,7 +456,7 @@ class TestGo2rtcStreamAccess(BaseTestHttp):
                     "ffmpeg:'front_door'",
                     "  ffmpeg:#input=-re",
                 ):
-                    resp = client.put("/go2rtc/streams/injected", params={"src": src})
+                    resp = client.put("/go2rtc/streams/injected", json={"src": src})
                     assert resp.status_code == 400, (
                         f"Expected 400 for ffmpeg src {src!r}; got {resp.status_code}"
                     )
@@ -465,7 +483,7 @@ class TestGo2rtcStreamAccess(BaseTestHttp):
                     "ffmpeg:front_door#video=h264#width=1280#height=720#audio=opus/16000",
                     "ffmpeg:http://10.0.0.1/flv?port=1935&app=bcs#video=copy",
                 ):
-                    resp = client.put("/go2rtc/streams/legit", params={"src": src})
+                    resp = client.put("/go2rtc/streams/legit", json={"src": src})
                     assert resp.status_code == 200, (
                         f"Expected 200 for ffmpeg src {src!r}; got {resp.status_code}"
                     )
@@ -483,7 +501,7 @@ class TestGo2rtcStreamAccess(BaseTestHttp):
                 with AuthTestClient(app) as client:
                     resp = client.put(
                         "/go2rtc/streams/legit",
-                        params={"src": "ffmpeg:front_door#raw=-vn"},
+                        json={"src": "ffmpeg:front_door#raw=-vn"},
                     )
                 assert resp.status_code == 200
                 mock_put.assert_called_once()

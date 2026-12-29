@@ -4,7 +4,10 @@ from pydantic import BaseModel, ConfigDict
 
 
 class FrigateBaseModel(BaseModel):
-    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+    # validation errors end up in the logs and an input can hold a password
+    model_config = ConfigDict(
+        extra="forbid", protected_namespaces=(), hide_input_in_errors=True
+    )
 
     def get_nested_object(self, path: str) -> Any:
         parts = path.split("/")

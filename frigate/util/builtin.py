@@ -22,11 +22,15 @@ import numpy as np
 from ruamel.yaml import YAML
 
 from frigate.const import (
+    REGEX_CREDENTIAL_DICT_VALUE,
     REGEX_CREDENTIAL_QUERY_KEY,
     REGEX_CREDENTIAL_QUERY_PARAM,
+    REGEX_ENCODED_CREDENTIAL_QUERY_PARAM,
+    REGEX_ENCODED_URL_USERINFO,
     REGEX_MASKED_CREDENTIAL,
     REGEX_RTSP_CAMERA_USER_PASS,
     REGEX_URL_USERINFO,
+    REGEX_WSSE_PASSWORD,
     STREAM_TYPE_MAIN,
     STREAM_TYPE_SUB,
 )
@@ -129,6 +133,19 @@ def clean_camera_user_pass(line: str) -> str:
 
     line = re.sub(REGEX_URL_USERINFO, _mask_userinfo, line)
     return re.sub(REGEX_CREDENTIAL_QUERY_PARAM, r"\1*", line)
+
+
+def clean_log_secrets(text: str) -> str:
+    """Mask camera credentials in log output.
+
+    Covers what clean_camera_user_pass does, plus the forms that only show up in
+    logs: percent-encoded URLs, dumped dicts and ONVIF request bodies.
+    """
+    text = clean_camera_user_pass(text)
+    text = re.sub(REGEX_ENCODED_URL_USERINFO, r"\1*%3A*%40", text)
+    text = re.sub(REGEX_ENCODED_CREDENTIAL_QUERY_PARAM, r"\1*", text)
+    text = re.sub(REGEX_CREDENTIAL_DICT_VALUE, r"\1'*'", text)
+    return re.sub(REGEX_WSSE_PASSWORD, r"\1*", text)
 
 
 def scope_stats_for_non_admin(

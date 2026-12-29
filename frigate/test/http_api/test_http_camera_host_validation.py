@@ -51,9 +51,9 @@ class TestReolinkDetectRequest(BaseTestHttp):
     def test_invalid_host_is_rejected_before_request(self):
         with patch("frigate.api.camera.requests.get") as get:
             with self.client() as client:
-                response = client.get(
+                response = client.post(
                     "/reolink/detect",
-                    params={
+                    json={
                         "host": "10.0.0.1:80/path",
                         "username": "admin",
                         "password": "pw",
@@ -71,9 +71,9 @@ class TestReolinkDetectRequest(BaseTestHttp):
 
         with patch("frigate.api.camera.requests.get", return_value=redirect) as get:
             with self.client() as client:
-                response = client.get(
+                response = client.post(
                     "/reolink/detect",
-                    params={
+                    json={
                         "host": "192.168.1.50:80",
                         "username": "admin",
                         "password": "pw",
