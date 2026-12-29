@@ -203,4 +203,9 @@ def create_fastapi_app(
         app.jwt_token = None
         app.user_sessions = {}
 
+    # Always-on throttle for failed logins and current-password checks.
+    app.login_throttle = auth.LoginThrottle(
+        auth.LOGIN_FAILURE_LIMIT, auth.LOGIN_FAILURE_WINDOW_S
+    )
+
     return app

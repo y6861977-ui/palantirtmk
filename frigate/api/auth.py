@@ -314,6 +314,64 @@ class FailedLoginTracker:
 failed_logins = FailedLoginTracker()
 
 
+# Throttle for failed logins, always on. Unlike the optional slowapi limit
+# (auth.failed_login_rate_limit), this counts only failed attempts and never
+# blocks a correct password, so a guest guessing from the shared shop or Docker
+# address cannot keep the admin out: once the admin sends the right password it
+# is verified and accepted even while the key is blocked. A blocked key skips
+# the expensive password hash, so repeated guessing cannot pin the CPU either.
+LOGIN_FAILURE_LIMIT = 10
+LOGIN_FAILURE_WINDOW_S = 60
+# Cap the number of tracked keys so a flood of distinct addresses or names
+# cannot grow memory without bound; past this a new key is not tracked (the
+# attempt still returns the normal failure), mirroring MAX_OPEN_BURSTS above.
+MAX_THROTTLE_KEYS = 4096
+
+
+class LoginThrottle:
+    """Sliding-window count of failed logins per (address, username) key."""
+
+    def __init__(self, limit: int, window_s: int) -> None:
+        self._lock = threading.Lock()
+        self._limit = limit
+        self._window_s = window_s
+        self._fails: dict[str, list[float]] = {}
+
+    def _prune(self, key: str, now: float) -> list[float]:
+        cutoff = now - self._window_s
+        kept = [t for t in self._fails.get(key, []) if t > cutoff]
+        if kept:
+            self._fails[key] = kept
+        else:
+            self._fails.pop(key, None)
+        return kept
+
+    def is_blocked(self, key: str, now: float) -> bool:
+        with self._lock:
+            return len(self._prune(key, now)) >= self._limit
+
+    def record_failure(self, key: str, now: float) -> None:
+        with self._lock:
+            kept = self._prune(key, now)
+            if key not in self._fails and len(self._fails) >= MAX_THROTTLE_KEYS:
+                return
+            kept.append(now)
+            self._fails[key] = kept
+
+    def clear(self, key: str) -> None:
+        with self._lock:
+            self._fails.pop(key, None)
+
+
+# The throttle lives on the app (set in create_fastapi_app) so every request
+# shares one instance and each test gets a fresh one.
+TOO_MANY_ATTEMPTS_MESSAGE = "Too many failed attempts. Try again later."
+
+
+def _throttle_key(remote_addr: str, username: str) -> str:
+    return f"{remote_addr}|{username[:MAX_NOTICE_USERNAME]}"
+
+
 def get_remote_addr(request: Request):
     # fall back to the direct TCP peer when no proxy chain is present
     direct_addr = request.client.host if request.client else None
@@ -453,11 +511,81 @@ def verify_password(password, password_hash):
     return secrets.compare_digest(password_hash, compare_hash)
 
 
-def validate_password_strength(password: str) -> tuple[bool, str | None]:
-    """
-    Validate password strength.
+MIN_PASSWORD_LENGTH = 12
 
-    Returns a tuple of (is_valid, error_message).
+# Names that must not appear inside a password. The product name is always
+# rejected; the account's own username is added per call.
+FORBIDDEN_PASSWORD_WORDS = ("frigate",)
+
+# A small offline list of weak passwords to refuse even when they meet the
+# length rule. Kept short on purpose: the length rule and the trivial-pattern
+# check below already remove most weak choices, and NIST advises screening
+# against a list of known-bad values rather than imposing composition rules
+# (https://pages.nist.gov/800-63-3/sp800-63b.html). All entries are lowercase.
+COMMON_PASSWORDS = frozenset(
+    {
+        "password",
+        "password1",
+        "password12",
+        "password123",
+        "password1234",
+        "passwordpassword",
+        "passw0rd",
+        "passw0rd123",
+        "administrator",
+        "admin123456",
+        "adminadmin",
+        "letmein12345",
+        "iloveyou1234",
+        "welcome12345",
+        "welcome123456",
+        "changeme1234",
+        "changemenow",
+        "qwertyuiop12",
+        "qwerty123456",
+        "1qaz2wsx3edc",
+        "zaq12wsxcde3",
+        "123456789012",
+        "1234567890123",
+        "0123456789012",
+        "111111111111",
+        "000000000000",
+        "monkey123456",
+        "football12345",
+        "baseball12345",
+        "dragon123456",
+        "superman1234",
+        "trustno1trust",
+        "whatever12345",
+        "sunshine12345",
+        "princess12345",
+        "camera123456",
+        "security12345",
+        "frigatefrigate",
+    }
+)
+
+
+def _is_trivial_password(password: str) -> bool:
+    """Reject a single repeated character or a straight run of characters."""
+    if len(set(password)) == 1:
+        return True
+
+    codes = [ord(c) for c in password]
+    ascending = all(b - a == 1 for a, b in zip(codes, codes[1:]))
+    descending = all(a - b == 1 for a, b in zip(codes, codes[1:]))
+    return ascending or descending
+
+
+def validate_password_strength(
+    password: str, username: str | None = None
+) -> tuple[bool, str | None]:
+    """
+    Validate password strength at the time a password is set.
+
+    Returns a tuple of (is_valid, error_message). The check runs only when a
+    password is created or changed, so passwords set before these rules were
+    added keep working for login.
 
     Longer passwords are harder to crack than shorter complex ones.
     https://pages.nist.gov/800-63-3/sp800-63b.html
@@ -465,8 +593,26 @@ def validate_password_strength(password: str) -> tuple[bool, str | None]:
     if not password:
         return False, "Password cannot be empty"
 
-    if len(password) < 12:
-        return False, "Password must be at least 12 characters long"
+    if len(password) < MIN_PASSWORD_LENGTH:
+        return (
+            False,
+            f"Password must be at least {MIN_PASSWORD_LENGTH} characters long",
+        )
+
+    lowered = password.lower()
+
+    if lowered in COMMON_PASSWORDS:
+        return False, "Password is too common; choose a less predictable password"
+
+    if _is_trivial_password(password):
+        return False, "Password is too simple; choose a less predictable password"
+
+    for word in FORBIDDEN_PASSWORD_WORDS:
+        if word in lowered:
+            return False, "Password must not contain the product name"
+
+    if username and len(username) >= 3 and username.lower() in lowered:
+        return False, "Password must not contain the username"
 
     return True, None
 
@@ -990,6 +1136,20 @@ def login(request: Request, body: AppPostLoginBody):
     password = body.password
 
     remote_addr = get_remote_addr(request)
+    throttle_key = _throttle_key(remote_addr, user)
+
+    def failed_login_response() -> JSONResponse:
+        # The password is always verified first (see below), so a correct
+        # password is never turned away: a guest guessing from the shared shop
+        # or Docker address cannot lock the admin out. Once a key is over the
+        # failure limit its wrong attempts get 429 instead of 401, which drives
+        # the login page's existing rate-limit message; the key still clears the
+        # moment the right password arrives.
+        if request.app.login_throttle.is_blocked(throttle_key, time.time()):
+            return JSONResponse(
+                content={"message": TOO_MANY_ATTEMPTS_MESSAGE}, status_code=429
+            )
+        return JSONResponse(content={"message": "Login failed"}, status_code=401)
 
     try:
         db_user: User = User.get_by_id(user)
@@ -1000,7 +1160,8 @@ def login(request: Request, body: AppPostLoginBody):
         )
         logger.warning(f"Login failed for unknown user '{user}' from {remote_addr}")
         failed_logins.record(user, time.time())
-        return JSONResponse(content={"message": "Login failed"}, status_code=401)
+        request.app.login_throttle.record_failure(throttle_key, time.time())
+        return failed_login_response()
 
     password_hash = db_user.password_hash
     if verify_password(password, password_hash):
@@ -1012,8 +1173,12 @@ def login(request: Request, body: AppPostLoginBody):
                 role,
             )
             failed_logins.record(user, time.time(), known=True)
-            return JSONResponse(content={"message": "Login failed"}, status_code=401)
+            request.app.login_throttle.record_failure(throttle_key, time.time())
+            return failed_login_response()
 
+        # a correct password clears the key, so a legitimate login is never
+        # delayed by someone else's failed guesses from the same address
+        request.app.login_throttle.clear(throttle_key)
         expiration = int(time.time()) + JWT_SESSION_LENGTH
         encoded_jwt = create_encoded_jwt(user, role, expiration, request.app.jwt_token)
         response = Response("", 200)
@@ -1035,7 +1200,8 @@ def login(request: Request, body: AppPostLoginBody):
         f"Login failed for user '{user}' (invalid password) from {remote_addr}"
     )
     failed_logins.record(user, time.time(), known=True)
-    return JSONResponse(content={"message": "Login failed"}, status_code=401)
+    request.app.login_throttle.record_failure(throttle_key, time.time())
+    return failed_login_response()
 
 
 @router.get(
@@ -1074,7 +1240,7 @@ def create_user(
         )
 
     # Validate password strength
-    is_valid, error_message = validate_password_strength(body.password)
+    is_valid, error_message = validate_password_strength(body.password, body.username)
     if not is_valid:
         return JSONResponse(
             content={"message": error_message},
@@ -1153,19 +1319,33 @@ async def update_password(
     # Require old_password when non-admin user is changing any password
     # Admin users changing passwords do NOT need to provide the current password
     if current_role != "admin":
+        # throttle the current-password check the same way as login, so this
+        # route cannot be used to brute-force a password (GHSA-74fj-g666-3rv9).
+        # the password is verified first, so a correct current password is
+        # always accepted and the key clears.
+        pw_throttle_key = _throttle_key(get_remote_addr(request), username)
+
         if not body.old_password:
             return JSONResponse(
                 content={"message": "Current password is required"},
                 status_code=400,
             )
-        if not verify_password(body.old_password, user.password_hash):
+        if verify_password(body.old_password, user.password_hash):
+            request.app.login_throttle.clear(pw_throttle_key)
+        else:
+            request.app.login_throttle.record_failure(pw_throttle_key, time.time())
+            if request.app.login_throttle.is_blocked(pw_throttle_key, time.time()):
+                return JSONResponse(
+                    content={"message": TOO_MANY_ATTEMPTS_MESSAGE},
+                    status_code=429,
+                )
             return JSONResponse(
                 content={"message": "Current password is incorrect"},
                 status_code=401,
             )
 
     # Validate new password strength
-    is_valid, error_message = validate_password_strength(body.password)
+    is_valid, error_message = validate_password_strength(body.password, username)
     if not is_valid:
         return JSONResponse(
             content={"message": error_message},
