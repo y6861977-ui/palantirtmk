@@ -347,6 +347,8 @@ def update_yaml_file_bulk(file_path: str, updates: dict[str, Any]):
         )
         return
 
+    changed = False
+
     # Apply all updates
     for key_path_str, new_value in updates.items():
         key_path = split_config_key_path(key_path_str)
@@ -357,7 +359,17 @@ def update_yaml_file_bulk(file_path: str, updates: dict[str, Any]):
                 key_path.pop(i - 1)
             except ValueError:
                 pass
+
+        # nothing to clear, and update_yaml would create the missing parents
+        if new_value == "" and not _yaml_path_exists(data, key_path):
+            continue
+
         data = update_yaml(data, key_path, new_value)
+        changed = True
+
+    # dumping reformats the file, so leave it alone when nothing was applied
+    if not changed:
+        return
 
     try:
         with open(file_path, "w") as f:
@@ -383,6 +395,24 @@ def clear_orphaned_comments(collection, parent, parent_key) -> None:
     collection.ca.comment = None
     if parent is not None and hasattr(parent, "ca"):
         parent.ca.items.pop(parent_key, None)
+
+
+def _yaml_path_exists(data, key_path) -> bool:
+    """Whether every segment of an update_yaml key path is in the document."""
+    node = data
+    for key in key_path:
+        if isinstance(key, tuple):
+            if not isinstance(node, dict) or key[0] not in node:
+                return False
+            sequence = node[key[0]]
+            if not isinstance(sequence, list) or len(sequence) <= key[1]:
+                return False
+            node = sequence[key[1]]
+        else:
+            if not isinstance(node, dict) or key not in node:
+                return False
+            node = node[key]
+    return True
 
 
 def update_yaml(data, key_path, new_value):
