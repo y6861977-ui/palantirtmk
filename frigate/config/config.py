@@ -74,7 +74,6 @@ from .classification import (
     SemanticSearchModelEnum,
 )
 from .database import DatabaseConfig
-from .installation import InstallationConfig
 from .logger import LoggerConfig
 from .mqtt import MqttConfig
 from .network import NetworkingConfig
@@ -569,11 +568,6 @@ class FrigateConfig(FrigateBaseModel):
         title="Authentication",
         description="Authentication and session-related settings including cookie and rate limit options.",
     )
-    installation: InstallationConfig = Field(
-        default_factory=InstallationConfig,
-        title="Installation",
-        description="Properties of this installation, such as whether it runs on an ordinary PC.",
-    )
     database: DatabaseConfig = Field(
         default_factory=DatabaseConfig,
         title="Database",
@@ -1033,6 +1027,26 @@ class FrigateConfig(FrigateBaseModel):
             DEFAULT_SCENE,
         )
         return default
+
+    @model_validator(mode="before")
+    @classmethod
+    def ignore_removed_installation_section(cls, data: Any) -> Any:
+        """Ignore a leftover top-level 'installation' section.
+
+        The installation owner role was removed, including the
+        'installation.ordinary_pc' property that only existed to describe it.
+        Configs written for the role-bearing build must still start, so the
+        leftover section is dropped with a warning instead of failing
+        validation on the forbidden extra key.
+        """
+        if isinstance(data, dict) and "installation" in data:
+            logger.warning(
+                "The 'installation' config section no longer exists and is ignored; remove it from your config"
+            )
+            data = dict(data)
+            data.pop("installation")
+
+        return data
 
     @model_validator(mode="after")
     def post_validation(self, info: ValidationInfo) -> Self:

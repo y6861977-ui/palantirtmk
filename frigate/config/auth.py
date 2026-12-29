@@ -60,7 +60,7 @@ class AuthConfig(FrigateBaseModel):
     roles: dict[str, list[str]] = Field(
         default_factory=dict,
         title="Role mappings",
-        description="Map custom roles to camera lists. An empty list grants access to all cameras for the role. Built-in roles (admin, site_owner, viewer) always have access to all cameras.",
+        description="Map roles to camera lists. An empty list grants access to all cameras for the role.",
     )
     admin_first_time_login: bool | None = Field(
         default=False,
@@ -89,13 +89,8 @@ class AuthConfig(FrigateBaseModel):
                 )
 
         # Proxy role headers match role names case-insensitively, so reserved
-        # names are reserved in every casing and names must differ beyond
-        # case. "site_owner" is the built-in installation owner role; a config
-        # that already uses that name for a custom role must rename it before
-        # upgrading.
-        used_reserved = sorted(
-            r for r in v if r.lower() in ("admin", "site_owner", "viewer", "none")
-        )
+        # names are reserved in every casing and names must differ beyond case
+        used_reserved = sorted(r for r in v if r.lower() in ("admin", "viewer", "none"))
         if used_reserved:
             raise ValueError(
                 f"Reserved role name(s) {', '.join(used_reserved)} cannot be used as custom roles."
@@ -115,13 +110,8 @@ class AuthConfig(FrigateBaseModel):
 
     @model_validator(mode="after")
     def ensure_default_roles(self):
-        # Ensure built-in roles are never overridden. An empty camera list
-        # grants access to all cameras. The installation owner role is stored
-        # under the internal name "site_owner" so existing installations that
-        # happen to use "owner" as a custom role are unaffected and need no
-        # migration.
+        # Ensure admin and viewer are never overridden
         self.roles["admin"] = []
-        self.roles["site_owner"] = []
         self.roles["viewer"] = []
 
         return self
