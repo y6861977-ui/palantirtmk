@@ -1,0 +1,134 @@
+{
+  "documentTitle": "Eksport - Frigate",
+  "search": "Gözleg",
+  "noExports": "Eksport tapylmady",
+  "headings": {
+    "cases": "Bukjalar",
+    "uncategorizedExports": "Bukja salynmadyk eksportlar"
+  },
+  "deleteExport": {
+    "label": "Eksporty pozmak",
+    "desc": "Eksporty pozmak isleýärsiňizmi: {{exportName}}?"
+  },
+  "editExport": {
+    "title": "Eksportyň adyny üýtgetmek",
+    "desc": "Bu eksporta täze at giriziň.",
+    "saveExport": "Eksporty ýatda saklamak"
+  },
+  "tooltip": {
+    "shareExport": "Eksporty paýlaşmak",
+    "downloadVideo": "Wideony ýükläp almak",
+    "editName": "Ady üýtgetmek",
+    "deleteExport": "Eksporty pozmak",
+    "assignToCase": "Bukja goşmak",
+    "removeFromCase": "Bukjadan aýyrmak",
+    "caseOptions": "Bukjanyň hereketleri",
+    "shareCase": "Bukjany paýlaşmak",
+    "downloadCase": "Bukjany ýükläp almak",
+    "editCase": "Bukjany üýtgetmek",
+    "deleteCase": "Bukjany pozmak"
+  },
+  "toolbar": {
+    "newCase": "Täze bukja",
+    "addExport": "Eksport goşmak",
+    "editCase": "Bukjany üýtgetmek",
+    "deleteCase": "Bukjany pozmak"
+  },
+  "toast": {
+    "error": {
+      "renameExportFailed": "Eksportyň adyny üýtgedip bolmady: {{errorMessage}}",
+      "assignCaseFailed": "Bukjany çalşyp bolmady: {{errorMessage}}",
+      "caseSaveFailed": "Bukjany ýatda saklap bolmady: {{errorMessage}}",
+      "caseDeleteFailed": "Bukjany pozup bolmady: {{errorMessage}}"
+    }
+  },
+  "deleteCase": {
+    "label": "Bukjany pozmak",
+    "desc": "Bukjany pozmak isleýärsiňizmi: {{caseName}}?",
+    "descKeepExports": "Eksportlar pozulmaýar, olar bukja salynmadyk eksportlaryň arasynda galar.",
+    "descDeleteExports": "Bu bukjadaky ähli eksportlar hemişelik pozular.",
+    "deleteExports": "Eksportlary hem pozmak"
+  },
+  "caseDialog": {
+    "title": "Bukja goşmak",
+    "description": "Bar bolan bukjany saýlaň ýa-da täzesini dörediň.",
+    "selectLabel": "Bukja",
+    "newCaseOption": "Täze bukja döretmek",
+    "nameLabel": "Bukjanyň ady",
+    "descriptionLabel": "Beýan"
+  },
+  "caseCard": {
+    "emptyCase": "Heniz eksport ýok"
+  },
+  "jobCard": {
+    "defaultName": "Eksport: {{camera}}",
+    "queued": "Nobatda",
+    "running": "Işleýär",
+    "preparing": "Taýýarlanýar",
+    "copying": "Göçürilýär",
+    "encoding": "Kodlanýar",
+    "encodingRetry": "Kodlanýar (gaýtadan)",
+    "merging": "Birleşdirilýär",
+    "finalizing": "Tamamlanýar"
+  },
+  "caseView": {
+    "noDescription": "Beýany ýok",
+    "createdAt": "Döredilen wagty: {{value}}",
+    "exportCount_one": "1 eksport",
+    "exportCount_other": "{{count}} eksport",
+    "cameraCount_one": "1 kamera",
+    "cameraCount_other": "{{count}} kamera",
+    "showMore": "Köpräk görkezmek",
+    "showLess": "Azaltmak",
+    "emptyTitle": "Bu bukja boş",
+    "emptyDescription": "Bukjany doldurmak üçin bar bolan eksportlary goşuň.",
+    "emptyDescriptionNoExports": "Goşar ýaly bukja salynmadyk eksport heniz ýok."
+  },
+  "caseEditor": {
+    "createTitle": "Bukja döretmek",
+    "editTitle": "Bukjany üýtgetmek",
+    "namePlaceholder": "Bukjanyň ady",
+    "descriptionPlaceholder": "Bukja barada bellik ýa-da düşündiriş ýazyň"
+  },
+  "addExportDialog": {
+    "title": "Bukja eksport goşmak: {{caseName}}",
+    "searchPlaceholder": "Bukja salynmadyk eksportlary gözläň",
+    "empty": "Gözlege gabat gelýän, bukja salynmadyk eksport ýok.",
+    "addButton_one": "1 eksport goşmak",
+    "addButton_other": "{{count}} eksport goşmak",
+    "adding": "Goşulýar…"
+  },
+  "selected_one": "{{count}} saýlandy",
+  "selected_other": "{{count}} saýlandy",
+  "bulkActions": {
+    "addToCase": "Bukja goşmak",
+    "moveToCase": "Başga bukja geçirmek",
+    "removeFromCase": "Bukjadan aýyrmak",
+    "delete": "Pozmak",
+    "deleteNow": "Häzir pozmak"
+  },
+  "bulkDelete": {
+    "title": "Eksportlary pozmak",
+    "desc_one": "{{count}} eksporty pozmak isleýärsiňizmi?",
+    "desc_other": "{{count}} eksporty pozmak isleýärsiňizmi?"
+  },
+  "bulkRemoveFromCase": {
+    "title": "Bukjadan aýyrmak",
+    "desc_one": "{{count}} eksporty bu bukjadan aýyrmak isleýärsiňizmi?",
+    "desc_other": "{{count}} eksporty bu bukjadan aýyrmak isleýärsiňizmi?",
+    "descKeepExports": "Eksportlar bukja salynmadyklaryň arasyna geçer.",
+    "descDeleteExports": "Eksportlar hemişelik pozular.",
+    "deleteExports": "Aýyrmagyň ýerine eksportlary pozmak"
+  },
+  "bulkToast": {
+    "success": {
+      "delete": "Eksportlar pozuldy",
+      "reassign": "Bukja çalşyldy",
+      "remove": "Eksportlar bukjadan aýryldy"
+    },
+    "error": {
+      "deleteFailed": "Eksportlary pozup bolmady: {{errorMessage}}",
+      "reassignFailed": "Bukjany çalşyp bolmady: {{errorMessage}}"
+    }
+  }
+}

@@ -1,0 +1,90 @@
+{
+  "group": {
+    "label": "Kamera toparlary",
+    "add": "Kamera toparyny goşmak",
+    "showAll": "Ähli kamera toparlaryny görkezmek",
+    "showLess": "Azaltmak",
+    "edit": "Kamera toparyny üýtgetmek",
+    "editGroups": "Kamera toparlaryny üýtgetmek",
+    "delete": {
+      "label": "Kamera toparyny pozmak",
+      "confirm": {
+        "title": "Pozmagy tassyklaň",
+        "desc": "<em>{{name}}</em> atly kamera toparyny pozmak isleýärsiňizmi?"
+      }
+    },
+    "name": {
+      "label": "Ady",
+      "placeholder": "Ady giriziň…",
+      "errorMessage": {
+        "mustLeastCharacters": "Kamera toparynyň ady azyndan 2 harpdan ybarat bolmaly.",
+        "exists": "Beýle atly kamera topary eýýäm bar.",
+        "nameMustNotPeriod": "Kamera toparynyň adynda nokat bolmaly däl.",
+        "invalid": "Kamera toparynyň ady nädogry."
+      }
+    },
+    "cameras": {
+      "label": "Kameralar",
+      "desc": "Bu topar üçin kameralary saýlaň."
+    },
+    "icon": "Nyşan",
+    "success": "Kamera topary ({{name}}) ýatda saklandy.",
+    "camera": {
+      "birdseye": "Birdseye",
+      "setting": {
+        "label": "Kameranyň ýaýlym sazlamalary",
+        "title": "Ýaýlym sazlamalary: {{cameraName}}",
+        "desc": "Bu kamera toparynyň sahypasy üçin göni ýaýlymyň sazlamalaryny üýtgediň. <em>Bu sazlamalar diňe şu enjama we şu brauzere degişli.</em>",
+        "audioIsAvailable": "Bu akymda ses bar",
+        "audioIsUnavailable": "Bu akymda ses ýok",
+        "audio": {
+          "tips": {
+            "title": "Ses kameradan gelmeli we bu akym üçin go2rtc-de sazlanan bolmaly."
+          }
+        },
+        "stream": "Akym",
+        "placeholder": "Akym saýlaň",
+        "streamMethod": {
+          "label": "Ýaýlymyň usuly",
+          "placeholder": "Ýaýlymyň usulyny saýlaň",
+          "method": {
+            "noStreaming": {
+              "label": "Ýaýlymsyz",
+              "desc": "Kameranyň suraty minutda diňe bir gezek täzelenýär, göni ýaýlym görkezilmeýär."
+            },
+            "smartStreaming": {
+              "label": "Akylly ýaýlym (maslahat berilýär)",
+              "desc": "Kadrda hiç zat bolmasa, surat minutda bir gezek täzelenýär. Bu internet akymyny we enjamyň güýjüni tygşytlaýar. Hereket ýüze çykan badyna göni ýaýlym açylýar."
+            },
+            "continuousStreaming": {
+              "label": "Üznüksiz ýaýlym",
+              "desc": {
+                "title": "Kamera ekranda görünýän wagty, kadrda hiç zat bolmasa-da, hemişe göni ýaýlym görkezilýär.",
+                "warning": "Üznüksiz ýaýlym tory köp ýükleýär we ulgamy haýalladyp biler. Seresaplylyk bilen ulanyň."
+              }
+            }
+          }
+        },
+        "compatibilityMode": {
+          "label": "Laýyklyk tertibi",
+          "desc": "Bu sazlamany diňe göni ýaýlymda reňkler bozulsa we suratyň sag tarapynda gyşyk çyzyk görünse açyň."
+        }
+      }
+    }
+  },
+  "debug": {
+    "options": {
+      "label": "Sazlamalar",
+      "title": "Sazlamalar",
+      "showOptions": "Sazlamalary görkezmek",
+      "hideOptions": "Sazlamalary gizlemek"
+    },
+    "boundingBox": "Obýektiň çarçuwasy",
+    "timestamp": "Sene we wagt",
+    "zones": "Zolaklar",
+    "mask": "Maska",
+    "motion": "Hereket",
+    "regions": "Seljerilýän ýerler",
+    "paths": "Hereket ýollary"
+  }
+}

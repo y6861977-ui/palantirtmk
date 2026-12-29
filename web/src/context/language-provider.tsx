@@ -1,6 +1,24 @@
 import { createContext, useContext, useState, useEffect, useMemo } from "react";
 import i18next from "i18next";
-import { supportedLanguageKeys } from "@/lib/const";
+import { hiddenLanguageKeys, supportedLanguageKeys } from "@/lib/const";
+
+/**
+ * Reads ?language=<key> and removes it from the address, so that a reload after
+ * choosing another language in the menu does not bring the first one back.
+ */
+function takeLanguageFromUrl(): string | null {
+  const url = new URL(window.location.href);
+  const requested = url.searchParams.get("language");
+
+  if (!requested) return null;
+
+  url.searchParams.delete("language");
+  window.history.replaceState(window.history.state, "", url);
+
+  return [...supportedLanguageKeys, ...hiddenLanguageKeys].includes(requested)
+    ? requested
+    : null;
+}
 
 type LanguageProviderState = {
   language: string;
@@ -48,6 +66,9 @@ export function LanguageProvider({
 
   const [language, setLanguage] = useState<string>(() => {
     try {
+      const urlLanguage = takeLanguageFromUrl();
+      if (urlLanguage) localStorage.setItem(storageKey, urlLanguage);
+
       const storedData = localStorage.getItem(storageKey);
       const newLanguage = storedData || systemLanguage;
       i18next.changeLanguage(newLanguage);

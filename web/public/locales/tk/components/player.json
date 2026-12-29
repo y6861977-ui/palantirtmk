@@ -1,0 +1,63 @@
+{
+  "noRecordingsFoundForThisTime": "Bu wagt üçin ýazgy tapylmady",
+  "noPreviewFound": "Deslapky görnüş tapylmady",
+  "noPreviewFoundFor": "Deslapky görnüş tapylmady: {{cameraName}}",
+  "submitFrigatePlus": {
+    "title": "Bu kadry Frigate+ hyzmatyna ibermelimi?",
+    "submit": "Ibermek",
+    "previewError": "Suraty ýükläp bolmady. Bu wagt üçin ýazgy ýok bolmagy mümkin."
+  },
+  "livePlayerRequiredIOSVersion": "Göni ýaýlymyň bu görnüşi üçin iOS 17.1 ýa-da ondan täze wersiýa gerek.",
+  "streamOffline": {
+    "title": "Kameradan şekil gelmeýär",
+    "desc": "{{cameraName}} kamerasynyň <code>detect</code> akymyndan kadr gelmedi. Ýalňyşlyk žurnalyny barlaň"
+  },
+  "cameraOff": "Kamera öçük",
+  "quality": {
+    "auto": "Awtomatik",
+    "autoLow": "Pes hil görkezilýär (tor haýal)",
+    "autoLowCodec": "Pes hil görkezilýär (bu brauzer asyl hili açyp bilmeýär)",
+    "autoLowSaveData": "Pes hil görkezilýär (trafik tygşytlanýar)",
+    "main": "Asyl hil",
+    "sub": "Pes hil",
+    "notSupportedBrowser": "Bu brauzer goldamaýar",
+    "label": "Hil",
+    "noAudio": "Ses ýok",
+    "audioRate": "Ses: {{rate}} kHz",
+    "audioCodecRate": "{{codec}} {{rate}} kHz",
+    "noRecordings": "Bu wagt aralygynda ýazgy ýok"
+  },
+  "stats": {
+    "streamType": {
+      "title": "Akymyň görnüşi:",
+      "short": "Görnüşi"
+    },
+    "bandwidth": {
+      "title": "Maglumat tizligi:",
+      "short": "Tizlik"
+    },
+    "totalFrames": "Jemi kadr:",
+    "droppedFrames": {
+      "title": "Ýitirilen kadr:",
+      "short": {
+        "title": "Ýitirilen",
+        "value": "{{droppedFrames}} kadr"
+      }
+    },
+    "decodedFrames": "Işlenen kadr:",
+    "droppedFrameRate": "Ýitirilen kadryň paýy:",
+    "stream": "Akym:",
+    "streamAuto": "{{stream}} (awtomatik)"
+  },
+  "toast": {
+    "success": {
+      "submittedFrigatePlus": "Kadr Frigate+ hyzmatyna iberildi"
+    },
+    "error": {
+      "submitFrigatePlusFailed": "Kadry Frigate+ hyzmatyna iberip bolmady",
+      "playRecordingsFailed": "Ýazgyny oýnadyp bolmady (ýalňyşlyk {{code}}): {{message}}"
+    }
+  },
+  "videoUnavailable": "Wideo elýeterli däl",
+  "openCamera": "Kamerany açmak: {{cameraName}}"
+}
