@@ -98,11 +98,14 @@ class ViewRecorder:
                 return
         # the log has not answered for thousands of entries: try again with
         # the next request instead of filling the memory
-        self._grouping.cancel(key, span)
+        self._grouping.cancel(key, span, entry)
 
-    def watch(self) -> None:
-        """Look after groups whose `start` the caller has written itself."""
+    def watch(self, entry: NewActionLogEntry) -> None:
+        """Look after a group whose `start` the caller has written itself."""
+        ended = self._grouping.started(entry)
         with self._state:
+            # it ended before its start was stored, for example at the shutdown
+            self._sweep_now = self._sweep_now or ended
             self._run()
 
     def flush(self, timeout: float = CLOSE_SECONDS) -> bool:
@@ -161,8 +164,8 @@ class ViewRecorder:
             swept = False
             try:
                 self._write_first(batch)
-                # only when no first entry waits, so that none is overtaken by
-                # the finish of its own group
+                # first entries go first; the grouping keeps back the finish of
+                # those that still wait
                 if len(batch) < BATCH_SIZE:
                     self._write_finishes(self._grouping.take_ended())
                     swept = True
@@ -181,8 +184,10 @@ class ViewRecorder:
         for item, stored in zip(
             batch, self._append([item.entry for item in batch]), strict=True
         ):
-            if not stored:
-                self._grouping.cancel(item.key, item.span)
+            if stored:
+                self._grouping.started(item.entry)
+            else:
+                self._grouping.cancel(item.key, item.span, item.entry)
 
     def _write_finishes(self, groups: list[Group]) -> None:
         now_ms = int(time.time() * 1000)

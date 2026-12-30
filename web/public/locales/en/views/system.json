@@ -62,7 +62,7 @@
         "action_log_changed": "The action log was changed or replaced outside the program, or its file was damaged. Open the action log for details",
         "action_log_entries_lost": "{{count}} action log entries were lost while the log could not be written",
         "action_log_checkpoint_missing": "The checkpoint of the action log is missing. This is normal after the recordings disk was replaced; otherwise someone may have removed it",
-        "settings_ignored": "These settings in the configuration file are ignored: {{settings}}. They point at the action log, or name an FFmpeg that did not come with the program. Cameras keep recording; please correct the file",
+        "settings_ignored": "These settings in the configuration file are ignored: {{settings}}. They point at the action log, name an FFmpeg that did not come with the program, or set a variable that can load other code. Cameras keep recording; please correct the file",
         "update_available": "Frigate {{version}} is available",
         "analytics_prompt": "Consider sharing anonymous usage statistics to help the developers improve Frigate",
         "storage_space_low": "The disk is almost full ({{free_gb}} GB free), and deleting old recordings does not help. Recording may stop. Remove other files from the disk or install a larger one",
