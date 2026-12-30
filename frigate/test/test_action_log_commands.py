@@ -74,6 +74,10 @@ class CommandTestCase(unittest.TestCase):
             self.dispatcher = Dispatcher(
                 self.config, Mock(), Mock(), {}, [self.mqtt, self.websocket]
             )
+        # an open socket left behind can block a later test for ever, when the
+        # garbage collector ends its context
+        self.addCleanup(self.dispatcher.camera_activity.stop)
+        self.addCleanup(self.dispatcher.audio_activity.event_metadata_publisher.stop)
         # what is carried out, without carrying it out
         self.done: list[tuple[str, Any]] = []
 
