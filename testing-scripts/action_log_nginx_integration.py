@@ -1,8 +1,8 @@
-"""Action log check of the downloads with the complete nginx.conf.
+"""Action log check of downloads and views with the complete nginx.conf.
 
-Starts the API and the nginx of the product image with the configuration of
-this repository, both ports, and a real sign-in, then compares every request
-with what the log file holds. Not part of the unit test suite: it needs the
+Starts the API, go2rtc, and the nginx of the product image with the
+configuration of this repository, both ports, and a real sign-in, then compares
+every request with what the log file holds. Not part of the unit test suite: it needs the
 vod module of the product's nginx and writes to /media/frigate, /config, and
 /tmp, so run it only in a throwaway container without any mounted video:
 
@@ -33,18 +33,56 @@ NGINX_SOURCE = f"{REPO_ROOT}/docker/main/rootfs/usr/local/nginx"
 NGINX_CONF = "/tmp/nginx/conf"
 
 API_PORT = 5001
+GO2RTC_PORT = 1984
+JSMPEG_PORT = 8082
 INTERNAL_PORT = 5000
 EXTERNAL_PORT = 8971
 
 CAMERAS = ("front-door", "front_door", "front-door-2", "cam1", "1-gate")
 START = 1766952000
 HOUR = "2025-12-28/20"
+GO2RTC_CONFIG = {
+    "api": {"listen": f"127.0.0.1:{GO2RTC_PORT}", "origin": "*"},
+    "rtsp": {"listen": ""},
+    "webrtc": {"listen": ""},
+    "streams": {name: "rtsp://10.0.0.1:554/v" for name in CAMERAS},
+}
 CLIP = f"/api/front-door/start/{START}/end/{START + 10}/clip.mp4"
 VOD = f"/vod/cam1/start/{START}/end/{START + 10}"
+# this camera has recordings of two whole hours
+ARCHIVE_CAMERA = "1-gate"
+SEGMENTS_PER_HOUR = 360
 
 
-def run_api(log_path: str) -> None:
-    """Serve the API; an empty log path stands for a broken log."""
+def run_jsmpeg() -> None:
+    """The websocket server of frigate/output/output.py, without cameras."""
+    from wsgiref.simple_server import make_server
+
+    from ws4py.server.wsgirefserver import (
+        WebSocketWSGIHandler,
+        WebSocketWSGIRequestHandler,
+        WSGIServer,
+    )
+    from ws4py.server.wsgiutils import WebSocketWSGIApplication
+    from ws4py.websocket import WebSocket
+
+    WebSocketWSGIHandler.http_version = "1.1"
+    server = make_server(
+        "127.0.0.1",
+        JSMPEG_PORT,
+        server_class=WSGIServer,
+        handler_class=WebSocketWSGIRequestHandler,
+        app=WebSocketWSGIApplication(handler_cls=WebSocket),
+    )
+    server.initialize_websockets_manager()
+    server.serve_forever()
+
+
+def run_api(log_path: str, window: str) -> None:
+    """Serve the API; an empty log path stands for a broken log.
+
+    A window shortens the ten minutes after which a viewing group ends.
+    """
     try:
         import frigate.version  # noqa: F401
     except ImportError:
@@ -53,13 +91,14 @@ def run_api(log_path: str) -> None:
         version.VERSION = "0.0-test"
         sys.modules["frigate.version"] = version
 
+    import numpy as np
     import uvicorn
     import yaml
     from peewee import SqliteDatabase
     from peewee_migrate import Router
     from playhouse.sqliteq import SqliteQueueDatabase
 
-    from frigate.action_log import ActionLog, ActionLogUnavailable
+    from frigate.action_log import ActionLog, ActionLogUnavailable, views
     from frigate.api.auth import hash_password
     from frigate.api.fastapi_app import create_fastapi_app
     from frigate.config import FrigateConfig
@@ -91,6 +130,16 @@ def run_api(log_path: str) -> None:
             path=f"{MEDIA}/recordings/{HOUR}/{camera}/00.00.mp4",
             start_time=START,
             end_time=START + 10,
+            duration=10,
+            stream_type="main",
+        ).execute()
+    for number in range(2 * SEGMENTS_PER_HOUR):
+        Recordings.insert(
+            id=f"r-archive-{number}",
+            camera=ARCHIVE_CAMERA,
+            path=f"{MEDIA}/recordings/archive/{number}.mp4",
+            start_time=START + 10 * number,
+            end_time=START + 10 * number + 10,
             duration=10,
             stream_type="main",
         ).execute()
@@ -137,13 +186,25 @@ def run_api(log_path: str) -> None:
         export_case="case1",
     ).execute()
 
+    class Frames:
+        """Stands for the process that holds the newest picture."""
+
+        def get_current_frame(self, camera: str, *_: object) -> np.ndarray:
+            return np.zeros((72, 128, 3), np.uint8)
+
+        def get_current_frame_time(self, camera: str) -> float:
+            return time.time()
+
+        def get_camera_states(self) -> dict:
+            return {}
+
     with open(CONFIG_FILE) as file:
         config = FrigateConfig(**yaml.safe_load(file))
     app = create_fastapi_app(
         config,
         db,
         None,
-        None,
+        Frames(),
         None,
         None,
         None,
@@ -154,6 +215,9 @@ def run_api(log_path: str) -> None:
             ActionLog.open(log_path) if log_path else ActionLogUnavailable("broken")
         ),
     )
+    if window:
+        views.SWEEP_SECONDS = 0.2
+        app.state.action_log_grouping._window = float(window)
     uvicorn.run(app, host="127.0.0.1", port=API_PORT, log_level="error")
 
 
@@ -185,6 +249,16 @@ def write_files() -> None:
     for path, source in paths.items():
         os.makedirs(os.path.dirname(MEDIA + path), exist_ok=True)
         shutil.copy(source, MEDIA + path)
+
+    os.makedirs(f"{MEDIA}/recordings/archive", exist_ok=True)
+    for number in range(2 * SEGMENTS_PER_HOUR):
+        os.link(
+            f"{MEDIA}/exports/export1.mp4", f"{MEDIA}/recordings/archive/{number}.mp4"
+        )
+
+    os.makedirs("/tmp/stream/cam1", exist_ok=True)
+    with open("/tmp/stream/cam1/index.m3u8", "w") as file:
+        file.write("#EXTM3U\n")
 
     cameras = {
         name: {
@@ -232,11 +306,18 @@ def write_nginx_conf() -> None:
 class Server:
     """The API and nginx together, with or without a working log."""
 
-    def __init__(self, working_log: bool) -> None:
+    def __init__(self, working_log: bool, window: str = "") -> None:
         folder = tempfile.mkdtemp()
         self.log_path = f"{folder}/log/action_log.db" if working_log else ""
         self.processes = [
-            subprocess.Popen([sys.executable, __file__, "--api", self.log_path]),
+            subprocess.Popen(
+                [sys.executable, __file__, "--api", self.log_path, window]
+            ),
+            subprocess.Popen([sys.executable, __file__, "--jsmpeg"]),
+            subprocess.Popen(
+                ["/usr/local/go2rtc/bin/go2rtc", "-c", json.dumps(GO2RTC_CONFIG)],
+                stdout=subprocess.DEVNULL,
+            ),
             subprocess.Popen(
                 [
                     "nginx",
@@ -248,7 +329,13 @@ class Server:
                 stdout=subprocess.DEVNULL,
             ),
         ]
-        for port in (API_PORT, INTERNAL_PORT, EXTERNAL_PORT):
+        for port in (
+            API_PORT,
+            JSMPEG_PORT,
+            GO2RTC_PORT,
+            INTERNAL_PORT,
+            EXTERNAL_PORT,
+        ):
             self._wait_for(port)
         self.seen = 0
 
@@ -276,8 +363,8 @@ class Server:
 
     def new_entries(self) -> list[dict]:
         """Entries since the last call, without the sign-ins."""
-        # a finish entry follows the answer
-        time.sleep(0.15)
+        # a finish entry follows the answer, and so does the entry of a view
+        time.sleep(0.3)
         conn = sqlite3.connect(f"file:{self.log_path}?mode=ro", uri=True)
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
@@ -298,6 +385,17 @@ class Answer:
             name.lower(): value
             for name, _, value in (line.partition(": ") for line in lines[1:])
         }
+
+    def lines(self) -> list[str]:
+        body, text = self.body, b""
+        if self.headers.get("transfer-encoding") == "chunked":
+            while body:
+                size, _, body = body.partition(b"\r\n")
+                length = int(size, 16)
+                text, body = text + body[:length], body[length + 2 :]
+        else:
+            text = body
+        return text.decode("latin1").splitlines()
 
     @property
     def has_file(self) -> bool:
@@ -328,6 +426,27 @@ def send(
     return Answer(raw)
 
 
+def open_websocket(
+    target: str, headers: dict[str, str] | None = None, port: int = EXTERNAL_PORT
+) -> int:
+    """Shake hands like a browser; return the status, 101 when it worked."""
+    lines = {
+        "Host": "cctv.local",
+        "Origin": "http://cctv.local",
+        "Upgrade": "websocket",
+        "Connection": "Upgrade",
+        "Sec-WebSocket-Version": "13",
+        "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+        **(headers or {}),
+    }
+    head = f"GET {target} HTTP/1.1\r\n" + "".join(
+        f"{name}: {value}\r\n" for name, value in lines.items()
+    )
+    with socket.create_connection(("127.0.0.1", port), 20) as connection:
+        connection.sendall(head.encode() + b"\r\n")
+        return int(connection.recv(1000).split()[1])
+
+
 def sign_in(name: str) -> dict[str, str]:
     answer = send(
         "/api/login",
@@ -341,10 +460,11 @@ def sign_in(name: str) -> dict[str, str]:
 
 class NginxTestCase(unittest.TestCase):
     WORKING_LOG = True
+    WINDOW = ""
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.server = Server(cls.WORKING_LOG)
+        cls.server = Server(cls.WORKING_LOG, cls.WINDOW)
         cls.addClassCleanup(cls.server.stop)
         cls.boss = sign_in("boss")
         cls.bob = sign_in("bob")
@@ -356,6 +476,26 @@ class NginxTestCase(unittest.TestCase):
         name = f"/exports/{type(self).__name__}{self.export_count}.mp4"
         shutil.copy("/tmp/video.mp4", MEDIA + name)
         return name
+
+    def play(self, camera: str, start: int, end: int) -> tuple[int, int]:
+        """Play a range like the browser; return the segments and requests."""
+        base = f"/vod/{camera}/start/{start}/end/{end}"
+        master = send(f"{base}/master.m3u8", self.boss)
+        self.assertEqual(master.status, 200)
+        requests = 1
+        playlists = [x for x in master.lines() if x and not x.startswith("#")]
+        segments = 0
+        for playlist in playlists:
+            answer = send(f"{base}/{playlist.split('/')[-1]}", self.boss)
+            self.assertEqual(answer.status, 200)
+            requests += 1
+            for line in answer.lines():
+                if line and not line.startswith("#"):
+                    segment = send(f"{base}/{line.split('/')[-1]}", self.boss)
+                    self.assertEqual(segment.status, 200)
+                    self.assertIn(b"moof", segment.body)
+                    segments += 1
+        return segments, requests + segments
 
 
 class TestWorkingLog(NginxTestCase):
@@ -457,7 +597,10 @@ class TestWorkingLog(NginxTestCase):
     def test_head_is_not_a_download(self) -> None:
         name = self.new_export()
         self.assertEqual(send(name, self.boss, method="HEAD").status, 200)
-        self.assertEqual(send(CLIP, self.boss, method="HEAD").status, 200)
+        for target in (CLIP, "/api/cases/case1/download"):
+            answer = send(target, self.boss, method="HEAD")
+            self.assertEqual((answer.status, answer.body), (200, b""), target)
+            self.assertNotIn("content-length", answer.headers)
         self.assert_entries(0, "HEAD")
         send(name, {**self.boss, "Range": "bytes=1-"})
         self.assert_entries(1, "download after HEAD")
@@ -479,17 +622,154 @@ class TestWorkingLog(NginxTestCase):
                 (entry["action"], entry["camera"]), ("download.clip", camera)
             )
 
-    def test_pictures_previews_and_folders_are_not_downloads(self) -> None:
-        for path in (
-            f"/clips/previews/cam1/{START}.0-{START + 3600}.0.mp4",
-            f"/clips/thumbs/cam1/{START}.1-abc.webp",
-            f"/clips/review/thumb-cam1-{START}.1-abc.webp",
-            "/exports/",
-            f"/recordings/{HOUR}/",
-        ):
-            self.assertEqual(send(path, self.boss).status, 200, path)
+    def test_pictures_and_previews_are_grouped_by_camera(self) -> None:
+        for camera in ("cam1", "front-door-2"):
+            for _ in range(3):
+                for path in (
+                    f"/clips/previews/{camera}/{START}.0-{START + 3600}.0.mp4",
+                    f"/clips/thumbs/{camera}/{START}.1-abc.webp",
+                    f"/clips/review/thumb-{camera}-{START}.1-abc.webp",
+                ):
+                    self.assertEqual(send(path, self.boss).status, 200, path)
+            (entry,) = self.assert_entries(1, "pictures of one camera")
+            self.assertEqual(
+                (entry["action"], entry["camera"], entry["object_id"]),
+                ("view.images", camera, None),
+            )
+
+    def test_folders(self) -> None:
+        self.assertEqual(send("/exports/", self.boss).status, 200)
+        self.assertEqual(send(f"/recordings/{HOUR}/", self.boss).status, 200)
         self.assertEqual(send(f"/recordings/{HOUR}", self.boss).status, 301)
-        self.assert_entries(0, "viewing")
+        entries = self.assert_entries(2, "folders")
+        self.assertEqual([e["action"] for e in entries], ["view.files"] * 2)
+
+    def test_a_flagged_picture_is_a_download_each_time(self) -> None:
+        clip = f"/clips/thumbs/front_door/{START}.1-abc.webp"
+        event = "/api/events/event1/thumbnail.jpg"
+        for target, count in ((clip, 1), (event, 2)):
+            send(target, self.boss)
+            self.server.new_entries()
+            for flag in ("download=true", "download=1"):
+                for _ in range(2):
+                    send(f"{target}?{flag}", self.boss)
+                    entries = self.assert_entries(count, target)
+                    self.assertEqual(entries[0]["action"], "download.image")
+            send(target, self.boss)
+            self.assert_entries(0, "the view has its entry already")
+
+    def test_an_hour_of_archive(self) -> None:
+        segments, _ = self.play(ARCHIVE_CAMERA, START, START + 3600)
+        self.assertEqual(segments, SEGMENTS_PER_HOUR)
+        (entry,) = self.assert_entries(1, "360 segments")
+        self.assertEqual(
+            (entry["action"], entry["phase"], entry["result"], entry["camera"]),
+            ("view.archive", "start", "ok", ARCHIVE_CAMERA),
+        )
+        hour_ms = (START * 1000, (START + 3600) * 1000)
+        self.assertEqual((entry["range_start"], entry["range_end"]), hour_ms)
+
+        # inside the hour, also through the address with the date
+        for target in (
+            f"/vod/{ARCHIVE_CAMERA}/start/{START + 60}/end/{START + 70}",
+            f"/vod/2025-12/28/20/{ARCHIVE_CAMERA}/UTC",
+        ):
+            answer = send(f"{target}/master.m3u8", self.boss)
+            self.assertEqual(answer.status, 200, target)
+            self.assert_entries(0, target)
+        for target, first_hour in (
+            (f"/vod/2025-12/28/21/{ARCHIVE_CAMERA}/UTC", 1),
+            # one o'clock in Ashgabat is eight in the evening in UTC
+            (f"/vod/2025-12/29/1/{ARCHIVE_CAMERA}/Asia,Ashgabat", None),
+            (f"/vod/{ARCHIVE_CAMERA}/start/{START + 3600}/end/{START + 7200}", None),
+        ):
+            answer = send(f"{target}/master.m3u8", self.boss)
+            self.assertEqual(answer.status, 200, target)
+            entries = self.assert_entries(first_hour is not None, target)
+            if entries:
+                self.assertEqual(entries[0]["range_start"], hour_ms[1])
+                self.assertEqual(entries[0]["range_end"], hour_ms[1] + 3_600_000)
+
+        # an event belongs to the hour it is in
+        send("/vod/event/event1/master.m3u8", port=INTERNAL_PORT)
+        (entry,) = self.assert_entries(1, "event")
+        self.assertEqual(entry["camera"], "front-door")
+        self.assertEqual((entry["range_start"], entry["range_end"]), hour_ms)
+
+    def test_every_kind_of_live_video(self) -> None:
+        for port, headers, actor in (
+            (EXTERNAL_PORT, self.boss, "boss"),
+            (INTERNAL_PORT, {}, None),
+        ):
+            for _ in range(3):
+                for target in (
+                    "/live/mse/api/ws?src=cam1",
+                    "/live/webrtc/api/ws?src=cam1",
+                    "/live/jsmpeg/cam1",
+                ):
+                    self.assertEqual(open_websocket(target, headers, port), 101, target)
+                for target in ("/stream/cam1/index.m3u8", "/api/cam1/latest.jpg"):
+                    answer = send(target, headers, port=port)
+                    self.assertEqual(answer.status, 200, target)
+            entries = self.assert_entries(5, f"live video on {port}")
+            self.assertEqual(
+                [json.loads(entry["details"])["kind"] for entry in entries],
+                ["mse", "webrtc", "jsmpeg", "hls", "latest"],
+            )
+            for entry in entries:
+                self.assertEqual(
+                    (entry["action"], entry["phase"], entry["camera"], entry["actor"]),
+                    ("view.live", "single", "cam1", actor),
+                )
+
+        # Home Assistant: the same kind, another way
+        send("/api/go2rtc/webrtc?src=cam1", self.boss, method="POST", body=b"x")
+        self.assert_entries(0, "webrtc again")
+
+        for target in (
+            "/live/mse/api/ws?src=front-door",
+            "/live/webrtc/api/ws?src=front-door",
+            "/live/jsmpeg/front-door",
+        ):
+            for _ in range(2):
+                open_websocket(target, self.bob)
+            (entry,) = self.assert_entries(1, target)
+            self.assertEqual(
+                (entry["action"], entry["result"], entry["actor"], entry["camera"]),
+                ("access.denied", "denied", "bob", "front-door"),
+            )
+
+    def test_a_refused_archive(self) -> None:
+        for _ in range(3):
+            answer = send(
+                f"/vod/front-door/start/{START}/end/{START + 10}/master.m3u8", self.bob
+            )
+            self.assertNotEqual(answer.status, 200)
+        (entry,) = self.assert_entries(1, "archive of a foreign camera")
+        self.assertEqual(
+            (entry["action"], entry["actor"], entry["camera"]),
+            ("access.denied", "bob", "front-door"),
+        )
+
+    def test_a_locked_log_holds_up_no_view(self) -> None:
+        blocker = sqlite3.connect(self.server.log_path, isolation_level=None)
+        blocker.execute("BEGIN IMMEDIATE")
+        for target in (
+            f"/vod/front-door/start/{START}/end/{START + 9}/master.m3u8",
+            f"/clips/thumbs/1-gate/{START}.1-abc.webp",
+            "/api/front_door/latest.jpg",
+        ):
+            started = time.monotonic()
+            self.assertEqual(send(target, self.boss).status, 200, target)
+            self.assertLess(time.monotonic() - started, 1, target)
+        started = time.monotonic()
+        self.assertEqual(open_websocket("/live/jsmpeg/1-gate", self.boss), 101)
+        self.assertLess(time.monotonic() - started, 1)
+        blocker.execute("ROLLBACK")
+        blocker.close()
+        time.sleep(1)
+        cameras = {entry["camera"] for entry in self.server.new_entries()}
+        self.assertLessEqual({"front_door", "1-gate"}, cameras)
 
     def test_a_missing_file_is_not_handed_out(self) -> None:
         self.assertEqual(send("/exports/gone.mp4", self.boss).status, 404)
@@ -517,6 +797,11 @@ class TestWorkingLog(NginxTestCase):
                     ("boss", "admin", "127.0.0.1"),
                 )
         self.assertEqual(send(name, forged).status, 401)
+        (entry,) = self.assert_entries(1, "no session")
+        self.assertEqual(
+            (entry["action"], entry["actor_kind"], entry["actor"], entry["ip"]),
+            ("access.denied", "unknown", None, "127.0.0.1"),
+        )
 
     def test_api_downloads(self) -> None:
         for target, action, object_id in (
@@ -548,8 +833,8 @@ class TestWorkingLog(NginxTestCase):
                     self.assertEqual(entry["ip"], "127.0.0.1")
                     self.assertNotIn("SECRET", str(entry))
                     if object_id in ("event1", "review1"):
-                        details = json.loads(finish["details"])
-                        self.assertEqual(details["start_ms"], (START + 1) * 1000)
+                        self.assertEqual(finish["range_start"], (START + 1) * 1000)
+                        self.assertEqual(finish["range_end"], (START + 5) * 1000)
                     if action == "download.clip":
                         self.assertEqual(entry["camera"], "front-door")
 
@@ -576,6 +861,43 @@ class TestWorkingLog(NginxTestCase):
 
         send(f"/recordings/{HOUR}/front-door/00.01.mp4", self.bob)
         self.assert_entries(0, "second refusal for the same camera")
+
+
+class TestEndOfGroups(NginxTestCase):
+    """A server of its own whose groups end after two seconds of silence."""
+
+    WINDOW = "2"
+
+    def finish_of(self, entries: list[dict], camera: str) -> dict:
+        start, finish = (e for e in entries if e["camera"] == camera)
+        self.assertEqual((start["phase"], finish["phase"]), ("start", "finish"))
+        self.assertEqual(start["request_id"], finish["request_id"])
+        self.assertEqual(start["range_start"], finish["range_start"])
+        return json.loads(finish["details"])
+
+    def test_the_sweep_and_the_shutdown_write_the_finish(self) -> None:
+        self.server.new_entries()
+        segments, requests = self.play(ARCHIVE_CAMERA, START, START + 3600)
+        last = time.time() * 1000
+        self.assertEqual(segments, SEGMENTS_PER_HOUR)
+        for second in (0, 1, 2, 2):
+            send(f"/recordings/{HOUR}/cam1/00.{second:02}.mp4", self.boss)
+        time.sleep(4)
+
+        # no further request came
+        entries = self.server.new_entries()
+        self.assertEqual(len(entries), 4, entries)
+        details = self.finish_of(entries, ARCHIVE_CAMERA)
+        # the playlists count too
+        self.assertEqual(details["requests"], requests)
+        self.assertLess(abs(details["last_request_ms"] - last), 2000)
+        details = self.finish_of(entries, "cam1")
+        self.assertEqual((details["files"], details["requests"]), (3, 4))
+
+        self.assertEqual(send(f"{VOD}/master.m3u8", self.boss).status, 200)
+        self.server.stop()
+        details = self.finish_of(self.server.new_entries(), "cam1")
+        self.assertEqual(details["requests"], 1)
 
 
 class TestBrokenLog(NginxTestCase):
@@ -619,11 +941,15 @@ class TestBrokenLog(NginxTestCase):
             answer = send(target, self.boss)
             self.assertEqual(answer.status, 200, target)
             self.assertTrue(answer.body, target)
+        for target in ("/live/jsmpeg/cam1", "/live/mse/api/ws?src=cam1"):
+            self.assertEqual(open_websocket(target, self.boss), 101, target)
 
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--api"]:
-        run_api(sys.argv[2])
+        run_api(*sys.argv[2:4])
+    elif sys.argv[1:2] == ["--jsmpeg"]:
+        run_jsmpeg()
     else:
         write_files()
         write_nginx_conf()

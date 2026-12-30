@@ -19,6 +19,7 @@ from frigate.action_log.api import (
     action_log_middleware_hook,
     flush_failed_logins,
     get_remote_addr,
+    get_view_recorder,
     log_failed_login,
     mark_denied,
     setup_action_log,
@@ -117,6 +118,8 @@ def create_fastapi_app(
         )
         yield
         await flush_failed_logins(app, everything=True)
+        # the archive groups get their `finish`
+        await asyncio.to_thread(get_view_recorder(app).close)
 
     logger.info("Starting FastAPI app")
     admin_check = require_admin_by_default()
