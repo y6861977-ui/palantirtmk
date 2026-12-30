@@ -42,7 +42,7 @@ from frigate.const import (
     SUB_CACHE_TAG,
 )
 from frigate.models import Recordings, ReviewSegment
-from frigate.notices import raise_notice, resolve_notice
+from frigate.notices import raise_notice, resolve_kind, resolve_notice
 from frigate.review.types import SeverityEnum
 from frigate.types import RecordingErrorReason
 from frigate.util.media import REMUX_FFMPEG_PATH, get_playback_index
@@ -1235,7 +1235,19 @@ class RecordingMaintainer(threading.Thread):
         self.drop_segment(cache_path)
         return None
 
+    def start_fresh_notices(self) -> None:
+        """Drop recording_failed notices a previous run left behind.
+
+        Notices persist in the database, but this process re-derives every
+        camera's state from scratch. Without the sweep, a notice raised before
+        a restart would outlive a camera that is healthy again, because
+        `_clear_recording_error` only resolves cameras this process saw fail.
+        A condition that persists is re-raised by the next failed segment move.
+        """
+        resolve_kind("recording_failed")
+
     def run(self) -> None:
+        self.start_fresh_notices()
         # Check for new files every 5 seconds
         wait_time = 0.0
         while not self.stop_event.is_set():
