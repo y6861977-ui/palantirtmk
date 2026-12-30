@@ -3,6 +3,7 @@
 import logging
 import shutil
 import threading
+import time
 from collections.abc import Iterable
 from multiprocessing.synchronize import Event as MpEvent
 from pathlib import Path
@@ -32,6 +33,9 @@ bandwidth_equation = Recordings.segment_size / (
 
 MAX_CALCULATED_BANDWIDTH = 10000  # 10Gb/hr
 BANDWIDTH_SAMPLE_TARGET = 50
+
+MAINTENANCE_INTERVAL = 300  # seconds between regular maintenance runs
+SPACE_CHECK_INTERVAL = 10  # seconds between checks for a nearly full disk
 
 
 class StorageMaintainer(threading.Thread):
@@ -286,7 +290,7 @@ class StorageMaintainer(threading.Thread):
 
         if delete_error is not None:
             logger.error(
-                "Unable to delete %s recordings, last error: %s",
+                "Unable to delete %s recordings, last error: %r",
                 failed_deletes,
                 delete_error,
             )
@@ -353,18 +357,60 @@ class StorageMaintainer(threading.Thread):
             ).execute()
 
     def run(self) -> None:
-        """Check every 5 minutes if storage needs to be cleaned up."""
+        """Clean up storage every 5 minutes, or at once if the disk is nearly full."""
         if self.config.safe_mode:
             logger.info("Safe mode enabled, skipping storage maintenance")
             self.config_subscriber.stop()
             return
 
         self.calculate_camera_bandwidth()
-        while not self.stop_event.wait(300):
-            self._maintain_once()
+        next_run = time.monotonic() + MAINTENANCE_INTERVAL
+        cleanup_fell_short = False
+
+        while True:
+            nearly_full = self._is_nearly_full()
+
+            # a cleanup that did not help is not repeated early: the disk may
+            # hold nothing to delete, or may not free what is deleted (snapshots)
+            if not nearly_full:
+                cleanup_fell_short = False
+
+            run_early = nearly_full and not cleanup_fell_short
+
+            if run_early or time.monotonic() >= next_run:
+                if run_early:
+                    logger.warning("Less than 5 minutes of recording space left")
+
+                self._maintain_once()
+                next_run = time.monotonic() + MAINTENANCE_INTERVAL
+                still_full = self._is_nearly_full()
+
+                if still_full and not cleanup_fell_short:
+                    logger.error(
+                        "Recording disk is still nearly full after cleanup, "
+                        "trying again every 5 minutes"
+                    )
+
+                cleanup_fell_short = still_full
+
+            if self.stop_event.wait(SPACE_CHECK_INTERVAL):
+                break
 
         self.config_subscriber.stop()
         logger.info("Exiting storage maintainer...")
+
+    def _is_nearly_full(self) -> bool:
+        """Return if less than 5 minutes of recording space is left.
+
+        Runs every few seconds, so it only uses the bandwidth already measured
+        and never queries the database.
+        """
+        try:
+            free = shutil.disk_usage(RECORD_DIR).free / pow(2, 20)
+        except OSError:
+            return False
+
+        return free < self.expected_hourly_bandwidth() * MAINTENANCE_INTERVAL / 3600
 
     def _maintain_once(self) -> None:
         updated_topics = self.config_subscriber.check_for_updates()
