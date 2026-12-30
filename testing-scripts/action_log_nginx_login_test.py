@@ -1,11 +1,17 @@
-"""Real-nginx check for the /api/login and /api/logout exact matches.
+"""Check sign-in and the action log through a real nginx.
 
-The production nginx.conf matches these locations exactly and clears any
-client-sent Remote-User/Remote-Role, so a forged header cannot reach the
-API through them, and /api/loginx/... no longer falls into the prefix
-match. Runs the Frigate API and nginx together inside the
-action-log-nginx:test image. Not part of the unit test suite.
+Runs the real API behind the nginx.conf of the product, not behind a copy, so
+a mistake in that file fails here. Only the VOD directives are removed: they
+need a module that a stock nginx does not have.
 
+Checks that sign-in, sign-out, the first sign-in page, the internal port, and
+sign-in by a proxy work, and that nobody can put another name into the log by
+sending Remote-User. Needs Linux with nginx (with the auth_request and sub
+modules) and the backend requirements, so it is not part of the unit tests.
+Uses the ports 5000, 5001, and 8971 and writes to /usr/local/nginx, so run it
+in a container from the repository root:
+
+    apt-get install -y nginx-light
     python3 testing-scripts/action_log_nginx_login_test.py
 """
 
@@ -13,270 +19,321 @@ import http.client
 import json
 import logging
 import os
+import re
+import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, REPO_ROOT)
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
 
-logging.basicConfig(level=logging.INFO)
+NGINX_SOURCE = REPO_ROOT / "docker/main/rootfs/usr/local/nginx/conf"
+# the product loads its configuration from this folder
+NGINX_CONF = Path("/tmp/nginx/conf")
+# directives of the VOD module and its build options
+VOD_DIRECTIVE = re.compile(r"^\s*(vod|vod_\w+|aio|secure_token\w*)\s[^{}]*;\s*$")
+
+API_PORT = 5001
+INTERNAL_PORT = 5000
+EXTERNAL_PORT = 8971
+
+PASSWORDS = {"admin": "correct horse 1", "bob": "battery staple 2"}
+PROXY_SECRET = "proxy secret"
+FORGED = {
+    "Remote-User": "director",
+    "Remote-Role": "admin",
+    "X-Forwarded-For": "6.6.6.6",
+    "X-Real-IP": "6.6.6.6",
+}
+
+logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger("action-log-nginx-login-check")
 
-API_PORT = 15011
-NGINX_PORT = 18081
 
-NGINX_CONF = """
-daemon off;
-pid /tmp/nginx-login-test.pid;
-error_log /tmp/nginx-login-test-error.log warn;
-events {{}}
-http {{
-    access_log off;
-    upstream frigate_api {{ server 127.0.0.1:{api_port}; }}
+def serve_api(mode: str, folder: str) -> None:
+    """Run the API with a fresh database and log; the child process."""
+    import uvicorn
+    from peewee import SqliteDatabase
+    from peewee_migrate import Router
+    from playhouse.sqliteq import SqliteQueueDatabase
+    from ruamel.yaml import YAML
 
-    server {{
-        listen 127.0.0.1:{port};
+    from frigate.action_log import ActionLog
+    from frigate.api.auth import hash_password
+    from frigate.api.fastapi_app import create_fastapi_app
+    from frigate.config import FrigateConfig
+    from frigate.debug_replay import DebugReplayManager
+    from frigate.models import Event, Recordings, ReviewSegment, Timeline, User
 
-        # copied from the production nginx.conf: exact matches, headers cleared
-        location = /api/login {{
-            auth_request off;
-            rewrite ^/api(/.*)$ $1 break;
-            proxy_set_header Remote-User "";
-            proxy_set_header Remote-Role "";
-            proxy_pass http://frigate_api;
-        }}
+    db_path = os.path.join(folder, "frigate.db")
+    migration_db = SqliteDatabase(db_path)
+    Router(migration_db).run()
+    migration_db.close()
+    db = SqliteQueueDatabase(db_path)
+    db.bind([Event, Recordings, ReviewSegment, Timeline, User])
+    for name, role in (("admin", "admin"), ("bob", "viewer")):
+        User.insert(
+            {
+                User.username: name,
+                User.role: role,
+                User.password_hash: hash_password(PASSWORDS[name]),
+            }
+        ).execute()
 
-        location = /api/logout {{
-            auth_request off;
-            rewrite ^/api(/.*)$ $1 break;
-            proxy_set_header Remote-User "";
-            proxy_set_header Remote-Role "";
-            proxy_pass http://frigate_api;
-        }}
+    settings = {
+        "mqtt": {"enabled": False},
+        "auth": {"enabled": mode == "native", "failed_login_rate_limit": None},
+        "cameras": {
+            "front_door": {
+                "ffmpeg": {
+                    "inputs": [{"path": "rtsp://10.0.0.1/video", "roles": ["detect"]}]
+                },
+                "detect": {"height": 1080, "width": 1920, "fps": 5},
+            }
+        },
+    }
+    if mode == "proxy":
+        settings["proxy"] = {
+            "header_map": {"user": "x-forwarded-user", "role": "x-forwarded-groups"},
+            "auth_secret": PROXY_SECRET,
+        }
+    with open(os.environ["CONFIG_FILE"], "w") as config_file:
+        YAML().dump(settings, config_file)
 
-        # the generic API location passes the verified auth headers
-        location /api/ {{
-            auth_request /auth;
-            auth_request_set $user $upstream_http_remote_user;
-            auth_request_set $role $upstream_http_remote_role;
-            proxy_set_header Remote-User $user;
-            proxy_set_header Remote-Role $role;
-            rewrite ^/api(/.*)$ $1 break;
-            proxy_pass http://frigate_api;
-        }}
-
-        location /auth {{
-            internal;
-            proxy_pass http://127.0.0.1:{api_port}/auth;
-            proxy_pass_request_headers off;
-            proxy_set_header X-Original-URL $request_uri;
-            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-            proxy_set_header X-Original-Range $http_range;
-            proxy_set_header X-Server-Port $server_port;
-            proxy_set_header X-CSRF-TOKEN "1";
-            proxy_set_header Cookie $http_cookie;
-            proxy_pass_request_body off;
-        }}
-    }}
-}}
-"""
-
-PASSWORD = "correct horse battery staple"
-
-API_SCRIPT = f"""
-import sys
-sys.path.insert(0, {REPO_ROOT!r})
-
-import logging
-import os
-from unittest.mock import Mock
-
-from peewee import SqliteDatabase
-from peewee_migrate import Router
-from playhouse.sqliteq import SqliteQueueDatabase
-
-from frigate.api.auth import hash_password
-from frigate.api.fastapi_app import create_fastapi_app
-from frigate.config import FrigateConfig
-from frigate.debug_replay import DebugReplayManager
-from frigate.models import Event, Recordings, ReviewSegment, User
-from frigate.test.const import TEST_DB, TEST_DB_CLEANUPS, TEST_DB_PRAGMAS
-
-for f in TEST_DB_CLEANUPS:
-    if os.path.exists(f):
-        os.remove(f)
-
-migrate_db = SqliteDatabase(TEST_DB, pragmas=TEST_DB_PRAGMAS)
-del logging.getLogger("peewee_migrate").handlers[:]
-Router(migrate_db).run()
-migrate_db.close()
-
-db = SqliteQueueDatabase(TEST_DB, pragmas=TEST_DB_PRAGMAS)
-db.bind([Event, Recordings, ReviewSegment])
-
-User.insert({{
-    User.username: "admin",
-    User.role: "admin",
-    User.password_hash: hash_password({PASSWORD!r}),
-}}).execute()
-
-config = FrigateConfig(**{{
-    "mqtt": {{"host": "mqtt"}},
-    "auth": {{"enabled": True, "failed_login_rate_limit": None}},
-    "cameras": {{
-        "front_door": {{
-            "ffmpeg": {{
-                "inputs": [
-                    {{"path": "rtsp://10.0.0.1:554/video", "roles": ["detect"]}}
-                ]
-            }},
-            "detect": {{"height": 1080, "width": 1920, "fps": 5}},
-        }}
-    }},
-}})
-
-from frigate.action_log import ActionLog
-import tempfile
-log = ActionLog.open(os.path.join(
-    tempfile.mkdtemp(prefix="action_log_login_test_"), "action_log.db"))
-
-app = create_fastapi_app(
-    config, db, None, None, None, None, None, None, None,
-    DebugReplayManager(), enforce_default_admin=False, action_log=log,
-)
-
-import uvicorn
-uvicorn.run(app, host="127.0.0.1", port={API_PORT}, log_level="error")
-"""
+    app = create_fastapi_app(
+        FrigateConfig(**settings),
+        db,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        DebugReplayManager(),
+        action_log=ActionLog.open(os.path.join(folder, "action_log.db")),
+    )
+    uvicorn.run(app, host="127.0.0.1", port=API_PORT, log_level="error")
 
 
-def wait_for_port(port: int, process) -> None:
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        if process.poll() is not None:
-            raise RuntimeError(f"process on port {port} exited")
-        try:
-            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
-            conn.request("GET", "/")
-            conn.getresponse().read()
-            conn.close()
-            return
-        except OSError:
-            time.sleep(0.1)
-    raise TimeoutError(f"port {port} did not open")
+def write_nginx_conf() -> None:
+    """Copy the product configuration to where the product loads it from."""
+    shutil.rmtree(NGINX_CONF, ignore_errors=True)
+    shutil.copytree(NGINX_SOURCE, NGINX_CONF)
+    shutil.copy("/etc/nginx/mime.types", NGINX_CONF)
+    for folder in ("/dev/shm/nginx_cache", "/usr/local/nginx/logs"):
+        os.makedirs(folder, exist_ok=True)
+
+    main_conf = NGINX_CONF / "nginx.conf"
+    lines = main_conf.read_text().splitlines()
+    main_conf.write_text(
+        "\n".join(line for line in lines if not VOD_DIRECTIVE.match(line))
+    )
+    # the start script renders these two from templates
+    (NGINX_CONF / "listen.conf").write_text(
+        f"listen {INTERNAL_PORT};\nlisten {EXTERNAL_PORT};\n"
+    )
+    (NGINX_CONF / "base_path.conf").write_text("")
 
 
-def request(port: int, method: str, path: str, headers: dict, body: str | None = None):
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
-    conn.request(method, path, body=body, headers=headers)
-    response = conn.getresponse()
-    payload = response.read()
-    result = (response.status, dict(response.getheaders()), payload)
-    conn.close()
+def request(
+    port: int, method: str, path: str, headers: dict | None = None, body=None
+) -> tuple[int, dict, bytes]:
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+    headers = {"x-csrf-token": "1", **(headers or {})}
+    if body is not None:
+        headers["content-type"] = "application/json"
+        body = json.dumps(body)
+    connection.request(method, path, body=body, headers=headers)
+    response = connection.getresponse()
+    result = response.status, dict(response.getheaders()), response.read()
+    connection.close()
     return result
 
 
-failures: list[str] = []
+def wait_for_port(port: int, process: subprocess.Popen) -> None:
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f"the process for port {port} exited")
+        try:
+            request(port, "GET", "/api/version")
+            return
+        except OSError:
+            time.sleep(0.2)
+    raise TimeoutError(f"port {port} did not open")
 
 
-def check(name: str, condition: bool, detail: str = "") -> None:
-    status = "ok" if condition else "FAIL"
-    logger.info("%s: %s %s", status, name, detail)
-    if not condition:
-        failures.append(name)
+class Checker:
+    """Sends requests and compares the answer and the new log entries."""
+
+    def __init__(self, folder: str) -> None:
+        self.log_path = os.path.join(folder, "action_log.db")
+        self.failures = 0
+
+    def entries(self) -> list[tuple]:
+        connection = sqlite3.connect(f"file:{self.log_path}?mode=ro", uri=True)
+        rows = connection.execute(
+            "SELECT action, result, actor, ip FROM action_log ORDER BY seq"
+        ).fetchall()
+        connection.close()
+        return rows
+
+    def check(
+        self, name: str, args: tuple, status: int, *expected: tuple
+    ) -> tuple[int, dict, bytes]:
+        """Expect the status and exactly these (action, result, actor)."""
+        before = len(self.entries())
+        response = request(*args)
+        written = self.entries()[before:]
+
+        passed = (
+            response[0] == status
+            and [entry[:3] for entry in written] == list(expected)
+            # the address is the real one, never the one the client sent
+            and all(entry[3] == "127.0.0.1" for entry in written)
+        )
+        logger.info("%s: %s", "ok" if passed else "FAIL", name)
+        if not passed:
+            self.failures += 1
+            logger.info("    status %s, entries %s", response[0], written)
+        return response
+
+
+def check_native(checker: Checker) -> None:
+    check, port = checker.check, EXTERNAL_PORT
+    wrong = {"user": "zz", "password": "x"}
+    failed = ("auth.login_failed", "denied", None)
+
+    check("no session", (port, "GET", "/api/config"), 401)
+    check(
+        "first sign-in page",
+        (port, "GET", "/api/auth/first_time_login", FORGED),
+        200,
+    )
+    for path in ("auth/first_time_login", "login", "loginx/a", "logout"):
+        check(
+            f"nothing below /api/{path} is open",
+            (port, "GET", f"/api/{path}/clip.mp4", FORGED),
+            401,
+        )
+    for path in ("/api/login", "//api//login", "/api/%6cogin"):
+        check(
+            f"failed sign-in at {path}",
+            (port, "POST", path, FORGED, wrong),
+            401,
+            failed,
+        )
+
+    for user, role_status in (("admin", 200), ("bob", 403)):
+        response = check(
+            f"{user} signs in",
+            (
+                port,
+                "POST",
+                "/api/login",
+                FORGED,
+                {"user": user, "password": PASSWORDS[user]},
+            ),
+            200,
+            ("auth.login", "ok", user),
+        )
+        cookies = {key.lower(): value for key, value in response[1].items()}
+        session = {**FORGED, "Cookie": cookies["set-cookie"].split(";")[0]}
+        profile = check(
+            f"{user} is signed in", (port, "GET", "/api/profile", session), 200
+        )
+        if json.loads(profile[2]).get("username") != user:
+            checker.failures += 1
+            logger.info("FAIL: the profile belongs to %s", profile[2])
+        check(
+            f"{user} opens the raw settings",
+            (port, "GET", "/api/config/raw", session),
+            role_status,
+            ("config.read", "ok", user)
+            if role_status == 200
+            else ("access.denied", "denied", user),
+        )
+        check(
+            f"{user} signs out",
+            (port, "GET", "/api/logout", session),
+            303,
+            ("auth.logout", "ok", user),
+        )
+
+    check(
+        "sign-out without a session",
+        (port, "GET", "/api/logout", FORGED),
+        303,
+        ("auth.logout", "denied", None),
+    )
+    check(
+        "the internal port has no name",
+        (INTERNAL_PORT, "DELETE", "/api/events/e1", FORGED),
+        404,
+        ("event.delete", "ok", None),
+        ("event.delete", "error", None),
+    )
+
+
+def check_proxy(checker: Checker) -> None:
+    carol = {
+        "X-Proxy-Secret": PROXY_SECRET,
+        "X-Forwarded-User": "carol",
+        "X-Forwarded-Groups": "admin",
+    }
+    checker.check(
+        "sign-in by a proxy",
+        (EXTERNAL_PORT, "DELETE", "/api/events/e1", {**FORGED, **carol}),
+        404,
+        ("event.delete", "ok", "carol"),
+        ("event.delete", "error", "carol"),
+    )
+    checker.check(
+        "wrong proxy secret",
+        (EXTERNAL_PORT, "GET", "/api/profile", {**carol, "X-Proxy-Secret": "no"}),
+        401,
+    )
 
 
 def main() -> int:
-    api = subprocess.Popen(
-        [sys.executable, "-c", API_SCRIPT],
-        stdout=subprocess.DEVNULL,
-        stderr=None,
-    )
-    nginx = None
-    try:
-        wait_for_port(API_PORT, api)
-        conf_path = "/tmp/nginx-login-test.conf"
-        with open(conf_path, "w") as f:
-            f.write(NGINX_CONF.format(port=NGINX_PORT, api_port=API_PORT))
-        nginx = subprocess.Popen(
-            ["nginx", "-c", conf_path], stdout=subprocess.DEVNULL, stderr=None
-        )
-        wait_for_port(NGINX_PORT, nginx)
-
-        forged = {"Remote-User": "director", "Remote-Role": "admin"}
-
-        # 1: login through nginx works and cannot see the forged header
-        status, headers, body = request(
-            NGINX_PORT,
-            "POST",
-            "/api/login",
-            {**forged, "content-type": "application/json"},
-            json.dumps({"user": "admin", "password": PASSWORD}),
-        )
-        cookie = headers.get("set-cookie", "").split(";")[0]
-        check(
-            "login works through nginx",
-            status == 200 and cookie, f"status={status}",
-        )
-
-        # 2: failed login through nginx: no director in the log
-        status2, _, _ = request(
-            NGINX_PORT,
-            "POST",
-            "/api/login",
-            {**forged, "content-type": "application/json"},
-            json.dumps({"user": "nobody", "password": "x"}),
-        )
-        check(
-            "failed login with forged headers is nameless",
-            status2 == 401,
-            f"status={status2}",
-        )
-
-        # 3: /api/loginx/... no longer matches the login block; it goes
-        # through the generic API location, where nginx sets the verified
-        # headers (no session cookie, so it is refused)
-        status, _, body = request(
-            NGINX_PORT, "GET", "/api/loginx/a/clip.mp4", forged
-        )
-        check(
-            "loginx prefix does not reach the app with forged headers",
-            status in (401, 403, 404),
-            f"status={status}",
-        )
-
-        # 4: logout through nginx with the real cookie works
-        status, _, _ = request(
-            NGINX_PORT, "GET", "/api/logout", {"Cookie": cookie}
-        )
-        check("logout works through nginx", status == 303, f"status={status}")
-
-        # 5: logout with only forged headers stays nameless
-        status, _, _ = request(NGINX_PORT, "GET", "/api/logout", forged)
-        check("forged logout stays nameless", status == 303, f"status={status}")
-
-    finally:
-        api.send_signal(signal.SIGTERM)
-        try:
-            api.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            api.kill()
-        if nginx is not None:
-            nginx.send_signal(signal.SIGTERM)
+    write_nginx_conf()
+    failures = 0
+    for mode, run_checks in (("native", check_native), ("proxy", check_proxy)):
+        logger.info("== %s sign-in", mode)
+        with tempfile.TemporaryDirectory() as folder:
+            api = subprocess.Popen(
+                [sys.executable, "-W", "ignore", __file__, mode, folder],
+                env={**os.environ, "CONFIG_FILE": os.path.join(folder, "config.yml")},
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            nginx = subprocess.Popen(
+                ["nginx", "-c", str(NGINX_CONF / "nginx.conf")],
+                stdout=subprocess.DEVNULL,
+            )
             try:
-                nginx.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                nginx.kill()
+                wait_for_port(API_PORT, api)
+                wait_for_port(EXTERNAL_PORT, nginx)
+                checker = Checker(folder)
+                run_checks(checker)
+                failures += checker.failures
+            finally:
+                for process in (nginx, api):
+                    process.send_signal(signal.SIGTERM)
+                    process.wait(timeout=30)
 
-    if failures:
-        logger.error("FAILED: %s", ", ".join(failures))
-        return 1
-    logger.info("all nginx login checks passed")
-    return 0
+    logger.info("%s", f"{failures} checks FAILED" if failures else "all checks passed")
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if len(sys.argv) == 3:
+        serve_api(*sys.argv[1:])
+    else:
+        sys.exit(main())

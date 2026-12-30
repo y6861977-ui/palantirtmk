@@ -13,11 +13,8 @@ from typing import Any
 
 from peewee import DoesNotExist
 
-from frigate.action_log.commands import (
-    get_log,
-    write_export_finish,
-    write_reaped_export_finish,
-)
+from frigate.action_log.exports import LoggedExport
+from frigate.action_log.own_reads import own_read
 from frigate.comms.inter_process import InterProcessRequestor
 from frigate.config import FrigateConfig
 from frigate.config.camera.record import ChaptersEnum
@@ -32,7 +29,6 @@ from frigate.record.export import (
 from frigate.types import JobStatusTypesEnum
 
 logger = logging.getLogger(__name__)
-
 
 # Maximum number of jobs that can sit in the queue waiting to run.
 # Prevents a runaway client from unbounded memory growth.
@@ -72,6 +68,19 @@ class ExportJob(Job):
     stream: ExportStreamEnum = ExportStreamEnum.auto
     current_step: str = "queued"
     progress_percent: float = 0.0
+    # who started it, for the action log; None in tests and tools
+    logged: LoggedExport | None = None
+
+    def write_finish(self) -> None:
+        """Record in the action log how the export ended."""
+        if self.logged is None:
+            return
+        if self.status == JobStatusTypesEnum.success:
+            self.logged.finish("ok")
+        elif self.status == JobStatusTypesEnum.cancelled:
+            self.logged.finish("error", {"cancelled": True})
+        else:
+            self.logged.finish("error")
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for API responses.
@@ -265,14 +274,17 @@ class ExportJobManager:
 
         Raises ExportQueueFullError if the queue is at capacity.
         """
-        self.ensure_started()
-
         try:
+            self.ensure_started()
             self.queue.put_nowait(job)
-        except Full as err:
-            raise ExportQueueFullError(
-                "Export queue is full; try again once current exports finish"
-            ) from err
+        except Exception as err:
+            job.status = JobStatusTypesEnum.failed
+            job.write_finish()
+            if isinstance(err, Full):
+                raise ExportQueueFullError(
+                    "Export queue is full; try again once current exports finish"
+                ) from err
+            raise
 
         with self.lock:
             self.jobs[job.id] = job
@@ -329,7 +341,7 @@ class ExportJobManager:
                     self.queue.not_full.notify_all()
 
         for job in cancelled_jobs:
-            write_export_finish(get_log(), job.id, job.status)
+            job.write_finish()
 
         return cancelled_jobs
 
@@ -348,26 +360,26 @@ class ExportJobManager:
         job.start_time = time.time()
         self._broadcast_all_jobs(force=True)
 
-        exporter = RecordingExporter(
-            self.config,
-            job.id,
-            job.camera,
-            job.name,
-            job.image_path,
-            int(job.request_start_time),
-            int(job.request_end_time),
-            PlaybackSourceEnum(job.playback_source),
-            job.export_case_id,
-            job.ffmpeg_input_args,
-            job.ffmpeg_output_args,
-            job.cpu_fallback,
-            job.chapters,
-            job.stream,
-            on_progress=self._make_progress_callback(job),
-        )
-
         try:
-            exporter.run()
+            exporter = RecordingExporter(
+                self.config,
+                job.id,
+                job.camera,
+                job.name,
+                job.image_path,
+                int(job.request_start_time),
+                int(job.request_end_time),
+                PlaybackSourceEnum(job.playback_source),
+                job.export_case_id,
+                job.ffmpeg_input_args,
+                job.ffmpeg_output_args,
+                job.cpu_fallback,
+                job.chapters,
+                job.stream,
+                on_progress=self._make_progress_callback(job),
+            )
+            with own_read(job.camera, job.request_start_time, job.request_end_time):
+                exporter.run()
             export = Export.get_or_none(Export.id == job.id)
             if export is None:
                 job.status = JobStatusTypesEnum.failed
@@ -394,8 +406,7 @@ class ExportJobManager:
             job.end_time = time.time()
             self._broadcast_all_jobs(force=True)
             self._schedule_job_cleanup(job.id)
-            # ffmpeg failure, cancellation, and success all get their finish
-            write_export_finish(get_log(), job.id, job.status)
+            job.write_finish()
 
 
 _job_manager: ExportJobManager | None = None
@@ -446,10 +457,6 @@ def reap_stale_exports() -> None:
 
     for export in stale_exports:
         try:
-            # the export was interrupted by a crash or kill: close its log
-            # entry with an error (design section 5)
-            write_reaped_export_finish(get_log(), export.id)
-
             video_path = export.video_path
             has_usable_file = False
 

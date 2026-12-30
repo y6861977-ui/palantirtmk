@@ -1,7 +1,6 @@
 import asyncio
 import logging
 import re
-import time
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request
@@ -15,7 +14,13 @@ from starlette_context import middleware, plugins
 from starlette_context.plugins import Plugin
 
 from frigate.action_log import ActionLog, ActionLogUnavailable
-from frigate.action_log.api import action_log_dependency, action_log_middleware_hook
+from frigate.action_log.api import (
+    action_log_dependency,
+    action_log_middleware_hook,
+    flush_failed_logins,
+    get_view_recorder,
+    setup_action_log,
+)
 from frigate.api import (
     analytics,
     auth,
@@ -96,37 +101,33 @@ def create_fastapi_app(
             )
         )
         yield
-
-        # a graceful stop closes every viewing group, so archive sessions
-        # get their finish entry; after a crash the groups die with the
-        # process and the open start entries stay visible as unfinished
-        from frigate.action_log import ActionLogError
-        from frigate.action_log.api import _view_group_entry
-
-        manager = getattr(app.state, "action_log_view_groups", None)
-        if manager is not None:
-            for view_event in manager.close_all():
-                try:
-                    await app.action_log.append_async(
-                        _view_group_entry(
-                            view_event.group, view_event.phase, int(time.time() * 1000)
-                        )
-                    )
-                except ActionLogError as err:
-                    logger.error("Unable to write action log finish entry: %s", err)
+        await flush_failed_logins(app, everything=True)
+        # the archive groups get their `finish`
+        await asyncio.to_thread(get_view_recorder(app).close)
 
     logger.info("Starting FastAPI app")
+    admin_check = require_admin_by_default()
+
+    async def check_rights(request: Request) -> None:
+        if enforce_default_admin:
+            await admin_check(request)
+        await auth.check_route_rights(request)
+
     app = FastAPI(
         debug=False,
         lifespan=lifespan,
         swagger_ui_parameters={"apisSorter": "alpha", "operationsSorter": "alpha"},
         dependencies=(
-            [Depends(action_log_dependency), Depends(require_admin_by_default())]
+            [Depends(action_log_dependency), Depends(admin_check)]
             if enforce_default_admin
             else [Depends(action_log_dependency)]
         ),
     )
-    app.action_log = action_log if action_log is not None else ActionLogUnavailable()
+    setup_action_log(
+        app,
+        action_log if action_log is not None else ActionLogUnavailable(),
+        check_rights,
+    )
 
     # update the request_address with the x-forwarded-for header from nginx
     # https://starlette-context.readthedocs.io/en/latest/plugins.html#forwarded-for

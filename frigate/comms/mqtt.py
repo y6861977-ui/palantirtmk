@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 import paho.mqtt.client as mqtt
 from paho.mqtt.enums import CallbackAPIVersion
 
+from frigate.action_log.commands import CommandLog
 from frigate.comms.base_communicator import Communicator
 from frigate.config import FrigateConfig, birdseye_modes_to_mqtt_payload
 
@@ -45,8 +46,8 @@ class MqttClient(Communicator):
         self.connected = False
         self.client: mqtt.Client | None = None
         self._dispatcher: Callable[[str, Any], Any] | None = None
-        # set by FrigateApp at startup; commands are logged best effort
-        self.action_log: Any = None
+        # set by FrigateApp; MQTT commands are carried out with or without it
+        self.command_log = CommandLog()
         self._command_router: Dispatcher | None = None
         self._worker: threading.Thread | None = None
         self._stop_event = threading.Event()
@@ -799,13 +800,10 @@ class MqttClient(Communicator):
                 return
             self._last_on_connect_dispatch = now
 
-        from frigate.action_log.commands import log_mqtt_command
-
-        # mild: a broken log never blocks an MQTT command (design section 5)
-        log_mqtt_command(getattr(self, "action_log", None), topic, payload)
-
         # a raise here used to end the network thread and take MQTT down
         try:
+            if topic != "onConnect":
+                self.command_log.record_mqtt(self.config, topic, payload)
             self._dispatcher(topic, payload)
         except Exception:
             logger.exception("Error handling MQTT command topic %s", topic)

@@ -1,304 +1,546 @@
-"""Tests for the viewing groups (work plan row 4).
+"""Tests for the viewing groups of the action log (work plan row 4).
 
-Covers the design proofs: a burst of archive segment requests gives one
-start and one finish; another hour starts a new entry; a refused foreign
-camera is recorded as a denial; an explicit download is never hidden
-inside a viewing group; groups close on shutdown, and after a crash the
-start entries stay visible without a finish. Also the group memory bound
-and the hour rounding of archive ranges.
+The rules of a group and the background writer are tested alone, then the
+routes of the API and `/auth` with the headers nginx sets.
+testing-scripts/action_log_nginx_integration.py checks the same with the
+complete nginx.conf.
 """
 
 import json
+import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 
 from fastapi import Response
 
-from frigate.action_log import ActionLogUnavailable
-from frigate.action_log.api import HOUR_MS, ViewGroupManager
-from frigate.models import Event, Recordings, ReviewSegment
+from frigate.action_log import (
+    ActionLogEntryError,
+    ActionLogUnavailable,
+    ActionLogWriteError,
+    NewActionLogEntry,
+)
+from frigate.action_log import views as views_module
+from frigate.action_log.api import is_download_flag
+from frigate.action_log.grouping import (
+    GROUP_MAX_AGE_SECONDS,
+    GROUP_WINDOW_SECONDS,
+    HOUR_MS,
+    ViewGrouping,
+    whole_hours,
+)
+from frigate.action_log.storage import INT64_MAX
+from frigate.action_log.views import ViewRecorder
+from frigate.models import Event, Recordings, ReviewSegment, User
 from frigate.test.http_api.base_http_test import AuthTestClient, BaseTestHttp
 
 from .test_action_log_api import read_entries
+from .test_action_log_grouping import FakeClockTestCase
+from .test_action_log_media import INTERNAL_PORT, DownloadTestCase
 
-BASE = 1766952000000  # 2026-12-28 19:00:00 UTC, on an hour boundary
-
-
-class FakeClock:
-    def __init__(self) -> None:
-        self.now = 1_000_000.0
-
-    def monotonic(self) -> float:
-        return self.now
-
-    def advance(self, seconds: float) -> None:
-        self.now += seconds
+HOUR = 1766952000  # 2025-12-28 20:00:00 UTC
+BASE = HOUR * 1000
 
 
-def make_manager(clock: FakeClock, **kwargs) -> ViewGroupManager:
-    return ViewGroupManager(clock=clock.monotonic, **kwargs)
-
-
-def record(
-    manager: ViewGroupManager,
-    clock: FakeClock,
+def view(
+    start: int | None = BASE,
+    end: int | None = BASE + 10_000,
+    *,
     action: str = "view.archive",
-    camera: str = "front_door",
-    start: int | None = None,
-    end: int | None = None,
-) -> list[str]:
-    """Record one request and return the phases of the events it produced."""
-    events = manager.record(
+    camera: str = "cam1",
+    ts_ms: int = 1,
+) -> NewActionLogEntry:
+    return NewActionLogEntry(
+        ts_ms=ts_ms,
         actor_kind="user",
-        actor="admin",
-        role="admin",
+        actor="boss",
         ip="10.0.0.9",
         via="web",
         action=action,
+        phase="start" if action == "view.archive" else "single",
+        result="ok",
         camera=camera,
         range_start=start,
         range_end=end,
+        request_id="r",
     )
-    clock.advance(1)
-    return [e.phase for e in events]
 
 
-class TestViewGroupManager(unittest.TestCase):
+class FakeLog:
+    """Keeps entries in a list; can be slow or broken."""
+
+    def __init__(self) -> None:
+        self.entries: list[NewActionLogEntry] = []
+        self.error: Exception | None = None
+        self.answer = threading.Event()
+        self.answer.set()
+
+    def append_batch(self, entries: list[NewActionLogEntry]) -> None:
+        self.answer.wait(10)
+        if self.error is not None:
+            raise self.error
+        if any(entry.camera == "invalid" for entry in entries):
+            raise ActionLogEntryError("invalid")
+        self.entries.extend(entries)
+
+
+class TestWholeHours(unittest.TestCase):
+    def test_ranges_are_rounded_outward(self) -> None:
+        hour = (BASE, BASE + HOUR_MS)
+        for start, end, expected in (
+            (BASE, BASE + HOUR_MS, hour),
+            (BASE + 1, BASE + HOUR_MS - 1, hour),
+            (BASE, BASE, hour),
+            (BASE + 10, BASE + 5, hour),
+            (BASE - 1, BASE + 1, (BASE - HOUR_MS, BASE + HOUR_MS)),
+            (BASE, BASE + HOUR_MS + 1, (BASE, BASE + 2 * HOUR_MS)),
+        ):
+            self.assertEqual(whole_hours(start, end), expected, (start, end))
+
+    def test_the_result_can_always_be_stored(self) -> None:
+        self.assertEqual(whole_hours(0, INT64_MAX)[1], INT64_MAX)
+
+
+class TestGroups(FakeClockTestCase):
     def setUp(self) -> None:
-        self.clock = FakeClock()
-        self.manager = make_manager(self.clock)
+        super().setUp()
+        self.groups = ViewGrouping(limit=3)
 
-    def test_archive_burst_gives_one_start_and_one_finish(self) -> None:
-        # 360 segments of one archive session
-        phases = []
-        for i in range(360):
-            phases.extend(
-                record(self.manager, self.clock, start=BASE, end=BASE + 10_000)
-            )
-        self.assertEqual(phases, ["start"])
-        self.assertEqual(self.manager.close_all()[0].phase, "finish")
+    def begin(self, entry: NewActionLogEntry, key: str = "key") -> bool:
+        span = whole_hours(entry.range_start, entry.range_end)
+        return self.groups.begin((key,), entry=entry, span=span)
 
-    def test_another_hour_gives_a_new_entry(self) -> None:
+    def test_a_range_belongs_to_a_group_that_covers_it(self) -> None:
+        two_hours = view(BASE, BASE + 2 * HOUR_MS)
+        self.assertTrue(self.begin(two_hours))
+        # rewinding inside the recorded hours
+        self.assertFalse(self.begin(view(BASE + HOUR_MS, BASE + 2 * HOUR_MS)))
+        # partly beyond them: footage that no entry names yet
+        self.assertTrue(self.begin(view(BASE + HOUR_MS, BASE + 3 * HOUR_MS)))
+
+    def test_jumping_between_hours_writes_each_hour_once(self) -> None:
+        started = [
+            self.begin(view(BASE + hour * HOUR_MS, BASE + hour * HOUR_MS + 5))
+            for hour in (0, 1, 0, 1, 0)
+        ]
+        self.assertEqual(started, [True, True, False, False, False])
+        self.groups.close_all()
         self.assertEqual(
-            record(self.manager, self.clock, start=BASE, end=BASE + 10_000),
-            ["start"],
-        )
-        # a rewind inside the recorded hour adds nothing
-        self.assertEqual(
-            record(self.manager, self.clock, start=BASE + 1000, end=BASE + 2000),
-            [],
-        )
-        # the next hour is a new entry, and the old group closes first
-        self.assertEqual(
-            record(
-                self.manager,
-                self.clock,
-                start=BASE + 2 * HOUR_MS,
-                end=BASE + 2 * HOUR_MS + 10_000,
-            ),
-            ["finish", "start"],
+            sorted(group.requests for group in self.groups.take_ended()), [2, 3]
         )
 
-    def test_archive_range_rounds_out_to_hours(self) -> None:
-        events = self.manager.record(
-            actor_kind="user",
-            actor="admin",
-            role="admin",
-            ip="10.0.0.9",
-            via="web",
-            action="view.archive",
-            camera="front_door",
-            range_start=BASE + 60_000,
-            range_end=BASE + HOUR_MS - 30_000,
-        )
-        self.assertEqual(events[0].group.range_start, BASE)
-        self.assertEqual(events[0].group.range_end, BASE + HOUR_MS)
+    def test_a_group_ends_without_a_new_request(self) -> None:
+        self.begin(view(ts_ms=5))
+        self.begin(view(ts_ms=7))
+        self.now += GROUP_WINDOW_SECONDS
+        self.assertEqual(self.groups.take_ended(), [])
+        self.now += 1
+        (group,) = self.groups.take_ended()
+        self.assertEqual((group.requests, group.last_request_ms), (2, 7))
+        self.assertEqual(self.groups.take_ended(), [])
+        self.assertEqual((len(self.groups), self.groups.finishes_due), (0, 0))
 
-    def test_group_closes_after_silence_and_age(self) -> None:
+    def test_a_busy_group_ends_by_age(self) -> None:
+        for _ in range(GROUP_MAX_AGE_SECONDS // 60 + 1):
+            self.begin(view())
+            self.now += 60
+        self.assertEqual(len(self.groups.take_ended()), 1)
+
+    def test_memory_is_limited_and_no_finish_is_lost(self) -> None:
+        for number in range(5):
+            self.begin(view(), f"key{number}")
+        self.assertEqual(len(self.groups), 3)
+        self.assertEqual(len(self.groups.take_ended()), 2)
+        # nobody collects them: also this list stays small
+        for number in range(20):
+            self.begin(view(), f"other{number}")
+        self.assertEqual(self.groups.finishes_due, 6)
+
+    def test_a_cancelled_group_gets_no_finish(self) -> None:
+        entry = view()
+        self.begin(entry)
+        self.groups.cancel(("key",), whole_hours(BASE, BASE + 1))
+        self.assertEqual(self.groups.finishes_due, 0)
+        self.assertTrue(self.begin(entry))
+
+
+class TestRecorder(unittest.TestCase):
+    def setUp(self) -> None:
+        self.log = FakeLog()
+        self.groups = ViewGrouping()
+        self.recorder = ViewRecorder(lambda: self.log, self.groups)
+        self.addCleanup(self.recorder.close)
+        self.addCleanup(self.log.answer.set)
+
+    def phases(self) -> list[str]:
+        return [entry.phase for entry in self.log.entries]
+
+    def test_a_locked_log_holds_up_nobody(self) -> None:
+        self.log.answer.clear()
+        started = time.monotonic()
+        for number in range(200):
+            self.recorder.record(view(camera=f"cam{number}"))
+        self.assertLess(time.monotonic() - started, 1)
+        self.assertEqual(self.log.entries, [])
+
+        self.log.answer.set()
+        self.assertTrue(self.recorder.flush())
+        # everything arrives, in the order of the requests
         self.assertEqual(
-            record(self.manager, self.clock, start=BASE, end=BASE + 1000),
-            ["start"],
-        )
-        self.clock.advance(700)
-        # ten minutes of silence: the old group finishes, a new one opens
-        self.assertEqual(
-            record(self.manager, self.clock, start=BASE, end=BASE + 1000),
-            ["finish", "start"],
-        )
-        self.clock.advance(3700)
-        self.assertEqual(
-            record(self.manager, self.clock, start=BASE, end=BASE + 1000),
-            ["finish", "start"],
+            [entry.camera for entry in self.log.entries],
+            [f"cam{number}" for number in range(200)],
         )
 
-    def test_live_has_no_finish(self) -> None:
-        record(self.manager, self.clock, action="view.live")
-        events = self.manager.close_all()
-        self.assertEqual(events, [])
+    def test_waiting_entries_are_limited(self) -> None:
+        self.log.answer.clear()
+        with patch.object(views_module, "PENDING_LIMIT", 10):
+            for number in range(500):
+                self.recorder.record(view(camera=f"cam{number}"))
+        self.assertLessEqual(len(self.recorder._pending), 10)
+        self.log.answer.set()
+        self.recorder.flush()
+        # a view that found no room is not hidden: it tries again
+        stored = len(self.log.entries)
+        self.recorder.record(view(camera="cam499"))
+        self.recorder.flush()
+        self.assertEqual(len(self.log.entries), stored + 1)
 
-    def test_finish_carries_the_request_count(self) -> None:
-        record(self.manager, self.clock, start=BASE, end=BASE + 1000)
-        for _ in range(4):
-            record(self.manager, self.clock, start=BASE, end=BASE + 1000)
-        self.clock.advance(700)
-        transitions = self.manager.record(
-            actor_kind="user",
-            actor="admin",
-            role="admin",
-            ip="10.0.0.9",
-            via="web",
-            action="view.archive",
-            camera="front_door",
-            range_start=BASE + 3 * HOUR_MS,
-            range_end=BASE + 3 * HOUR_MS,
-        )
-        # the hour jump closed the old group with its request count
-        finish = [e for e in transitions if e.phase == "finish"]
-        self.assertEqual(len(finish), 1)
-        self.assertEqual(finish[0].group.count, 5)
+    def test_a_refused_entry_is_tried_again_by_the_next_request(self) -> None:
+        self.log.error = ActionLogWriteError("full")
+        with self.assertLogs("frigate.action_log.views", "ERROR") as logs:
+            for _ in range(3):
+                self.recorder.record(view())
+                self.recorder.flush()
+        # one message per outage, not one per picture
+        self.assertEqual(len(logs.output), 1)
 
-    def test_memory_is_bounded(self) -> None:
-        manager = make_manager(self.clock, max_groups=10)
-        for i in range(50):
-            record(manager, self.clock, camera=f"camera_{i}")
-        self.assertLessEqual(len(manager._groups), 10)
+        self.log.error = None
+        self.recorder.record(view())
+        self.recorder.flush()
+        self.assertEqual(self.phases(), ["start"])
 
-    def test_rollback_drops_an_unwritten_group(self) -> None:
-        events = self.manager.record(
-            actor_kind="user",
-            actor="admin",
-            role="admin",
-            ip="10.0.0.9",
-            via="web",
-            action="view.archive",
-            camera="front_door",
-            range_start=BASE,
-            range_end=BASE + 1000,
-        )
-        self.assertEqual([e.phase for e in events], ["start"])
-        self.manager.rollback(events)
-        # the next request must open the group again, not be swallowed
-        self.assertEqual(
-            record(self.manager, self.clock, start=BASE, end=BASE + 1000),
-            ["start"],
-        )
+    def test_one_bad_entry_takes_no_other_with_it(self) -> None:
+        self.log.answer.clear()
+        for camera in ("cam1", "invalid", "cam2"):
+            self.recorder.record(view(camera=camera))
+        self.log.answer.set()
+        with self.assertLogs("frigate.action_log.views", "ERROR"):
+            self.recorder.flush()
+        self.assertEqual([e.camera for e in self.log.entries], ["cam1", "cam2"])
+
+    def test_the_sweep_writes_the_finish_on_its_own(self) -> None:
+        self.groups._window = 0.2
+        with patch.object(views_module, "SWEEP_SECONDS", 0.05):
+            self.recorder.record(view(ts_ms=5))
+            self.recorder.record(view(ts_ms=7))
+            deadline = time.monotonic() + 10
+            while len(self.log.entries) < 2 and time.monotonic() < deadline:
+                time.sleep(0.02)
+        self.assertEqual(self.phases(), ["start", "finish"])
+        finish = self.log.entries[1]
+        self.assertEqual(finish.request_id, "r")
+        self.assertEqual(finish.details, {"requests": 2, "last_request_ms": 7})
+
+    def test_the_thread_ends_when_nothing_is_open(self) -> None:
+        with patch.object(views_module, "SWEEP_SECONDS", 0.05):
+            self.recorder.record(view(None, None, action="view.live"))
+            deadline = time.monotonic() + 10
+            while self.recorder._thread and time.monotonic() < deadline:
+                time.sleep(0.02)
+        self.assertIsNone(self.recorder._thread)
+        self.assertEqual(self.phases(), ["single"])
+
+    def test_close_writes_every_finish_and_can_start_again(self) -> None:
+        for number in range(250):
+            self.recorder.record(view(camera=f"cam{number}"))
+        self.recorder.close()
+        self.assertEqual(self.phases(), ["start"] * 250 + ["finish"] * 250)
+        self.assertIsNone(self.recorder._thread)
+
+        self.recorder.record(view())
+        self.recorder.flush()
+        self.assertEqual(self.phases()[-1], "start")
+
+    def test_close_does_not_wait_forever(self) -> None:
+        self.log.answer.clear()
+        self.recorder.record(view())
+        started = time.monotonic()
+        with self.assertLogs("frigate.action_log.views", "ERROR"):
+            self.recorder.close(timeout=0.1)
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_parallel_requests_write_one_entry_and_are_all_counted(self) -> None:
+        def burst() -> None:
+            for _ in range(100):
+                self.recorder.record(view())
+
+        threads = [threading.Thread(target=burst) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.recorder.close()
+        self.assertEqual(self.phases(), ["start", "finish"])
+        self.assertEqual(self.log.entries[1].details["requests"], 800)
 
 
 class TestViewingApi(BaseTestHttp):
     def setUp(self) -> None:
-        super().setUp(models=[Event, Recordings, ReviewSegment])
-        self.app = super().create_app()
-        self.app.config_publisher = Mock()
-        self.client = AuthTestClient(self.app)
-        self.action_log = self.app.action_log
-        self.vod_patch = patch(
-            "frigate.api.media._vod_response",
-            return_value=Response(content=b"seg", media_type="video/mp2t"),
-        )
-        self.vod_patch.start()
-        self.addCleanup(self.vod_patch.stop)
-
-    def views(self, action: str) -> list[dict]:
-        return [e for e in read_entries(self.action_log) if e["action"] == action]
-
-    def test_segments_produce_one_start_and_one_finish(self) -> None:
-        # 360 segment requests of one archive session: one start entry and,
-        # at close, one finish
-        for _ in range(360):
-            response = self.client.get(
-                "/vod/front_door/start/1766952000/end/1766952010"
-            )
-            self.assertEqual(response.status_code, 200)
-
-        archive = self.views("view.archive")
-        starts = [e for e in archive if e["phase"] == "start"]
-        self.assertEqual(len(starts), 1)
-
-        # closing the groups (shutdown) writes the single finish
-        from frigate.action_log.api import _view_group_entry
-
-        manager = self.app.state.action_log_view_groups
-        for event in manager.close_all():
-            self.action_log.append(
-                _view_group_entry(event.group, event.phase, 1767000000000)
-            )
-
-        archive = self.views("view.archive")
-        finishes = [e for e in archive if e["phase"] == "finish"]
-        self.assertEqual(len(finishes), 1)
-        self.assertEqual(starts[0]["request_id"], finishes[0]["request_id"])
-        self.assertGreaterEqual(json.loads(finishes[0]["details"])["requests"], 360)
-
-    def test_another_hour_gives_a_new_entry(self) -> None:
-        for start in (1, 1 + 2 * 3600):
-            response = self.client.get(
-                f"/vod/front_door/start/{start}/end/{start + 10}"
-            )
-            self.assertEqual(response.status_code, 200)
-
-        archive = self.views("view.archive")
-        starts = [e for e in archive if e["phase"] == "start"]
-        # the hour boundary forces a second entry
-        self.assertGreaterEqual(len(starts), 2)
-
-    def test_refused_foreign_camera_is_recorded(self) -> None:
+        super().setUp(models=[Event, Recordings, ReviewSegment, User])
         self.minimal_config["auth"] = {
             "enabled": True,
             "roles": {"back_only": ["back_door"]},
         }
+        self.minimal_config["cameras"]["back_door"] = self.minimal_config["cameras"][
+            "front_door"
+        ]
         self.app = super().create_app()
         self.app.config_publisher = Mock()
-        self.client = AuthTestClient(self.app)
+        self.client = AuthTestClient(self.app, raise_server_exceptions=False)
         self.action_log = self.app.action_log
+        vod = patch(
+            "frigate.api.media._vod_response",
+            side_effect=lambda *_, **__: Response(content=b"{}"),
+        )
+        vod.start()
+        self.addCleanup(vod.stop)
 
-        limited = {"remote-user": "bob", "remote-role": "back_only"}
-        response = self.client.get("/vod/front_door/start/1/end/2", headers=limited)
-        self.assertEqual(response.status_code, 403)
+    def entries(self, action: str = "") -> list[dict]:
+        self.app.state.action_log_views.flush()
+        return [
+            entry
+            for entry in read_entries(self.action_log)
+            if entry["action"].startswith(action)
+        ]
 
-        denials = self.views("access.denied")
-        self.assertEqual(len(denials), 1)
-        self.assertEqual(json.loads(denials[0]["details"])["camera"], "front_door")
+    def ranges(self) -> list[tuple]:
+        self.app.state.action_log_views.flush()
+        return self.action_log._conn.execute(
+            "SELECT range_start, range_end FROM action_log"
+            " WHERE action = 'view.archive' AND phase = 'start' ORDER BY seq"
+        ).fetchall()
 
-    def test_download_is_never_hidden_in_a_view_group(self) -> None:
-        self.insert_mock_event("e1")
-        for _ in range(2):
-            response = self.client.get("/events/e1/snapshot.jpg?download=true")
-            self.assertIn(response.status_code, (200, 404))
-
-        downloads = self.views("download.image")
-        self.assertEqual(len(downloads), 2)
-        self.assertEqual(downloads[0]["result"], "issued")
-        self.assertEqual(self.views("view.images"), [])
-
-    def test_viewing_never_refused_because_of_the_log(self) -> None:
-        self.app.action_log = ActionLogUnavailable(reason="broken")
-
-        response = self.client.get("/vod/front_door/start/1/end/2")
-
-        self.assertIn(response.status_code, (200, 404))
-
-    def test_groups_close_on_shutdown(self) -> None:
-        self.client.get("/vod/front_door/start/1/end/2")
-
+    def test_360_segments_give_one_start_and_one_finish(self) -> None:
+        for _ in range(360):
+            self.client.get(f"/vod/front_door/start/{HOUR}/end/{HOUR + 3600}")
+        # leaving the client runs the shutdown of the app
         with self.client:
-            pass  # leaving the client context runs lifespan shutdown
+            pass
 
-        archive = self.views("view.archive")
-        finishes = [e for e in archive if e["phase"] == "finish"]
-        self.assertEqual(len(finishes), 1)
-        self.assertEqual(json.loads(finishes[0]["details"])["requests"], 1)
+        start, finish = self.entries("view.")
+        self.assertEqual((start["phase"], finish["phase"]), ("start", "finish"))
+        self.assertEqual(start["request_id"], finish["request_id"])
+        self.assertEqual((start["camera"], start["result"]), ("front_door", "ok"))
+        self.assertEqual(json.loads(finish["details"])["requests"], 360)
 
-    def test_after_a_crash_open_groups_stay_visible(self) -> None:
-        # simulate a crash: the manager state is gone, the start entry stays
-        response = self.client.get("/vod/front_door/start/1/end/2")
-        self.assertEqual(response.status_code, 200)
-        self.app.state.action_log_view_groups = ViewGroupManager()
+    def test_every_kind_of_archive_address_has_its_hours(self) -> None:
+        self.insert_mock_event("e1", start_time=HOUR + 60, end_time=HOUR + 70)
+        hour = (BASE, BASE + HOUR_MS)
+        for url in (
+            f"/vod/front_door/start/{HOUR + 5}/end/{HOUR + 50}",
+            f"/vod/front_door/main/start/{HOUR}/end/{HOUR + 3600}",
+            f"/vod/clip/front_door/start/{HOUR}/end/{HOUR + 3600}",
+            "/vod/2025-12/28/20/front_door/UTC",
+            # five hours ahead of UTC
+            "/vod/2025-12/29/1/front_door/Asia,Ashgabat",
+            "/vod/event/e1",
+        ):
+            with self.subTest(url=url):
+                self.app.state.action_log_grouping.close_all()
+                before = len(self.ranges())
+                self.assertEqual(self.client.get(url).status_code, 200)
+                self.assertEqual(self.ranges()[before:], [hour])
 
-        archive = self.views("view.archive")
-        starts = [e for e in archive if e["phase"] == "start"]
-        finishes = [e for e in archive if e["phase"] == "finish"]
-        self.assertEqual(len(starts), 1)
-        self.assertEqual(finishes, [])
+    def test_another_hour_is_a_new_entry_and_a_rewind_is_not(self) -> None:
+        for hour in (0, 1, 0, 1):
+            start = HOUR + hour * 3600
+            self.client.get(f"/vod/front_door/start/{start}/end/{start + 3600}")
+        self.assertEqual(
+            self.ranges(),
+            [(BASE, BASE + HOUR_MS), (BASE + HOUR_MS, BASE + 2 * HOUR_MS)],
+        )
+
+    def test_a_refused_foreign_camera_is_recorded_once(self) -> None:
+        bob = {"remote-user": "bob", "remote-role": "back_only"}
+        self.insert_mock_event("e1")
+        for _ in range(3):
+            for url in (
+                f"/vod/front_door/start/{HOUR}/end/{HOUR + 10}",
+                "/vod/event/e1",
+                "/front_door/latest.jpg",
+                "/preview/preview_front_door-1766952000.1.webp/thumbnail.webp",
+            ):
+                self.assertEqual(self.client.get(url, headers=bob).status_code, 403)
+
+        entries = self.entries()
+        self.assertEqual(len(entries), 4)
+        for entry in entries:
+            self.assertEqual(
+                (entry["action"], entry["result"], entry["actor"], entry["camera"]),
+                ("access.denied", "denied", "bob", "front_door"),
+            )
+            self.assertIn("resource", json.loads(entry["details"]))
+
+    def test_a_download_is_never_hidden_in_a_view(self) -> None:
+        self.insert_mock_event("e1")
+        url = "/events/e1/snapshot.jpg"
+        self.client.get(url)
+        for value in ("true", "1", "yes", "True"):
+            self.client.get(f"{url}?download={value}")
+        self.client.get(f"{url}?download=false")
+
+        starts = [e for e in self.entries("download.image") if e["phase"] == "start"]
+        self.assertEqual(len(starts), 4)
+        self.assertEqual({e["object_id"] for e in starts}, {"e1"})
+        self.assertEqual({e["camera"] for e in starts}, {"front_door"})
+        self.assertEqual(len(self.entries("view.images")), 1)
+
+        self.app.action_log = ActionLogUnavailable(reason="broken")
+        self.assertEqual(self.client.get(f"{url}?download=1").status_code, 503)
+        self.assertNotEqual(self.client.get(url).status_code, 503)
+
+    def test_download_flags(self) -> None:
+        self.assertFalse(is_download_flag([]))
+        for value in ("", "0", "false", "False", "no", "off", "f", "n"):
+            self.assertFalse(is_download_flag([value]), value)
+        for value in ("1", "true", "on", "t", "y", "2", "anything"):
+            self.assertTrue(is_download_flag(["false", value]), value)
+
+    def test_a_locked_log_does_not_slow_a_view(self) -> None:
+        # another process holds the write lock of the real log
+        blocker = self.action_log._open_connection()
+        self.addCleanup(blocker.close)
+        blocker.execute("BEGIN IMMEDIATE")
+        started = time.monotonic()
+        for number in range(20):
+            url = f"/vod/front_door/start/{HOUR + number * 3600}/end/{HOUR + number * 3600 + 9}"
+            self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertLess(time.monotonic() - started, 2)
+        blocker.execute("ROLLBACK")
+        self.assertEqual(len(self.ranges()), 20)
+
+    def test_a_missing_log_refuses_no_view(self) -> None:
+        self.app.action_log = ActionLogUnavailable(reason="broken")
+        url = f"/vod/front_door/start/{HOUR}/end/{HOUR + 10}"
+        self.assertEqual(self.client.get(url).status_code, 200)
+
+    def test_pictures_do_not_name_one_of_many(self) -> None:
+        self.insert_mock_event("e1")
+        self.insert_mock_event("e2")
+        for event in ("e1", "e2"):
+            self.client.get(f"/events/{event}/snapshot.jpg?download=0")
+        (entry,) = self.entries("view.images")
+        self.assertEqual((entry["camera"], entry["object_id"]), ("front_door", None))
+
+    def test_pictures_inside_a_list_are_views_of_their_cameras(self) -> None:
+        for number, camera in enumerate(("front_door", "front_door", "back_door")):
+            self.insert_mock_event(f"e{number}", camera=camera)
+        Event.update(thumbnail="abc").execute()
+
+        self.client.get("/events?include_thumbnails=0")
+        self.assertEqual(self.entries("view.images"), [])
+        for _ in range(2):
+            self.assertEqual(self.client.get("/events").status_code, 200)
+        self.assertEqual(
+            [e["camera"] for e in self.entries("view.images")],
+            ["back_door", "front_door"],
+        )
+
+    def test_live_pictures_name_their_kind(self) -> None:
+        for _ in range(3):
+            self.client.get("/front_door/latest.jpg")
+        (entry,) = self.entries("view.live")
+        self.assertEqual(json.loads(entry["details"])["kind"], "latest")
+
+
+class TestLiveThroughNginx(DownloadTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.app.frigate_config.cameras["cam1"].live.streams = {"Sub": "cam1_sub"}
+        exists = patch("frigate.api.auth._is_existing_go2rtc_stream", return_value=True)
+        self.exists = exists.start()
+        self.addCleanup(exists.stop)
+
+    def live(self) -> list[tuple]:
+        return [
+            (e["actor"], e["camera"], e["result"], json.loads(e["details"]))
+            for e in self.entries("view.live")
+        ]
+
+    def test_one_entry_per_person_camera_and_kind(self) -> None:
+        with patch("frigate.action_log.media_auth.os.path.isfile", return_value=True):
+            for _ in range(3):
+                for url in (
+                    "/live/mse/api/ws?src=cam1",
+                    "/live/mse/api/ws?src=cam1_sub",
+                    "/live/webrtc/api/ws?src=cam1_transcode_480p",
+                    "/live/jsmpeg/cam1",
+                    "/stream/cam1/index.m3u8",
+                    "/live/mse/api/ws?src=front-door",
+                    "/live/webrtc/webrtc.html?src=cam1",
+                ):
+                    self.assertEqual(self.ask(url), 202, url)
+        self.ask("/live/jsmpeg/cam1", "bob")
+
+        self.assertEqual(
+            self.live(),
+            [
+                ("boss", "cam1", "ok", {"kind": "mse", "stream": "cam1"}),
+                (
+                    "boss",
+                    "cam1",
+                    "ok",
+                    {"kind": "webrtc", "stream": "cam1_transcode_480p"},
+                ),
+                ("boss", "cam1", "ok", {"kind": "jsmpeg"}),
+                ("boss", "cam1", "ok", {"kind": "hls"}),
+                ("boss", "front-door", "ok", {"kind": "mse", "stream": "front-door"}),
+                ("bob", "cam1", "ok", {"kind": "jsmpeg"}),
+            ],
+        )
+
+    def test_the_webrtc_call_of_home_assistant(self) -> None:
+        self.ask("/api/go2rtc/webrtc?src=cam1", x_original_method="POST")
+        self.assertEqual(self.live()[0][3], {"kind": "webrtc", "stream": "cam1"})
+
+    def test_the_internal_port_is_recorded(self) -> None:
+        self.ask("/live/jsmpeg/cam1", port=INTERNAL_PORT)
+        (entry,) = self.entries("view.live")
+        self.assertEqual((entry["actor_kind"], entry["actor"]), ("internal_port", None))
+
+    def test_a_foreign_camera_is_recorded_as_refused(self) -> None:
+        for _ in range(3):
+            self.assertEqual(self.ask("/live/mse/api/ws?src=front-door", "bob"), 403)
+            # nginx connects, but the socket gets no pictures
+            self.assertEqual(self.ask("/live/jsmpeg/front-door", "bob"), 202)
+
+        self.assertEqual(self.live(), [])
+        self.assertEqual(
+            [
+                (e["actor"], e["camera"], e["details"])
+                for e in self.entries("access.denied")
+            ],
+            [
+                ("bob", "front-door", '{"resource":"/live/mse"}'),
+                ("bob", "front-door", '{"resource":"/live/jsmpeg"}'),
+            ],
+        )
+
+    def test_an_unknown_stream_is_refused_and_not_copied(self) -> None:
+        self.exists.return_value = False
+        url = "/live/mse/api/ws?src=rtsp://root:geheim@10.0.0.1/a"
+        self.assertEqual(self.ask(url), 403)
+        self.assertEqual(self.ask(url, port=INTERNAL_PORT), 403)
+
+        entries = self.entries("access.denied")
+        self.assertEqual([e["actor_kind"] for e in entries], ["user", "internal_port"])
+        self.assertNotIn("geheim", str(entries))
+
+    def test_a_broken_log_refuses_no_live_video(self) -> None:
+        self.ask("/live/jsmpeg/cam1")
+        self.app.action_log = ActionLogUnavailable(reason="broken")
+        for url in ("/live/jsmpeg/cam1", "/live/mse/api/ws?src=cam1"):
+            self.assertEqual(self.ask(url), 202, url)
 
 
 if __name__ == "__main__":

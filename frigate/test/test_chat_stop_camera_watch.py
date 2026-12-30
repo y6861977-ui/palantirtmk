@@ -12,7 +12,25 @@ from frigate.types import JobStatusTypesEnum
 
 
 def _request(user: str, role: str) -> SimpleNamespace:
-    return SimpleNamespace(headers={"remote-user": user, "remote-role": role})
+    app = MagicMock()
+    app.frigate_config.cameras = {"front": None}
+    return SimpleNamespace(
+        app=app,
+        state=SimpleNamespace(action_log_ip="10.0.0.9"),
+        headers={"remote-user": user, "remote-role": role},
+    )
+
+
+def _entries(request: SimpleNamespace) -> list[tuple]:
+    """What the request wrote to the action log."""
+    return [
+        (entry.phase, entry.result, entry.actor, entry.camera)
+        for call in (
+            *request.app.action_log.append_batch.call_args_list,
+            *request.app.action_log.append_batch_async.call_args_list,
+        )
+        for entry in call.args[0]
+    ]
 
 
 class TestStopCameraWatch(unittest.TestCase):
@@ -25,19 +43,24 @@ class TestStopCameraWatch(unittest.TestCase):
         self.addCleanup(patch.stopall)
 
     def test_other_user_cannot_cancel(self):
-        result = _execute_stop_camera_watch(_request("bob", "viewer"))
+        request = _request("bob", "viewer")
+        request.app.action_log.append_batch_async = AsyncMock()
+        result = asyncio.run(_execute_stop_camera_watch(request))
 
         self.assertFalse(result["success"])
         self.stop.assert_not_called()
+        self.assertEqual(_entries(request), [("single", "denied", "bob", "front")])
 
     def test_creator_can_cancel(self):
-        result = _execute_stop_camera_watch(_request("alice", "viewer"))
+        request = _request("alice", "viewer")
+        result = asyncio.run(_execute_stop_camera_watch(request))
 
         self.assertTrue(result["success"])
         self.stop.assert_called_once()
+        self.assertEqual(_entries(request), [("single", "ok", "alice", "front")])
 
     def test_admin_can_cancel(self):
-        result = _execute_stop_camera_watch(_request("bob", "admin"))
+        result = asyncio.run(_execute_stop_camera_watch(_request("bob", "admin")))
 
         self.assertTrue(result["success"])
         self.stop.assert_called_once()
@@ -48,8 +71,7 @@ class TestStartCameraWatch(unittest.TestCase):
     @patch("frigate.api.chat.start_vlm_watch_job", return_value="job1")
     def test_records_caller_as_owner(self, start, _access):
         request = _request("alice", "viewer")
-        request.app = MagicMock()
-        request.app.frigate_config.cameras = {"front": None}
+        request.app.action_log.append_batch_async = AsyncMock()
         request.app.genai_manager.chat_client.supports_vision = True
 
         asyncio.run(
@@ -59,13 +81,16 @@ class TestStartCameraWatch(unittest.TestCase):
         )
 
         self.assertEqual(start.call_args.kwargs["username"], "alice")
+        self.assertEqual(
+            _entries(request),
+            [("start", "ok", "alice", "front"), ("finish", "ok", "alice", "front")],
+        )
 
     @patch("frigate.api.chat.require_camera_access", new_callable=AsyncMock)
     @patch("frigate.api.chat.start_vlm_watch_job", return_value="job1")
     def test_rejects_non_string_labels_and_clamps_duration(self, start, _access):
         request = _request("alice", "viewer")
-        request.app = MagicMock()
-        request.app.frigate_config.cameras = {"front": None}
+        request.app.action_log.append_batch_async = AsyncMock()
         request.app.genai_manager.chat_client.supports_vision = True
         arguments = {"camera": "front", "condition": "person"}
 

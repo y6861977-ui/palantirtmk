@@ -23,6 +23,8 @@ from frigate.action_log import (
     NewActionLogEntry,
 )
 from frigate.action_log import default_db_path as default_action_log_db_path
+from frigate.action_log.commands import CommandLog
+from frigate.action_log.exports import close_unfinished_exports
 from frigate.analytics.reporter import AnalyticsReporter
 from frigate.api.auth import hash_password
 from frigate.api.fastapi_app import create_fastapi_app
@@ -130,6 +132,7 @@ class FrigateApp:
         self.embeddings: EmbeddingsContext | None = None
         self.config_holder = ConfigHolder(config)
         self.action_log: ActionLog | None = None
+        self.command_log = CommandLog()
 
     @property
     def config(self) -> FrigateConfig:
@@ -274,10 +277,7 @@ class FrigateApp:
         # same object works again after a successful reopen()
         db_path = default_action_log_db_path()
         self.action_log = ActionLog.open_or_unavailable(db_path)
-
-        from frigate.action_log.commands import set_log
-
-        set_log(self.action_log)
+        self.command_log = CommandLog(self.action_log)
         if not self.action_log.available:
             logger.error(
                 "The action log is not available (%s): %s",
@@ -407,7 +407,7 @@ class FrigateApp:
 
         if self.config.mqtt.enabled:
             mqtt_client = MqttClient(self.config)
-            mqtt_client.action_log = self.action_log
+            mqtt_client.command_log = self.command_log
             comms.append(mqtt_client)
 
         notification_cameras = [
@@ -419,9 +419,9 @@ class FrigateApp:
         if notification_cameras:
             comms.append(WebPushClient(self.config, self.stop_event))
 
-        ws_client = WebSocketClient(self.config)
-        ws_client.action_log = self.action_log
-        comms.append(ws_client)
+        websocket_client = WebSocketClient(self.config)
+        websocket_client.command_log = self.command_log
+        comms.append(websocket_client)
         comms.append(self.inter_process_communicator)
 
         self.dispatcher = Dispatcher(
@@ -751,6 +751,8 @@ class FrigateApp:
         # Reap any Export rows still marked in_progress from a previous
         # session (crash, kill, broken migration). Runs synchronously before
         # uvicorn binds so no API request can observe a stale row.
+        if self.action_log:
+            close_unfinished_exports(self.action_log)
         reap_stale_exports()
 
         self.init_inter_process_communicator()
@@ -882,6 +884,7 @@ class FrigateApp:
         self.camera_maintainer.join()
         self.db.stop()
 
+        self.command_log.close()
         if self.action_log:
             self.action_log.close()
 

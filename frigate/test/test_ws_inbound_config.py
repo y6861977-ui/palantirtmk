@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+from frigate.action_log.commands import CommandLog
 from frigate.comms.ws import WebSocketClient
 from frigate.config import FrigateConfig
 
@@ -40,6 +41,9 @@ class TestInboundAuthorizationFollowsConfig(unittest.TestCase):
         self.dispatcher = MagicMock()
         self.client = WebSocketClient(_config(["cam_a"]))
         self.client.subscribe(self.dispatcher)
+        self.client.attach_dispatcher(MagicMock())
+        # commands are only carried out when they can be recorded
+        self.client.command_log = CommandLog(MagicMock())
 
         # Start the client without binding a real server so the handler class
         # it builds can be driven directly.

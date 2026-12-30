@@ -7,6 +7,8 @@ import logging
 import operator
 import time
 import uuid
+from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime
 from functools import reduce
 from typing import Any, Literal
@@ -17,13 +19,15 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from frigate.action_log import ActionLogWriteError
-from frigate.action_log.commands import (
-    build_export_context,
-    chat_action_guard,
-    export_initiators,
-    write_export_start,
+from frigate.action_log.api import (
+    record_chat_picture,
+    request_entry,
+    set_request_camera,
+    write_before_tool,
+    write_tool_result,
 )
+from frigate.action_log.command_values import command_value
+from frigate.action_log.exports import log_exports
 from frigate.api.auth import (
     allow_any_authenticated,
     get_allowed_cameras_for_filter,
@@ -545,10 +549,7 @@ async def _execute_find_similar_objects(
 
 @router.post(
     "/chat/execute",
-    dependencies=[
-        Depends(allow_any_authenticated()),
-        Depends(chat_action_guard("camera.command")),
-    ],
+    dependencies=[Depends(allow_any_authenticated())],
     summary="Execute a tool",
     description="Execute a tool function call from an LLM.",
 )
@@ -616,6 +617,7 @@ async def _execute_get_live_context(
         }
 
     if camera not in allowed_cameras:
+        await _record_refused_tool(request, "access.denied", camera, "get_live_context")
         return {
             "error": f"Camera '{camera}' not found or access denied",
             "available_cameras": allowed_cameras,
@@ -664,6 +666,9 @@ async def _execute_get_live_context(
                 # Pass image URL so it can be injected as a user message
                 # (images can't be in tool results)
                 result["_image_url"] = image_url
+                record_chat_picture(
+                    request, "view.live", camera, _provider_name(chat_client)
+                )
 
         return result
 
@@ -718,6 +723,31 @@ def _encode_frame_data_url(frame: np.ndarray, target_height: int = 480) -> str:
     return f"data:image/jpeg;base64,{b64}"
 
 
+async def _record_refused_tool(
+    request: Request, action: str, camera: str | None, tool: str
+) -> None:
+    """Note in the action log that the person may not do what a tool would."""
+    known = camera in request.app.frigate_config.cameras
+    await write_tool_result(
+        request,
+        request_entry(
+            request,
+            action,
+            via="ai_chat",
+            result="denied",
+            # the name comes from the model, so only a real one is stored
+            camera=camera if known else None,
+            details={"tool": tool},
+        ),
+    )
+
+
+def _provider_name(chat_client: Any) -> str:
+    """The provider that receives a picture, for the action log."""
+    provider = chat_client.genai_config.provider
+    return str(getattr(provider, "value", provider))
+
+
 def _request_roles(request: Request) -> list[str]:
     """Roles from the auth proxy header, split on the configured separator."""
     separator = request.app.frigate_config.proxy.separator
@@ -729,10 +759,13 @@ async def _execute_set_camera_state(
     request: Request,
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
+    camera = str(arguments.get("camera") or "").strip()
     if "admin" not in _request_roles(request):
+        await _record_refused_tool(
+            request, "camera.command", camera, "set_camera_state"
+        )
         return {"error": "Admin privileges required to change camera settings."}
 
-    camera = arguments.get("camera", "").strip()
     feature = arguments.get("feature", "").strip()
     value = arguments.get("value", "").strip()
 
@@ -745,6 +778,7 @@ async def _execute_set_camera_state(
     if feature == "profile":
         if camera != "*":
             return {"error": "Profile feature requires camera='*'."}
+        await _record_camera_command(request, [None], feature, value)
         dispatcher._receive("profile/set", value)
         return {"success": True, "camera": camera, "feature": feature, "value": value}
 
@@ -758,10 +792,30 @@ async def _execute_set_camera_state(
     else:
         cameras = [camera]
 
+    await _record_camera_command(request, cameras, feature, value)
     for cam in cameras:
         dispatcher._receive(f"{cam}/{feature}/set", value)
 
     return {"success": True, "camera": camera, "feature": feature, "value": value}
+
+
+async def _record_camera_command(
+    request: Request, cameras: Sequence[str | None], feature: str, value: str
+) -> None:
+    """Record a command before it is carried out, one entry per camera."""
+    details = {
+        "function": feature,
+        **command_value(request.app.frigate_config, feature, value),
+    }
+    await write_before_tool(
+        request,
+        *(
+            request_entry(
+                request, "camera.command", via="ai_chat", camera=cam, details=details
+            )
+            for cam in cameras
+        ),
+    )
 
 
 def _execute_get_categorized_object_names(
@@ -831,6 +885,7 @@ async def _execute_create_export(
         return {"error": f"Camera '{camera}' not found."}
 
     if camera not in allowed_cameras:
+        await _record_refused_tool(request, "export.create", camera, "create_export")
         return {"error": f"Camera '{camera}' not found or access denied"}
 
     if end_time <= start_time:
@@ -846,6 +901,9 @@ async def _execute_create_export(
     export_case_id = (arguments.get("export_case_id") or "").strip() or None
     if export_case_id is not None:
         if "admin" not in _request_roles(request):
+            await _record_refused_tool(
+                request, "export.create", camera, "create_export"
+            )
             return {"error": "Only admins can attach exports to an existing case."}
         try:
             ExportCase.get(ExportCase.id == export_case_id)
@@ -868,23 +926,7 @@ async def _execute_create_export(
         export_case_id,
         chapters=config.cameras[camera].record.export.chapters,
     )
-    context = build_export_context(
-        request,
-        camera=camera,
-        name=name,
-        export_case_id=export_case_id,
-        via="ai_chat",
-        start_time=start_time,
-        end_time=end_time,
-    )
-    action_log = getattr(request.app, "action_log", None)
-    if action_log is not None:
-        try:
-            write_export_start(action_log, context)
-        except ActionLogWriteError:
-            return {"error": "Action log unavailable, export cancelled."}
-        export_initiators.register(export_job.id, context)
-
+    await asyncio.to_thread(log_exports, request, [export_job], via="ai_chat")
     try:
         start_export_job(config, export_job)
     except ExportQueueFullError:
@@ -924,6 +966,9 @@ async def _execute_get_event_image(
         return {"error": f"Could not find event {event_id}."}
 
     if event.camera not in allowed_cameras:
+        await _record_refused_tool(
+            request, "access.denied", event.camera, "get_event_image"
+        )
         return {"error": f"Event {event_id} not found or access denied"}
 
     chat_client = request.app.genai_manager.chat_client
@@ -972,6 +1017,13 @@ async def _execute_get_event_image(
         result["note"] = note
 
     result["_image_url"] = _encode_frame_data_url(frame)
+    record_chat_picture(
+        request,
+        "view.images",
+        event.camera,
+        _provider_name(chat_client),
+        str(event.id),
+    )
     result["_image_text"] = (
         f"Here is the {image_type} for event {event.id} "
         f"({event.sub_label or event.label} on {event.camera})."
@@ -1029,7 +1081,7 @@ async def _execute_tool_internal(
     elif tool_name == "start_camera_watch":
         return await _execute_start_camera_watch(request, arguments)
     elif tool_name == "stop_camera_watch":
-        return _execute_stop_camera_watch(request)
+        return await _execute_stop_camera_watch(request)
     elif tool_name == "get_profile_status":
         return _execute_get_profile_status(request)
     elif tool_name == "get_recap":
@@ -1074,7 +1126,11 @@ async def _execute_start_camera_watch(
     if camera not in config.cameras:
         return {"error": f"Camera '{camera}' not found."}
 
-    await require_camera_access(camera, request=request)
+    try:
+        await require_camera_access(camera, request=request)
+    except HTTPException:
+        await _record_refused_tool(request, "ai.watch", camera, "start_camera_watch")
+        raise
 
     if zones:
         zones = _resolve_zones(zones, config, [camera])
@@ -1084,6 +1140,17 @@ async def _execute_start_camera_watch(
     if chat_client is None or not chat_client.supports_vision:
         return {"error": "VLM watch requires a chat model with vision support."}
 
+    entry = request_entry(
+        request,
+        "ai.watch",
+        via="ai_chat",
+        phase="start",
+        camera=camera,
+        request_id=uuid.uuid4().hex,
+        details={"operation": "start", "max_duration_minutes": max_duration_minutes},
+    )
+    await write_before_tool(request, entry)
+    result = "error"
     try:
         job_id = start_vlm_watch_job(
             camera=camera,
@@ -1097,9 +1164,14 @@ async def _execute_start_camera_watch(
             zones=zones,
             username=request.headers.get("remote-user", ""),
         )
+        result = "ok"
     except RuntimeError as e:
         logger.exception("Failed to start VLM watch job: %s", e)
         return {"error": "Failed to start VLM watch job."}
+    finally:
+        await write_tool_result(
+            request, replace(entry, phase="finish", result=result, details=None)
+        )
 
     return {
         "success": True,
@@ -1118,10 +1190,27 @@ def _can_cancel_watch_job(request: Request, job: VLMWatchJob) -> bool:
     return role == "admin" or username == job.username
 
 
-def _execute_stop_camera_watch(request: Request) -> dict[str, Any]:
+async def _execute_stop_camera_watch(request: Request) -> dict[str, Any]:
     job = get_vlm_watch_job()
-    if job is not None and not _can_cancel_watch_job(request, job):
-        return {"success": False, "message": "Not authorized to cancel this watch job."}
+    if job is not None:
+        if not _can_cancel_watch_job(request, job):
+            await _record_refused_tool(
+                request, "ai.watch", job.camera, "stop_camera_watch"
+            )
+            return {
+                "success": False,
+                "message": "Not authorized to cancel this watch job.",
+            }
+        await write_before_tool(
+            request,
+            request_entry(
+                request,
+                "ai.watch",
+                via="ai_chat",
+                camera=job.camera,
+                details={"operation": "stop"},
+            ),
+        )
 
     cancelled = stop_vlm_watch_job()
     if cancelled:
@@ -1495,10 +1584,7 @@ async def _execute_pending_tools(
 
 @router.post(
     "/chat/completion",
-    dependencies=[
-        Depends(allow_any_authenticated()),
-        Depends(chat_action_guard("other.change")),
-    ],
+    dependencies=[Depends(allow_any_authenticated())],
     summary="Chat completion with tool calling",
     description=(
         "Send a chat message to the configured GenAI provider with tool calling support. "
@@ -1883,10 +1969,7 @@ async def chat_completion(
 
 @router.post(
     "/vlm/monitor",
-    dependencies=[
-        Depends(allow_any_authenticated()),
-        Depends(chat_action_guard("ai.watch", camera_from_body=True)),
-    ],
+    dependencies=[Depends(allow_any_authenticated())],
     summary="Start a VLM watch job",
     description=(
         "Start monitoring a camera with the vision provider. "
@@ -1972,10 +2055,7 @@ async def get_vlm_monitor(request: Request) -> JSONResponse:
 
 @router.delete(
     "/vlm/monitor",
-    dependencies=[
-        Depends(allow_any_authenticated()),
-        Depends(chat_action_guard("ai.watch")),
-    ],
+    dependencies=[Depends(allow_any_authenticated())],
     summary="Cancel the current VLM watch job",
     description="Cancels the running watch job if one exists.",
 )
@@ -1987,6 +2067,7 @@ async def cancel_vlm_monitor(request: Request) -> JSONResponse:
             status_code=404,
         )
 
+    set_request_camera(request, job.camera)
     if not _can_cancel_watch_job(request, job):
         return JSONResponse(
             content={

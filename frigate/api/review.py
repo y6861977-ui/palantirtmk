@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from peewee import Case, DoesNotExist, fn, operator
 from playhouse.shortcuts import model_to_dict
 
-from frigate.action_log.api import FINISH_DETAILS_STATE_KEY
+from frigate.action_log.api import camera_details, set_finish_details
 from frigate.api.auth import (
     allow_any_authenticated,
     get_allowed_cameras_for_filter,
@@ -587,10 +587,10 @@ def delete_reviews(request: Request, body: ReviewModifyMultipleBody):
         .iterator()
     )
     recording_ids = []
-    deleted_cameras = set()
+    review_cameras = []
 
     for review in reviews:
-        deleted_cameras.add(review["camera"])
+        review_cameras.append(review["camera"])
         start_time = review["start_time"]
         end_time = review["end_time"]
         camera_name = review["camera"]
@@ -613,13 +613,12 @@ def delete_reviews(request: Request, body: ReviewModifyMultipleBody):
         UserReviewStatus.review_segment << list_of_ids
     ).execute()
 
-    setattr(
-        request.state,
-        FINISH_DETAILS_STATE_KEY,
+    set_finish_details(
+        request,
         {
-            "deleted": len(list_of_ids),
+            "deleted": len(review_cameras),
             "recordings_deleted": len(recording_ids),
-            "cameras": sorted(deleted_cameras)[:20],
+            "cameras": camera_details(review_cameras),
         },
     )
 

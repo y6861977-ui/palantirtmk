@@ -19,7 +19,11 @@ from fastapi.responses import JSONResponse
 from peewee import DoesNotExist, fn, operator
 from playhouse.shortcuts import model_to_dict
 
-from frigate.action_log.api import FINISH_DETAILS_STATE_KEY
+from frigate.action_log.api import (
+    camera_details,
+    note_pictures,
+    set_finish_details,
+)
 from frigate.api.auth import (
     allow_any_authenticated,
     get_allowed_cameras_for_filter,
@@ -103,6 +107,7 @@ def _build_attribute_filter_clause(attributes: str):
 def events(
     params: EventsQueryParams = Depends(),
     allowed_cameras: list[str] = Depends(get_allowed_cameras_for_filter),
+    request: Request = None,
 ):
     camera = params.camera
     cameras = params.cameras
@@ -372,7 +377,10 @@ def events(
         .iterator()
     )
 
-    return JSONResponse(content=list(events))
+    events = list(events)
+    if request is not None:
+        note_pictures(request, events)
+    return JSONResponse(content=events)
 
 
 @router.get(
@@ -514,6 +522,7 @@ async def event_ids(ids: str, request: Request):
     for event in events:
         await require_camera_access(event["camera"], request=request)
 
+    note_pictures(request, events)
     return JSONResponse(events)
 
 
@@ -893,6 +902,7 @@ def events_search(
 
     # Limit the number of events returned
     processed_events = processed_events[offset:][:limit]
+    note_pictures(request, processed_events)
 
     return JSONResponse(content=processed_events)
 
@@ -1011,7 +1021,9 @@ async def event(event_id: str, request: Request):
     try:
         event = Event.get(Event.id == event_id)
         await require_camera_access(event.camera, request=request)
-        return model_to_dict(event)
+        found = model_to_dict(event)
+        note_pictures(request, [found])
+        return found
     except DoesNotExist:
         return JSONResponse(content="Event not found", status_code=404)
 
@@ -1669,14 +1681,7 @@ async def delete_single_event(event_id: str, request: Request) -> dict:
     """,
 )
 async def delete_event(request: Request, event_id: str):
-    event = Event.get_or_none(Event.id == event_id)
     result = await delete_single_event(event_id, request)
-    if result["success"]:
-        setattr(
-            request.state,
-            FINISH_DETAILS_STATE_KEY,
-            {"deleted": 1, "camera": event.camera if event else None},
-        )
     status_code = 200 if result["success"] else 404
     return JSONResponse(content=result, status_code=status_code)
 
@@ -1708,23 +1713,25 @@ async def delete_events(request: Request, body: EventsDeleteBody):
         .iterator()
     }
 
-    for event_id in body.event_ids:
-        result = await delete_single_event(event_id, request)
-        if result["success"]:
-            deleted_events.append(event_id)
-        else:
-            not_found_events.append(event_id)
-
-    cameras = sorted({event_cameras[e] for e in deleted_events if e in event_cameras})
-    setattr(
-        request.state,
-        FINISH_DETAILS_STATE_KEY,
-        {
-            "deleted": len(deleted_events),
-            "not_found": len(not_found_events),
-            "cameras": cameras[:20],
-        },
-    )
+    try:
+        for event_id in body.event_ids:
+            result = await delete_single_event(event_id, request)
+            if result["success"]:
+                deleted_events.append(event_id)
+            else:
+                not_found_events.append(event_id)
+    finally:
+        # also when a deletion fails halfway: the earlier ones are done
+        set_finish_details(
+            request,
+            {
+                "deleted": len(deleted_events),
+                "not_found": len(not_found_events),
+                "cameras": camera_details(
+                    event_cameras[e] for e in deleted_events if e in event_cameras
+                ),
+            },
+        )
 
     response = {
         "success": True,
