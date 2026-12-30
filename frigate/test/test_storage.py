@@ -694,11 +694,12 @@ class TestStorageNotices(unittest.TestCase):
                 "needs_refresh": False,
             }
         }
-        with patch(
-            "frigate.storage.shutil.disk_usage"
-        ) as usage, patch(
-            "frigate.storage.clear_and_unlink",
-            side_effect=OSError(30, "read-only"),
+        with (
+            patch("frigate.storage.shutil.disk_usage") as usage,
+            patch(
+                "frigate.storage.clear_and_unlink",
+                side_effect=OSError(30, "read-only"),
+            ),
         ):
             usage.return_value.free = 50 * 2**20
             usage.return_value.total = 100 * 2**30
@@ -718,15 +719,18 @@ class TestStorageNotices(unittest.TestCase):
             }
         }
         self._seed_segment("old", 2)
-        with patch(
-            "frigate.storage.shutil.disk_usage"
-        ) as usage, patch("frigate.storage.RECORD_DIR", self.test_dir):
+        with (
+            patch("frigate.storage.shutil.disk_usage") as usage,
+            patch("frigate.storage.RECORD_DIR", self.test_dir),
+        ):
             usage.return_value.free = 0.5 * 2**20
             usage.return_value.total = 100 * 2**30
             self.storage._maintain_once()
 
         raised = [
-            c for c in self.raise_notice.call_args_list if c.args[0] == "storage_space_low"
+            c
+            for c in self.raise_notice.call_args_list
+            if c.args[0] == "storage_space_low"
         ]
         self.assertEqual(raised, [])
 
@@ -831,11 +835,12 @@ class TestStorageNotices(unittest.TestCase):
                 "needs_refresh": False,
             }
         }
-        with patch(
-            "frigate.storage.shutil.disk_usage"
-        ) as usage, patch(
-            "frigate.storage.clear_and_unlink",
-            side_effect=OSError(30, "read-only"),
+        with (
+            patch("frigate.storage.shutil.disk_usage") as usage,
+            patch(
+                "frigate.storage.clear_and_unlink",
+                side_effect=OSError(30, "read-only"),
+            ),
         ):
             usage.return_value.free = 10 * 2**20
             usage.return_value.total = 100 * 2**30

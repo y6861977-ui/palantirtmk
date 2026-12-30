@@ -1167,9 +1167,7 @@ class RecordingMaintainer(threading.Thread):
             # a full or read-only disk often fails first on the folder of a
             # new hour; report it like a failed move instead of raising
             logger.error(f"Unable to create recording directory {directory}: {e}")
-            self._set_recording_error(
-                camera, self._classify_recording_error(e, None)
-            )
+            self._set_recording_error(camera, self._classify_recording_error(e, None))
             self.drop_segment(cache_path)
             return None
 

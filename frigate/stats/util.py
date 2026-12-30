@@ -355,9 +355,7 @@ def stats_snapshot(
             "ffmpeg_pid": ffmpeg_pid,
             "audio_rms": round(camera_stats.audio_rms.value, 4),
             "audio_dBFS": round(camera_stats.audio_dBFS.value, 4),
-            "record": recording_health(
-                camera_stats, camera_config.record.enabled
-            ),
+            "record": recording_health(camera_stats, camera_config.record.enabled),
             **connection_quality,
         }
 

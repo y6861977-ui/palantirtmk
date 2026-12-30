@@ -300,9 +300,7 @@ class StorageMaintainer(threading.Thread):
         # the disk holds what is free plus the archive already on it: a disk
         # that rotates a small full archive is large enough, an empty small
         # disk is not
-        used_mb = (
-            Recordings.select(fn.SUM(Recordings.segment_size)).scalar() or 0
-        )
+        used_mb = Recordings.select(fn.SUM(Recordings.segment_size)).scalar() or 0
         days_fit = (free_mb + used_mb) / hourly_bandwidth / 24
         days_configured = self.configured_retention_days()
 

@@ -286,6 +286,7 @@ class TestSystemDiskReserve(unittest.TestCase):
         with patch("frigate.record.maintainer.shutil.disk_usage", return_value=usage):
             self.assertFalse(maintainer._system_disk_below_reserve())
 
+
 class TestMoveSegmentFailures(unittest.TestCase):
     """Failures before the move must surface as the per-camera state."""
 
@@ -307,8 +308,11 @@ class TestMoveSegmentFailures(unittest.TestCase):
         open(cache, "wb").write(b"x")
 
         async def run():
-            with patch.object(maint_mod, "RECORD_DIR", self.dir), patch.object(
-                maint_mod.os, "makedirs", side_effect=OSError(errno.ENOSPC, "full")
+            with (
+                patch.object(maint_mod, "RECORD_DIR", self.dir),
+                patch.object(
+                    maint_mod.os, "makedirs", side_effect=OSError(errno.ENOSPC, "full")
+                ),
             ):
                 return await self.maintainer.move_segment(
                     camera="cam",
@@ -336,9 +340,9 @@ class TestMoveSegmentFailures(unittest.TestCase):
         from peewee_migrate import Router
         from playhouse.sqliteq import SqliteQueueDatabase
 
+        from frigate.config import FrigateConfig
         from frigate.models import Event, Recordings
         from frigate.storage import StorageMaintainer
-        from frigate.config import FrigateConfig
         from frigate.test.const import TEST_DB, TEST_DB_CLEANUPS, TEST_DB_PRAGMAS
 
         migrate_db = SqliteDatabase(TEST_DB, pragmas=TEST_DB_PRAGMAS)
@@ -379,16 +383,32 @@ class TestMoveSegmentFailures(unittest.TestCase):
             oldest = os.path.join(self.dir, "oldest")
             open(oldest, "wb").write(b"x")
             Recordings.create(
-                id="oldest", camera="front_door", path=oldest, start_time=1,
-                end_time=2, duration=1, segment_size=1, motion=0, objects=0,
-                dBFS=0, audio_duration=0,
+                id="oldest",
+                camera="front_door",
+                path=oldest,
+                start_time=1,
+                end_time=2,
+                duration=1,
+                segment_size=1,
+                motion=0,
+                objects=0,
+                dBFS=0,
+                audio_duration=0,
             )
             newer = os.path.join(self.dir, "newer")
             open(newer, "wb").write(b"x")
             Recordings.create(
-                id="newer", camera="front_door", path=newer, start_time=2,
-                end_time=3, duration=1, segment_size=2, motion=0, objects=0,
-                dBFS=0, audio_duration=0,
+                id="newer",
+                camera="front_door",
+                path=newer,
+                start_time=2,
+                end_time=3,
+                duration=1,
+                segment_size=2,
+                motion=0,
+                objects=0,
+                dBFS=0,
+                audio_duration=0,
             )
 
             from frigate.storage import clear_and_unlink as real_clear
