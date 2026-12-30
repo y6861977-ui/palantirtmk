@@ -6,12 +6,15 @@ testing-scripts/action_log_nginx_integration.py checks the same with the
 complete nginx.conf.
 """
 
+import base64
 import json
 import threading
 import time
 import unittest
 from unittest.mock import Mock, patch
 
+import cv2
+import numpy as np
 from fastapi import Response
 
 from frigate.action_log import (
@@ -453,10 +456,16 @@ class TestViewingApi(BaseTestHttp):
             )
             self.assertIn("resource", json.loads(entry["details"]))
 
+    @staticmethod
+    def add_thumbnails() -> None:
+        _, picture = cv2.imencode(".jpg", np.zeros((90, 160, 3), np.uint8))
+        Event.update(thumbnail=base64.b64encode(picture).decode()).execute()
+
     def test_a_download_is_never_hidden_in_a_view(self) -> None:
         self.insert_mock_event("e1")
-        url = "/events/e1/snapshot.jpg"
-        self.client.get(url)
+        self.add_thumbnails()
+        url = "/events/e1/thumbnail.jpg"
+        self.assertEqual(self.client.get(url).status_code, 200)
         for value in ("true", "1", "yes", "True"):
             self.client.get(f"{url}?download={value}")
         self.client.get(f"{url}?download=false")
@@ -499,8 +508,9 @@ class TestViewingApi(BaseTestHttp):
     def test_pictures_do_not_name_one_of_many(self) -> None:
         self.insert_mock_event("e1")
         self.insert_mock_event("e2")
+        self.add_thumbnails()
         for event in ("e1", "e2"):
-            self.client.get(f"/events/{event}/snapshot.jpg?download=0")
+            self.client.get(f"/events/{event}/thumbnail.jpg?download=0")
         (entry,) = self.entries("view.images")
         self.assertEqual((entry["camera"], entry["object_id"]), ("front_door", None))
 
@@ -524,6 +534,27 @@ class TestViewingApi(BaseTestHttp):
         (entry,) = self.entries("view.live")
         self.assertEqual(json.loads(entry["details"])["kind"], "latest")
 
+    def test_a_picture_that_does_not_exist_is_no_view(self) -> None:
+        url = f"/preview/front_door/start/{HOUR}/end/{HOUR + 3600}"
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.entries("view."), [])
+
+    def test_a_silent_camera_is_marked(self) -> None:
+        processor = Mock()
+        processor.get_current_frame.return_value = np.zeros((72, 128, 3), np.uint8)
+        self.app.detected_frames_processor = processor
+        for age in (0, 3600, 3600, 0):
+            processor.get_current_frame_time.return_value = time.time() - age
+            self.client.get("/front_door/latest.jpg")
+        self.assertEqual(
+            [
+                (entry["result"], json.loads(entry["details"]).get("no_signal"))
+                for entry in self.entries("view.live")
+            ],
+            # without an older picture only a notice is shown
+            [("ok", None), ("error", True)],
+        )
+
 
 class TestLiveThroughNginx(DownloadTestCase):
     def setUp(self) -> None:
@@ -538,6 +569,16 @@ class TestLiveThroughNginx(DownloadTestCase):
             (e["actor"], e["camera"], e["result"], json.loads(e["details"]))
             for e in self.entries("view.live")
         ]
+
+    def test_a_silent_camera_is_marked(self) -> None:
+        processor = Mock()
+        self.app.detected_frames_processor = processor
+        for age in (3600, 3600, 0):
+            processor.get_current_frame_time.return_value = time.time() - age
+            self.assertEqual(self.ask("/live/mse/api/ws?src=cam1"), 202)
+        self.assertEqual(
+            [found.get("no_signal") for *_, found in self.live()], [True, None]
+        )
 
     def test_one_entry_per_person_camera_and_kind(self) -> None:
         with patch("frigate.action_log.media_auth.os.path.isfile", return_value=True):

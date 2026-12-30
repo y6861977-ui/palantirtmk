@@ -26,6 +26,7 @@ from tzlocal import get_localzone_name
 
 from frigate.action_log.api import (
     is_head_request,
+    mark_no_picture,
     set_request_camera,
     set_video_range,
 )
@@ -288,6 +289,7 @@ async def latest_frame(
                         )
 
                 frame = request.app.camera_error_image
+                mark_no_picture(request)
 
         if frame is None:
             return JSONResponse(

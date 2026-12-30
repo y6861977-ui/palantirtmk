@@ -187,6 +187,9 @@ def run_app(folder: str, broken: bool) -> None:
                 current_frame_time=time.time(),
             )
 
+        def get_current_frame_time(self, camera: str) -> float:
+            return time.time()
+
         def get_current_frame(self, camera: str, _: dict) -> Any:
             return np.zeros((90, 160, 3), np.uint8)
 

@@ -889,5 +889,40 @@ class TestOwnership(ServiceTestCase):
         self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
 
 
+class TestCameraNames(ServiceTestCase):
+    def test_every_way_in_adds_the_name_of_the_moment(self) -> None:
+        names = {"cam_1": "Ворота", "cam_2": None}
+        log = self.make(camera_name=names.get)
+        log.append(strict(camera="cam_1"))
+        names["cam_1"] = "Касса"
+        log.append(entry(camera="cam_1", details={"kind": "mse"}))
+        asyncio.run(log.append_async(entry(camera="cam_1")))
+        log.append_batch([entry(camera="cam_2"), entry(camera="gone"), entry()])
+        log.append(strict(details={"cameras": ["cam_1", "cam_2"]}))
+        # what the caller knows better stays
+        log.append(entry(camera="cam_1", details={"camera_name": "Двор"}))
+        log.close()
+
+        found = [
+            json.loads(row[0]) if row[0] else None
+            for row in sqlite3.connect(self.db_path).execute(
+                "SELECT details FROM action_log WHERE actor = 'aman' ORDER BY seq"
+            )
+        ]
+        self.assertEqual(
+            found,
+            [
+                {"camera_name": "Ворота"},
+                {"camera_name": "Касса", "kind": "mse"},
+                {"camera_name": "Касса"},
+                None,
+                None,
+                None,
+                {"cameras": ["cam_1", "cam_2"], "camera_names": {"cam_1": "Касса"}},
+                {"camera_name": "Двор"},
+            ],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

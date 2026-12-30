@@ -35,6 +35,7 @@ from fastapi import Request
 
 from frigate.action_log import ActionLogError, NewActionLogEntry
 from frigate.action_log.api import (
+    camera_is_silent,
     get_view_grouping,
     get_view_recorder,
     is_download_flag,
@@ -92,19 +93,27 @@ def media_path(original_url: str | None) -> str | None:
 
 
 def classify_file(
-    path: str, config: FrigateConfig, *, download: bool = False
+    path: str,
+    config: FrigateConfig,
+    *,
+    download: bool = False,
+    played: bool = False,
 ) -> MediaDownload | None:
     """Map a normalized media path to what is done with the file.
 
     The action is `view.images` for pictures and the timeline previews, except
     for a picture asked for as a download. None when no file is named.
+
+    Args:
+        played: The browser says that a page plays the file. It leaves the
+            system all the same, so `play.export` is as strict as a download.
     """
     root, _, name = path.lstrip("/").partition("/")
     if not name:
         return None
 
     if root == "exports":
-        action = "download.export"
+        action = "play.export" if played else "download.export"
     elif root == "recordings":
         action = "download.recording"
     elif name.startswith("previews/") or name.lower().endswith(_IMAGE_EXTENSIONS):
@@ -253,7 +262,12 @@ def log_media_request(
 
     query = split_request_uri(request.headers.get("x-original-url", ""))[1]
     flags = parse_qs(query, keep_blank_values=True).get("download", [])
-    download = classify_file(path, config, download=is_download_flag(flags))
+    download = classify_file(
+        path,
+        config,
+        download=is_download_flag(flags),
+        played=request.headers.get("x-original-fetch-dest") == "video",
+    )
     if download is None:
         return None
 
@@ -395,6 +409,8 @@ def _log_live_view(
         if stream:
             # `/auth` let only existing streams through
             details["stream"] = stream
+        if camera_is_silent(request.app, camera):
+            details["no_signal"] = True
         if kind == "jsmpeg" and not _may_see(role, camera, config):
             # nginx connects, but the server of the pictures sends none
             log_media_denial(request, actor_kind=actor_kind, actor=actor, role=role)

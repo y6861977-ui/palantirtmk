@@ -138,6 +138,23 @@ class ConfigRouteTestCase(BaseTestHttp):
 
 
 class TestConfigChangeEntries(ConfigRouteTestCase):
+    def test_a_removed_camera_keeps_its_name(self) -> None:
+        settings = json.loads(json.dumps(self.minimal_config))
+        settings["cameras"]["cam_1"] = {
+            **settings["cameras"]["front_door"],
+            "friendly_name": "Ворота",
+        }
+        self.write(self.dump(settings))
+        self.assertEqual(
+            self.set(data={"cameras": {"cam_1": ""}}).status_code, 200
+        )
+        (entry,) = [
+            e
+            for e in read_entries(self.app.action_log)
+            if e["action"] == "camera.delete"
+        ]
+        self.assertEqual(json.loads(entry["details"])["camera_name"], "Ворота")
+
     def test_saving_identical_settings_changes_no_camera(self) -> None:
         self.assertEqual(self.save(self.read()).status_code, 200)
         self.assertEqual(self.changes(), [("config.change", "ok", None, [])])

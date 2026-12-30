@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo } from "react";
 import axios from "axios";
 import useSWR from "swr";
 import { useWs } from "@/api/ws";
+import { useIsAdmin } from "@/hooks/use-is-admin";
 import type { Notice } from "@/types/notice";
 
 /** When a hidden notice was acknowledged or muted. */
@@ -13,13 +14,18 @@ export function hiddenAt(notice: Notice): number {
  * Active notices come from a REST snapshot, then from every `notices`
  * websocket payload. Hidden notices are fetched only while the hidden list is
  * shown, and again when the active list changes or the tab regains focus.
+ *
+ * Only an administrator may read them. For anyone else nothing is requested:
+ * the refusal would stand in the action log as if they had tried something.
  */
 export function useNotices(showHidden: boolean) {
-  const { data: initial, mutate } = useSWR<Notice[]>("notices", {
-    revalidateOnFocus: false,
-  });
+  const isAdmin = useIsAdmin();
+  const { data: initial, mutate } = useSWR<Notice[]>(
+    isAdmin ? "notices" : null,
+    { revalidateOnFocus: false },
+  );
   const { data: all, mutate: mutateHidden } = useSWR<Notice[]>(
-    showHidden ? ["notices", { include_hidden: true }] : null,
+    isAdmin && showHidden ? ["notices", { include_hidden: true }] : null,
   );
   const {
     value: { payload },

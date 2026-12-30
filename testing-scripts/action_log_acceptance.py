@@ -180,7 +180,8 @@ class Expected:
     end_ms: int
     pair: bool = False
     until_ms: int = 0
-    result: str = "ok"
+    # several when the answer does not tell which one is right
+    result: str | tuple[str, ...] = "ok"
     end_result: str = "ok"
     via: str = "web"
     camera: str | None = None
@@ -202,7 +203,6 @@ class Expected:
             "role": self.person.role,
             "via": self.via,
             "phase": "start" if self.pair or self.late else "single",
-            "result": self.result,
             "camera": self.camera,
         }
         if self.person.kind != "mqtt" and ip is not None:
@@ -212,6 +212,9 @@ class Expected:
         if not self.any_range:
             wanted["range_start"], wanted["range_end"] = self.range_ms or (None, None)
         wrong = [name for name, value in wanted.items() if entry[name] != value]
+        results = (self.result,) if isinstance(self.result, str) else self.result
+        if entry["result"] not in results:
+            wrong.append("result")
         if not _holds(entry["details"], self.details):
             wrong.append("details")
         if not self.begin_ms - SLACK_MS <= entry["ts_ms"] <= self.end_ms + SLACK_MS:
@@ -695,6 +698,7 @@ class Acceptance:
         )
         self.guest = f"{run}_guest"
         self.role = f"{run}_role"
+        self.camera_name = "Проба журнала"
         self.camera_one, self.camera_two = f"{run}_cam1", f"{run}_cam2"
         self.passwords = {
             name: f"Zq7-{secrets.token_hex(12)}"
@@ -1146,8 +1150,15 @@ class Acceptance:
         streams = self.site.call(self.owner, "GET", "/api/go2rtc/streams").json()
         return camera if isinstance(streams, dict) and camera in streams else None
 
+    def _is_silent(self, camera: str) -> bool:
+        """Whether the program gets no frames from a camera right now."""
+        stats = self.site.call(self.owner, "GET", "/api/stats").json()
+        found = ((stats or {}).get("cameras") or {}).get(camera) or {}
+        return found.get("camera_fps") == 0
+
     def try_live(self) -> None:
         camera = self.camera().camera
+        silent = self._is_silent(camera)
         name = quote(camera)
         stream = self._streams(camera)
         ways: list[tuple[str, str, str, str]] = [
@@ -1180,7 +1191,10 @@ class Acceptance:
                             self.want(row, title, answer, 200)
                         if again:
                             continue
-                        details: dict[str, Any] = {"kind": kind}
+                        details: dict[str, Any] = {
+                            "kind": kind,
+                            "no_signal": True if silent else None,
+                        }
                         if kind in ("mse", "webrtc"):
                             details["stream"] = stream
                         self.expect(
@@ -1191,7 +1205,8 @@ class Acceptance:
                             answer,
                             via=via,
                             camera=camera,
-                            result=result_of(answer),
+                            # a notice instead of a picture counts as failed
+                            result=("ok", "error") if silent else result_of(answer),
                             details=details,
                         )
 
@@ -1330,6 +1345,16 @@ class Acceptance:
                     result=result_of(answers[0]),
                 )
 
+        with self.table.row("Картинки, которых нет: просмотр не пишется") as row:
+            row.checks += 1
+            answer = self.site.call(
+                self.viewer,
+                "GET",
+                f"/api/preview/{name}/start/{LONG_AGO}/end/{LONG_AGO + 3600}",
+            )
+            # an entry for it would be found as one too many
+            self.want(row, "Превью за 2001 год", answer, 404)
+
         with self.table.row("Событие: создание, снимки, скачивание, удаление") as row:
             answer = self.change(
                 row,
@@ -1465,7 +1490,7 @@ class Acceptance:
                 {"name": f"{self.run} custom", "ffmpeg_output_args": "-c copy"},
             )
 
-        with self.table.row("Скачивание экспорта: каждый раз запись") as row:
+        with self.table.row("Экспорт: скачивание и просмотр различаются") as row:
             if record is None:
                 raise NotTried("нет готового экспорта")
             file = record["video_path"].rsplit("/", 1)[-1]
@@ -1483,6 +1508,24 @@ class Acceptance:
                     object_id=file,
                     result="issued",
                 )
+            answer = self.site.call(
+                self.guard,
+                "GET",
+                f"/exports/{quote(file)}",
+                headers={"Sec-Fetch-Dest": "video", "Range": "bytes=0-"},
+            )
+            self.want(row, "Просмотр экспорта на странице", answer, 206)
+            self.expect(
+                row,
+                "Просмотр экспорта на странице",
+                self.guard,
+                "play.export",
+                answer,
+                via="nginx",
+                camera=shown.camera,
+                object_id=file,
+                result="issued",
+            )
             # neither the rest of a file nor its headers are a new download
             for method, headers in (("GET", {"Range": "bytes=100-"}), ("HEAD", {})):
                 self.site.call(
@@ -1679,6 +1722,7 @@ class Acceptance:
     def try_settings(self) -> None:
         def camera_settings() -> dict[str, Any]:
             return {
+                "friendly_name": self.camera_name,
                 "enabled": False,
                 "ffmpeg": {
                     "inputs": [{"path": "rtsp://127.0.0.1:1/x", "roles": ["detect"]}]
@@ -1875,6 +1919,21 @@ class Acceptance:
                     details={"resource": route, "method": "POST"},
                 )
 
+        with self.table.row("Шаги мастера камеры: проверка, а не изменение") as row:
+            stream = f"wizard_{self.run}"
+            for method in ("PUT", "DELETE"):
+                self.change(
+                    row,
+                    f"Пробный поток, {method}",
+                    self.admin,
+                    "camera.probe",
+                    method,
+                    f"/api/go2rtc/streams/{stream}",
+                    {"src": "rtsp://127.0.0.1:1/x"} if method == "PUT" else None,
+                    object_id=stream,
+                    details={"method": method},
+                )
+
     def try_deletions(self) -> None:
         shown = self.camera()
         with self.table.row("Удаление видео: начало, конец, число") as row:
@@ -2032,6 +2091,7 @@ class Acceptance:
                 answer,
                 camera=camera,
                 details={"kind": "latest"},
+                result=("ok", "error"),
                 optional=True,
             )
             for path in ("", "/status", "/export"):
@@ -2277,6 +2337,7 @@ class Acceptance:
                 viewed,
                 camera=shown.camera,
                 details={"kind": "latest"},
+                result=("ok", "error"),
             )
             self.want(row, "Вход при занятом журнале", signed, 200)
             self.expect(
@@ -2482,8 +2543,9 @@ class Acceptance:
         """Compare everything that was done with everything that was written."""
         extra = Row("Лишних записей нет")
         order = Row("Номера подряд, без пропусков")
+        names_row = Row("Рядом с номером камеры есть её название")
         secret = Row("Паролей, адресов камер и ключей в журнале нет")
-        self.table.rows += [extra, order, secret]
+        self.table.rows += [extra, order, names_row, secret]
         # finishes and views follow the answer
         time.sleep(3)
         entries = self.entries(after=self.first_seq)
@@ -2491,7 +2553,7 @@ class Acceptance:
         own = [e for e in entries if e["actor"] in self.people and e["via"] == "web"]
         self.ip = own[0]["ip"] if own else None
         found = compare(self.expected, entries, set(self.people), self.ip)
-        self.table.rows[-3:-3] = [r for r in (self.signing, self.reading) if r.checks]
+        self.table.rows[-4:-4] = [r for r in (self.signing, self.reading) if r.checks]
         extra.checks += 1
         extra.problems += [describe(entry) for entry in found.invented]
         if found.others:
@@ -2510,6 +2572,8 @@ class Acceptance:
             order.problems.append("в номерах есть пропуск")
         order.notes.append(f"записей: {len(entries)}")
 
+        self._check_names(names_row, entries)
+
         secret.checks += 1
         text = json.dumps(entries, ensure_ascii=False)
         cookies = [
@@ -2526,6 +2590,27 @@ class Acceptance:
                 break
         if re.search(r"(rtsp|rtmp|https?)://", text):
             secret.problems.append("в журнале найден адрес")
+
+
+    def _check_names(self, row: Row, entries: list[dict[str, Any]]) -> None:
+        names = {
+            camera: settings.get("friendly_name")
+            for camera, settings in self.settings["cameras"].items()
+        }
+        names |= dict.fromkeys(self.made_cameras, self.camera_name)
+        for entry in entries:
+            name = names.get(entry["camera"])
+            # after its removal nobody knows the name; the start entry has it
+            if not name or (entry["action"], entry["phase"]) == (
+                "camera.delete",
+                "finish",
+            ):
+                continue
+            row.checks += 1
+            if (entry["details"] or {}).get("camera_name") != name[:100]:
+                row.problems.append(describe(entry))
+        if not row.checks:
+            row.skipped.append("ни у одной камеры нет отдельного названия")
 
 
 def _plain(entry: dict[str, Any] | None) -> dict[str, Any] | None:
