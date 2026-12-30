@@ -103,6 +103,9 @@ export default function ModelTrainingView({ model }: ModelTrainingViewProps) {
 
     return lastModelState;
   }, [lastModelState]);
+  const trainingFailed =
+    modelState == "failed" || modelState == "no_base_weights";
+  const canTrain = modelState == "complete" || trainingFailed;
 
   useEffect(() => {
     if (!wasTraining) {
@@ -120,6 +123,13 @@ export default function ModelTrainingView({ model }: ModelTrainingViewProps) {
       toast.error(t("toast.error.trainingFailed"), {
         position: "top-center",
         closeButton: true,
+      });
+      setWasTraining(false);
+    } else if (modelState == "no_base_weights") {
+      toast.error(t("toast.error.noBaseWeights"), {
+        position: "top-center",
+        closeButton: true,
+        duration: 15000,
       });
       setWasTraining(false);
     }
@@ -509,11 +519,8 @@ export default function ModelTrainingView({ model }: ModelTrainingViewProps) {
                 <Button
                   className="flex justify-center gap-2"
                   onClick={trainModel}
-                  variant={modelState == "failed" ? "destructive" : "select"}
-                  disabled={
-                    (modelState != "complete" && modelState != "failed") ||
-                    !trainingMetadata?.dataset_changed
-                  }
+                  variant={trainingFailed ? "destructive" : "select"}
+                  disabled={!canTrain || !trainingMetadata?.dataset_changed}
                 >
                   {modelState == "training" ? (
                     <ActivityIndicator size={20} />
@@ -534,14 +541,17 @@ export default function ModelTrainingView({ model }: ModelTrainingViewProps) {
                 </Button>
               </TooltipTrigger>
               {(!trainingMetadata?.dataset_changed ||
-                (modelState != "complete" && modelState != "failed")) && (
+                !canTrain ||
+                modelState == "no_base_weights") && (
                 <TooltipPortal>
-                  <TooltipContent>
+                  <TooltipContent className="max-w-80">
                     {modelState == "training"
                       ? t("tooltip.trainingInProgress")
                       : !trainingMetadata?.dataset_changed
                         ? t("tooltip.noChanges")
-                        : t("tooltip.modelNotReady")}
+                        : modelState == "no_base_weights"
+                          ? t("toast.error.noBaseWeights")
+                          : t("tooltip.modelNotReady")}
                   </TooltipContent>
                 </TooltipPortal>
               )}

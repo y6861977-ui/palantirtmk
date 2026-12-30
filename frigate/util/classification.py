@@ -6,6 +6,7 @@ import logging
 import os
 import random
 import shutil
+import socket
 import tempfile
 from collections import defaultdict
 
@@ -25,7 +26,7 @@ from frigate.const import (
 from frigate.log import redirect_output_to_logger, suppress_stderr_during
 from frigate.models import Event, Recordings, ReviewSegment
 from frigate.types import ModelStatusTypesEnum
-from frigate.util.downloader import ModelDownloader
+from frigate.util.downloader import DOWNLOAD_TIMEOUT, ModelDownloader
 from frigate.util.file import get_event_thumbnail_bytes, load_event_snapshot_image
 from frigate.util.image import (
     calculate_region,
@@ -40,6 +41,18 @@ EPOCHS = 50
 LEARNING_RATE = 0.001
 TRAINING_METADATA_FILE = ".training_metadata.json"
 CLASSIFICATION_INPUT_SIZE = (224, 224)
+
+# the weights Keras itself would use for this size of MobileNetV2
+KERAS_WEIGHTS_FILE = (
+    "mobilenet_v2_weights_tf_dim_ordering_tf_kernels_0.35_224_no_top.h5"
+)
+KERAS_WEIGHTS_URL = (
+    "https://storage.googleapis.com/tensorflow/keras-applications/mobilenet_v2/"
+    + KERAS_WEIGHTS_FILE
+)
+
+# exit code of the training process when it had no weights to start from
+NO_BASE_WEIGHTS_EXIT_CODE = 3
 
 logger = logging.getLogger(__name__)
 
@@ -169,6 +182,26 @@ def get_dataset_image_count(model_name: str) -> int:
     return total_count
 
 
+class BaseWeightsError(Exception):
+    """The weights that training starts from could not be downloaded."""
+
+
+def replace_file(path: str, data: bytes) -> None:
+    """Write a file so that a failure leaves the previous one in place."""
+    temporary_path = f"{path}.part"
+
+    try:
+        with open(temporary_path, "wb") as f:
+            f.write(data)
+
+        os.replace(temporary_path, path)
+    except OSError:
+        if os.path.exists(temporary_path):
+            os.remove(temporary_path)
+
+        raise
+
+
 class ClassificationTrainingProcess(FrigateProcess):
     def __init__(self, model_name: str) -> None:
         self.BASE_WEIGHT_URL = os.environ.get(
@@ -182,11 +215,45 @@ class ClassificationTrainingProcess(FrigateProcess):
             name=f"model_training:{model_name}",
         )
         self.model_name = model_name
+        self.base_weights_missing = False
 
     def run(self) -> None:
         self.pre_run_setup()
         success = self.__train_classification_model()
+
+        if self.base_weights_missing:
+            exit(NO_BASE_WEIGHTS_EXIT_CODE)
+
         exit(0 if success else 1)
+
+    def _get_base_weights(self) -> str:
+        """Return the path of the base weights, downloading them if needed."""
+        # Keras downloads without a timeout, and a firewall that drops packets
+        # would hold up the training for minutes
+        previous_timeout = socket.getdefaulttimeout()
+        socket.setdefaulttimeout(DOWNLOAD_TIMEOUT[1])
+
+        try:
+            if not self.BASE_WEIGHT_URL:
+                from tensorflow.keras.utils import get_file
+
+                return get_file(
+                    KERAS_WEIGHTS_FILE, KERAS_WEIGHTS_URL, cache_subdir="models"
+                )
+
+            weights_path = os.path.join(
+                MODEL_CACHE_DIR, "MobileNet", "mobilenet_v2_weights.h5"
+            )
+
+            if not os.path.exists(weights_path):
+                logger.info("Downloading MobileNet V2 weights file")
+                ModelDownloader.download_from_url(self.BASE_WEIGHT_URL, weights_path)
+
+            return weights_path
+        except Exception as e:
+            raise BaseWeightsError(str(e)) from e
+        finally:
+            socket.setdefaulttimeout(previous_timeout)
 
     def __generate_representative_dataset_factory(self, dataset_dir: str):
         def generate_representative_dataset():
@@ -218,7 +285,6 @@ class ClassificationTrainingProcess(FrigateProcess):
 
             dataset_dir = os.path.join(CLIPS_DIR, self.model_name, "dataset")
             model_dir = os.path.join(MODEL_CACHE_DIR, self.model_name)
-            os.makedirs(model_dir, exist_ok=True)
 
             num_classes = len(
                 [
@@ -234,23 +300,11 @@ class ClassificationTrainingProcess(FrigateProcess):
                 )
                 return False
 
-            weights_path = "imagenet"
-            # Download MobileNetV2 weights if not present
-            if self.BASE_WEIGHT_URL:
-                weights_path = os.path.join(
-                    MODEL_CACHE_DIR, "MobileNet", "mobilenet_v2_weights.h5"
-                )
-                if not os.path.exists(weights_path):
-                    logger.info("Downloading MobileNet V2 weights file")
-                    ModelDownloader.download_from_url(
-                        self.BASE_WEIGHT_URL, weights_path
-                    )
-
             # Start with imagenet base model with 35% of channels in each layer
             base_model = MobileNetV2(
                 input_shape=(224, 224, 3),
                 include_top=False,
-                weights=weights_path,
+                weights=self._get_base_weights(),
                 alpha=0.35,
             )
             base_model.trainable = False  # Freeze pre-trained layers
@@ -288,13 +342,9 @@ class ClassificationTrainingProcess(FrigateProcess):
                     f"Training {self.model_name}: {total_images} images across {num_classes} classes"
                 )
 
-                # write labelmap
                 class_indices = train_gen.class_indices
                 index_to_class = {v: k for k, v in class_indices.items()}
                 sorted_classes = [index_to_class[i] for i in range(len(index_to_class))]
-                with open(os.path.join(model_dir, "labelmap.txt"), "w") as f:
-                    for class_name in sorted_classes:
-                        f.write(f"{class_name}\n")
 
                 # train the model
                 logger.debug(f"Training {self.model_name} for {EPOCHS} epochs...")
@@ -318,17 +368,20 @@ class ClassificationTrainingProcess(FrigateProcess):
                 converter.inference_output_type = tf.uint8
                 tflite_model = converter.convert()
 
-            # write model
-            model_path = os.path.join(model_dir, "model.tflite")
-            with open(model_path, "wb") as f:
-                f.write(tflite_model)
-
-            # verify model file was written successfully
-            if not os.path.exists(model_path) or os.path.getsize(model_path) == 0:
+            if not tflite_model:
                 logger.error(
-                    f"Training failed for {self.model_name}: Model file was not created or is empty"
+                    f"Training failed for {self.model_name}: The converted model is empty"
                 )
                 return False
+
+            # only now, so that a failed training leaves the previous model and
+            # the labelmap that belongs to it
+            os.makedirs(model_dir, exist_ok=True)
+            replace_file(os.path.join(model_dir, "model.tflite"), tflite_model)
+            replace_file(
+                os.path.join(model_dir, "labelmap.txt"),
+                "".join(f"{name}\n" for name in sorted_classes).encode(),
+            )
 
             # write training metadata with image count
             dataset_image_count = get_dataset_image_count(self.model_name)
@@ -337,6 +390,16 @@ class ClassificationTrainingProcess(FrigateProcess):
             logger.info(f"Finished training {self.model_name}")
             return True
 
+        except BaseWeightsError as e:
+            self.base_weights_missing = True
+            logger.error(
+                "%s was not trained: the MobileNetV2 base weights could not be "
+                "downloaded, which needs an internet connection. The images and any "
+                "previous model are unchanged (%s)",
+                self.model_name,
+                e,
+            )
+            return False
         except Exception as e:
             logger.exception(f"Training failed for {self.model_name}: {e}")
             return False
@@ -382,13 +445,18 @@ def kickoff_model_training(
         logger.error(
             f"Training subprocess failed for {model_name} (exit code: {training_process.exitcode})"
         )
+        no_base_weights = training_process.exitcode == NO_BASE_WEIGHTS_EXIT_CODE
         # mark training as failed so UI shows error state
         # don't reload the model since it failed
         requestor.send_data(
             UPDATE_MODEL_STATE,
             {
                 "model": model_name,
-                "state": ModelStatusTypesEnum.failed,
+                "state": (
+                    ModelStatusTypesEnum.no_base_weights
+                    if no_base_weights
+                    else ModelStatusTypesEnum.failed
+                ),
             },
         )
 
