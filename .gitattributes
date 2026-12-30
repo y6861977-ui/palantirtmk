@@ -1,2 +1,32 @@
-# These files run on Linux; a Windows checkout must not change line endings.
-installer/** text eol=lf
+# Text files check out with LF everywhere, also on Windows and whatever
+# core.autocrlf and core.eol say: the image is built from the working tree,
+# and a CRLF line end breaks the build ("/deps/install_go2rtc.sh: not found")
+# and the s6 service definitions. Git still detects binary files by itself, so
+# never add a bare "text" here: it would convert bytes inside a picture.
+* text=auto eol=lf
+
+# Windows batch files are the one kind that needs CRLF.
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+
+# Never converted, also when the detection would take one for text.
+*.avif     binary
+*.bin      binary
+*.gif      binary
+*.gz       binary
+*.ico      binary
+*.jpg      binary
+*.jpeg     binary
+*.mp3      binary
+*.mp4      binary
+*.onnx     binary
+*.pdf      binary
+*.png      binary
+*.tflite   binary
+*.wasm     binary
+*.wav      binary
+*.webm     binary
+*.webp     binary
+*.woff     binary
+*.woff2    binary
+*.zip      binary

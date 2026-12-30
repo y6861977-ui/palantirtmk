@@ -3,7 +3,6 @@
 import logging
 import os
 import threading
-from collections.abc import Callable
 from dataclasses import dataclass
 
 import cv2
@@ -11,6 +10,7 @@ import numpy as np
 
 from frigate.const import MODEL_CACHE_DIR
 from frigate.log import redirect_output_to_logger
+from frigate.util.downloader import ModelDownloader, load_all, load_model
 from frigate.util.image import area
 
 logger = logging.getLogger(__name__)
@@ -72,10 +72,10 @@ class DetectionResult:
 class FaceDetector:
     """Face detection runner."""
 
-    def __init__(self, on_ready: Callable[[], None] | None = None) -> None:
+    def __init__(self) -> None:
         self.detector: cv2.FaceDetectorYN | None = None
         self.landmark_detector: cv2.face.Facemark | None = None
-        self.on_ready = on_ready
+        self.downloader: ModelDownloader | None = None
 
         # both models hold internal state across a call, and the recognizer
         # builds its class means on a background thread while frames are
@@ -93,31 +93,42 @@ class FaceDetector:
             os.path.exists(os.path.join(FACE_DET_DIR, n))
             for n in self.model_files.keys()
         ):
-            # conditionally import ModelDownloader
-            from frigate.util.downloader import ModelDownloader
-
             self.downloader = ModelDownloader(
                 model_name="facedet",
                 download_path=FACE_DET_DIR,
                 file_names=list(self.model_files.keys()),
                 download_func=self.__download_models,
-                complete_func=self.__build_detector,
             )
             self.downloader.ensure_model_files()
-        else:
-            self.__build_detector()
 
     def __download_models(self, path: str) -> None:
         try:
             file_name = os.path.basename(path)
-            # conditionally import ModelDownloader
-            from frigate.util.downloader import ModelDownloader
-
             ModelDownloader.download_from_url(self.model_files[file_name], path)
         except Exception as e:
             logger.error(f"Failed to download {path}: {e}")
 
-    def __build_detector(self) -> None:
+    def load(self) -> None:
+        """Wait for a running download, then load both models.
+
+        Raises ModelUnavailableError when a file is missing or damaged.
+        """
+        if self.downloader is not None:
+            self.downloader.wait_for_download()
+
+        load_all(
+            lambda: load_model(
+                "facedet", FACE_DET_DIR, ["facedet.onnx"], self.__init_detector
+            ),
+            lambda: load_model(
+                "facedet",
+                FACE_DET_DIR,
+                ["landmarkdet.yaml"],
+                self.__init_landmark_detector,
+            ),
+        )
+
+    def __init_detector(self) -> None:
         self.detector = cv2.FaceDetectorYN.create(
             os.path.join(FACE_DET_DIR, "facedet.onnx"),
             config="",
@@ -125,10 +136,6 @@ class FaceDetector:
             score_threshold=0.5,
             nms_threshold=0.3,
         )
-        self.__init_landmark_detector()
-
-        if self.on_ready is not None:
-            self.on_ready()
 
     @property
     def is_ready(self) -> bool:
@@ -137,12 +144,9 @@ class FaceDetector:
 
     @redirect_output_to_logger(logger, logging.DEBUG)
     def __init_landmark_detector(self) -> None:
-        landmark_model = os.path.join(FACE_DET_DIR, "landmarkdet.yaml")
-
-        if os.path.exists(landmark_model):
-            landmark_detector = cv2.face.createFacemarkLBF()
-            landmark_detector.loadModel(landmark_model)
-            self.landmark_detector = landmark_detector
+        landmark_detector = cv2.face.createFacemarkLBF()
+        landmark_detector.loadModel(os.path.join(FACE_DET_DIR, "landmarkdet.yaml"))
+        self.landmark_detector = landmark_detector
 
     def detect(self, input: np.ndarray, threshold: float) -> DetectionResult | None:
         """Detect the largest face in the input image.

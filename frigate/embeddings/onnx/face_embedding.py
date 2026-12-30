@@ -12,7 +12,7 @@ from frigate.detectors.detection_runners import (
 )
 from frigate.embeddings.types import EnrichmentModelTypeEnum
 from frigate.log import suppress_stderr_during
-from frigate.util.downloader import ModelDownloader
+from frigate.util.tflite import check_tflite_model
 
 from ...config import FaceRecognitionConfig
 from .base_embedding import BaseEmbedding
@@ -38,34 +38,14 @@ class FaceNetEmbedding(BaseEmbedding):
                 "facenet.tflite": f"{GITHUB_ENDPOINT}/NickM-27/facenet-onnx/releases/download/v1.0/facenet.tflite",
             },
         )
-        self.download_path = os.path.join(MODEL_CACHE_DIR, self.model_name)
         self.tokenizer = None
         self.feature_extractor = None
-        self.runner = None
-        files_names = list(self.download_urls.keys())
-
-        if not all(
-            os.path.exists(os.path.join(self.download_path, n)) for n in files_names
-        ):
-            logger.debug(f"starting model download for {self.model_name}")
-            self.downloader = ModelDownloader(
-                model_name=self.model_name,
-                download_path=self.download_path,
-                file_names=files_names,
-                download_func=self._download_model,
-            )
-            self.downloader.ensure_model_files()
-        else:
-            self.downloader = None
-            self._load_model_and_utils()
-            logger.debug(f"models are already downloaded for {self.model_name}")
+        self._prepare_files()
 
     def _load_model_and_utils(self):
         if self.runner is None:
-            if self.downloader:
-                self.downloader.wait_for_download()
-
             model_path = os.path.join(MODEL_CACHE_DIR, "facedet/facenet.tflite")
+            check_tflite_model(model_path)
 
             # Suppress TFLite delegate creation messages that bypass Python logging
             with suppress_stderr_during("tflite_interpreter_init"):
@@ -115,7 +95,7 @@ class FaceNetEmbedding(BaseEmbedding):
         return frame
 
     def __call__(self, inputs):
-        self._load_model_and_utils()
+        self.load()
         processed = self._preprocess_inputs(inputs)
         self.runner.set_tensor(self.tensor_input_details[0]["index"], processed)
         self.runner.invoke()
@@ -133,33 +113,12 @@ class ArcfaceEmbedding(BaseEmbedding):
             },
         )
         self.config = config
-        self.download_path = os.path.join(MODEL_CACHE_DIR, self.model_name)
         self.tokenizer = None
         self.feature_extractor = None
-        self.runner = None
-        files_names = list(self.download_urls.keys())
-
-        if not all(
-            os.path.exists(os.path.join(self.download_path, n)) for n in files_names
-        ):
-            logger.debug(f"starting model download for {self.model_name}")
-            self.downloader = ModelDownloader(
-                model_name=self.model_name,
-                download_path=self.download_path,
-                file_names=files_names,
-                download_func=self._download_model,
-            )
-            self.downloader.ensure_model_files()
-        else:
-            self.downloader = None
-            self._load_model_and_utils()
-            logger.debug(f"models are already downloaded for {self.model_name}")
+        self._prepare_files()
 
     def _load_model_and_utils(self):
         if self.runner is None:
-            if self.downloader:
-                self.downloader.wait_for_download()
-
             self.runner = get_optimized_runner(
                 os.path.join(self.download_path, self.model_file),
                 device=self.config.device or "GPU",
