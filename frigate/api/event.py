@@ -19,7 +19,11 @@ from fastapi.responses import JSONResponse
 from peewee import DoesNotExist, fn, operator
 from playhouse.shortcuts import model_to_dict
 
-from frigate.action_log.api import camera_details, set_finish_details
+from frigate.action_log.api import (
+    camera_details,
+    note_pictures,
+    set_finish_details,
+)
 from frigate.api.auth import (
     allow_any_authenticated,
     get_allowed_cameras_for_filter,
@@ -103,6 +107,7 @@ def _build_attribute_filter_clause(attributes: str):
 def events(
     params: EventsQueryParams = Depends(),
     allowed_cameras: list[str] = Depends(get_allowed_cameras_for_filter),
+    request: Request = None,
 ):
     camera = params.camera
     cameras = params.cameras
@@ -372,7 +377,10 @@ def events(
         .iterator()
     )
 
-    return JSONResponse(content=list(events))
+    events = list(events)
+    if request is not None:
+        note_pictures(request, events)
+    return JSONResponse(content=events)
 
 
 @router.get(
@@ -514,6 +522,7 @@ async def event_ids(ids: str, request: Request):
     for event in events:
         await require_camera_access(event["camera"], request=request)
 
+    note_pictures(request, events)
     return JSONResponse(events)
 
 
@@ -893,6 +902,7 @@ def events_search(
 
     # Limit the number of events returned
     processed_events = processed_events[offset:][:limit]
+    note_pictures(request, processed_events)
 
     return JSONResponse(content=processed_events)
 
@@ -1011,7 +1021,9 @@ async def event(event_id: str, request: Request):
     try:
         event = Event.get(Event.id == event_id)
         await require_camera_access(event.camera, request=request)
-        return model_to_dict(event)
+        found = model_to_dict(event)
+        note_pictures(request, [found])
+        return found
     except DoesNotExist:
         return JSONResponse(content="Event not found", status_code=404)
 

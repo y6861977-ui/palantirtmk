@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sqlite3
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -194,6 +195,7 @@ class TestDependencyAndMiddleware(BaseTestHttp):
             response = self.client.get("/preview/bogus/thumbnail.jpg")
             self.assertEqual(response.status_code, 400)
 
+        self.app.state.action_log_views.flush()
         entries = read_entries(self.action_log)
         views = [e for e in entries if e["action"] == "view.images"]
         self.assertEqual(len(views), 1)
@@ -330,6 +332,19 @@ class TestAuthLogging(BaseTestHttp):
         self.assertEqual(
             [(e["actor"], e["result"]) for e in logouts],
             [("admin", "ok"), (None, "denied")],
+        )
+
+    def test_expired_token_gives_no_name(self) -> None:
+        token = auth_api.create_encoded_jwt(
+            "admin", "admin", int(time.time()) - 10, self.app.jwt_token
+        )
+        self.client.cookies.set("frigate_token", token)
+        self.client.get("/logout", follow_redirects=False)
+
+        (entry,) = read_entries(self.action_log)
+        self.assertEqual(
+            (entry["action"], entry["actor"], entry["role"], entry["result"]),
+            ("auth.logout", None, None, "denied"),
         )
 
     def test_broken_log_does_not_stop_signing_in_and_out(self) -> None:
@@ -483,6 +498,7 @@ class TestReviewFindings(BaseTestHttp):
         self.action_log = self.app.action_log
 
     def entries(self, action: str) -> list[dict]:
+        self.app.state.action_log_views.flush()
         return [e for e in read_entries(self.action_log) if e["action"] == action]
 
     def test_finish_written_when_handler_raises(self) -> None:
@@ -688,6 +704,7 @@ class TestEntryContents(BaseTestHttp):
         self.client = AuthTestClient(self.app, raise_server_exceptions=False)
 
     def entries(self) -> list[dict]:
+        self.app.state.action_log_views.flush()
         return read_entries(self.app.action_log)
 
     def start_of(self, method: str, url: str, json_body=None) -> dict:

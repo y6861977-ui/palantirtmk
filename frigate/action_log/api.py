@@ -11,6 +11,10 @@ A request that is refused for missing rights gets one entry with result
 `denied`: a strict action under its own name, everything else as
 `access.denied`. Views and denials are grouped, see ViewGrouping.
 
+Viewing (`view.*`) is written in the background by ViewRecorder, so it never
+waits for the log. A picture asked for with `download=true` is a download:
+strict, and never part of a viewing group.
+
 What an entry takes from a request is listed in the catalogue and put
 together in one place, _request_details. Handlers add what only they know
 with set_finish_details and record_config_change.
@@ -25,7 +29,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import replace
 from typing import Any
 
@@ -53,6 +57,7 @@ from frigate.action_log.grouping import (
     ViewGrouping,
 )
 from frigate.action_log.storage import INT64_MAX, INT64_MIN
+from frigate.action_log.views import ViewRecorder, group_key
 from frigate.models import Event, Export, ReviewSegment
 
 logger = logging.getLogger(__name__)
@@ -62,6 +67,8 @@ PENDING_STATE_KEY = "action_log_pending"
 IP_STATE_KEY = "action_log_ip"
 BODY_STATE_KEY = "action_log_body"
 CAMERA_STATE_KEY = "action_log_camera"
+RANGE_STATE_KEY = "action_log_range"
+PICTURES_STATE_KEY = "action_log_pictures"
 DENIED_STATE_KEY = "action_log_denied"
 FINISH_DETAILS_STATE_KEY = "action_log_finish_details"
 CAMERA_CHANGES_STATE_KEY = "action_log_camera_changes"
@@ -82,6 +89,9 @@ _ACTIONS_WITH_RESOURCE = (
     "config.read",
     "other.change",
 )
+
+# what `download` may say to mean "no"; the routes accept these words too
+_NO_DOWNLOAD = frozenset({"", "0", "false", "f", "no", "n", "off"})
 
 # request fields whose name would not say much in the log
 _DETAIL_NAMES = {"username": "user", "feature": "function"}
@@ -156,6 +166,14 @@ def _is_in_network(
     return isinstance(ip, ipaddress.IPv6Address) and ip in network
 
 
+def is_head_request(request: Request) -> bool:
+    """Whether the client gets only the headers.
+
+    The cache of nginx turns HEAD into GET, so the real method is in a header.
+    """
+    return request.headers.get("x-original-method") == "HEAD"
+
+
 def request_ip(request: Request) -> str:
     """The address worked out by the dependency, or computed on the spot."""
     ip = getattr(request.state, IP_STATE_KEY, None)
@@ -168,6 +186,47 @@ def request_ip(request: Request) -> str:
 def set_finish_details(request: Request, details: dict[str, Any]) -> None:
     """Let a handler say what it did; stored with the `finish` entry."""
     setattr(request.state, FINISH_DETAILS_STATE_KEY, details)
+
+
+def set_video_range(request: Request, start_ts: float, end_ts: float) -> None:
+    """Tell the log which video an address without times stands for."""
+    setattr(request.state, RANGE_STATE_KEY, (_int_ms(start_ts), _int_ms(end_ts)))
+
+
+def set_request_camera(request: Request, camera: str) -> None:
+    """Tell the log the camera when only the handler can work it out."""
+    setattr(request.state, CAMERA_STATE_KEY, camera)
+
+
+def note_pictures(request: Request, events: Iterable[dict[str, Any]]) -> None:
+    """Record that a list of events hands out pictures of their cameras."""
+    cameras = {event["camera"] for event in events if event.get("thumbnail")}
+    setattr(request.state, PICTURES_STATE_KEY, cameras)
+
+
+def is_download_flag(values: Iterable[str]) -> bool:
+    """Whether the values of a `download` parameter ask for a download.
+
+    Everything that is not a clear "no" counts, so an odd spelling cannot hide
+    a download in a viewing group.
+    """
+    return any(value.strip().lower() not in _NO_DOWNLOAD for value in values)
+
+
+def _as_download(request: Request, spec: ActionSpec) -> ActionSpec:
+    """The spec of a view, or of a download when the request is flagged as one.
+
+    A playlist cannot be downloaded with the flag: its handler ignores it, and
+    every segment would count as a file.
+    """
+    if (
+        not spec.action.startswith("view.")
+        or _route_path(request).startswith("/vod/")
+        or not is_download_flag(request.query_params.getlist("download"))
+    ):
+        return spec
+    action = "download.clip" if spec.action == "view.archive" else "download.image"
+    return replace(spec, action=action, type=STRICT, kind=None)
 
 
 def camera_details(cameras: Any) -> list[str]:
@@ -245,10 +304,10 @@ def _camera(request: Request, spec: ActionSpec) -> str | None:
 
     Kept for the request: after a deletion the record is gone.
     """
-    if spec.camera_from is None:
-        return _param(request, spec.camera_param)
-
     if not hasattr(request.state, CAMERA_STATE_KEY):
+        if spec.camera_from is None:
+            return _param(request, spec.camera_param)
+
         model = _CAMERA_SOURCES[spec.camera_from]
         camera = None
         try:
@@ -294,6 +353,9 @@ def _request_details(
     if action in _ACTIONS_WITH_RESOURCE:
         details["method"] = request.method
         details["resource"] = _route_path(request)
+
+    if spec.kind is not None and action != "access.denied":
+        details["kind"] = spec.kind
 
     if action != "access.denied":
         body = getattr(request.state, BODY_STATE_KEY, None)
@@ -341,7 +403,7 @@ def _build_entry(
     actor_kind, actor, role = actor_from_request(request)
     params = request.path_params
 
-    range_start = range_end = None
+    range_start, range_end = getattr(request.state, RANGE_STATE_KEY, (None, None))
     if spec.range_params:
         range_start = _int_ms(params.get(spec.range_params[0]))
         range_end = _int_ms(params.get(spec.range_params[1]))
@@ -399,18 +461,7 @@ async def _append_grouped(
     request: Request, entry: NewActionLogEntry, resource: str | None
 ) -> None:
     """Append the entry when it is the first of its group."""
-    person = entry.actor if entry.actor_kind == "user" else None
-    # one denial per person whatever the address, one view per address
-    address = None if person and entry.result == "denied" else entry.ip
-    key = (
-        entry.actor_kind,
-        person,
-        address,
-        entry.action,
-        resource,
-        entry.camera,
-        entry.result,
-    )
+    key = group_key(entry, resource)
     grouping = get_view_grouping(request.app)
     if grouping.begin(key) and not await _append(request, entry):
         grouping.cancel(key)
@@ -445,10 +496,8 @@ async def action_log_dependency(request: Request) -> None:
     if spec is None:
         return
 
-    if (
-        spec.action.startswith("download.")
-        and request.headers.get("x-original-method") == "HEAD"
-    ):
+    spec = _as_download(request, spec)
+    if spec.action.startswith("download.") and is_head_request(request):
         # nginx sends only the headers, so nothing leaves the system
         return
 
@@ -531,6 +580,41 @@ async def _finish_strict(
     await _append(request, *entries)
 
 
+def _record_view(request: Request, spec: ActionSpec, status_code: int) -> None:
+    """Record a view or its refusal, without waiting for the log."""
+    result = _result_for_status(spec.action, status_code)
+    action = "access.denied" if result == "denied" else spec.action
+    # only the archive has an end that the server knows
+    has_finish = action == "view.archive" and result == "ok"
+    entry = _build_entry(
+        request,
+        spec,
+        phase="start" if has_finish else "single",
+        result=result,
+        action=action,
+        request_id=uuid.uuid4().hex if has_finish else None,
+        details=_request_details(request, spec, action),
+    )
+    if action == "view.images":
+        # the entry stands for all pictures of the group, not for the first
+        entry = replace(entry, object_id=None)
+    get_view_recorder(request.app).record(
+        entry,
+        resource=(
+            f"{request.method} {_route_path(request)}" if result == "denied" else None
+        ),
+    )
+
+
+def _record_pictures(request: Request) -> None:
+    """Record pictures inside a list, which is not a view by its route."""
+    for camera in sorted(getattr(request.state, PICTURES_STATE_KEY, ())):
+        entry = _build_entry(
+            request, ActionSpec("view.images"), phase="single", result="ok"
+        )
+        get_view_recorder(request.app).record(replace(entry, camera=camera))
+
+
 async def action_log_middleware_hook(request: Request, status_code: int) -> None:
     """Write the action log entries for a finished request.
 
@@ -538,13 +622,19 @@ async def action_log_middleware_hook(request: Request, status_code: int) -> None
     catalogued routes get a single entry; refused requests get one denied
     entry per person, resource, and camera (design section 1.3).
     """
+    spec = getattr(request.state, SPEC_STATE_KEY, None)
+    if isinstance(spec, ActionSpec) and spec.action.startswith("view."):
+        _record_view(request, spec, status_code)
+        return
+
     await flush_failed_logins(request.app)
 
-    spec = getattr(request.state, SPEC_STATE_KEY, None)
     if spec is SKIP:
         return
 
     if spec is None:
+        if status_code < 400:
+            _record_pictures(request)
         if status_code not in (401, 403):
             return
         # a refused route that is not logged otherwise
@@ -566,7 +656,7 @@ async def action_log_middleware_hook(request: Request, status_code: int) -> None
         )
         return
 
-    if result == "denied" and spec.type == MILD and not action.startswith("view."):
+    if result == "denied" and spec.type == MILD:
         # a refused probe or restart is an access denial, not the action
         action = "access.denied"
 
@@ -582,8 +672,6 @@ async def action_log_middleware_hook(request: Request, status_code: int) -> None
         await _append_grouped(
             request, entry, f"{request.method} {_route_path(request)}"
         )
-    elif action.startswith("view."):
-        await _append_grouped(request, entry, None)
     else:
         await _append(request, entry)
 
@@ -694,6 +782,12 @@ def get_failed_login_grouping(app: FastAPI) -> FailedLoginGrouping:
     return grouping
 
 
+def get_view_recorder(app: FastAPI) -> ViewRecorder:
+    """The one background writer for views of the app."""
+    recorder: ViewRecorder = app.state.action_log_views
+    return recorder
+
+
 def get_view_grouping(app: FastAPI) -> ViewGrouping:
     """The one view and denial grouping of the app."""
     grouping: ViewGrouping = app.state.action_log_grouping
@@ -706,6 +800,10 @@ def setup_action_log(
     """Attach the log and its in-memory state to the app."""
     app.action_log = log  # type: ignore[attr-defined]
     app.state.action_log_grouping = ViewGrouping()
+    app.state.action_log_views = ViewRecorder(
+        lambda: app.action_log,  # type: ignore[attr-defined]
+        app.state.action_log_grouping,
+    )
     # files a person got recently, so a later part of one is no new download
     app.state.action_log_downloads = ViewGrouping()
     app.state.action_log_failed_logins = FailedLoginGrouping()
