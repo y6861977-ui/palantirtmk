@@ -81,61 +81,52 @@ def is_runtime_user_writable(path: str) -> bool:
     )
 
 
+FFMPEG_REFUSAL = "must be a version of FFmpeg that comes with the program"
+_BUNDLED_FFMPEG_DIR = "/usr/lib/ffmpeg"
+
+
+def bundled_ffmpeg_version(path: str) -> str | None:
+    """Return which bundled FFmpeg an ffmpeg.path means, None if it is another one.
+
+    FFmpeg runs as the same user as Frigate, so a program of somebody else
+    could change the action log. A link is followed, and the caller gets the
+    version instead of the link, which could lead elsewhere a moment later.
+    """
+    if path == "default":
+        return DEFAULT_FFMPEG_VERSION
+    versions = [version for version in INCLUDED_FFMPEG_VERSIONS if version]
+    if path in versions:
+        return path
+    if path.startswith("/"):
+        real = os.path.realpath(path)
+        for version in versions:
+            if real == os.path.realpath(f"{_BUNDLED_FFMPEG_DIR}/{version}"):
+                return version
+    return None
+
+
 @cache
-def _warn_ignored_ffmpeg_path(path: str, service: str) -> None:
+def _warn_ignored_ffmpeg_path(path: str) -> None:
     """Warn once per path; resolution runs per camera and per binary."""
     logger.warning(
-        "Ignoring ffmpeg.path %s because FRIGATE_ROOT_SERVICES runs %s as root and that location is writable by the unprivileged user; using the bundled build",
+        "Ignoring ffmpeg.path %s, it %s; using the default version",
         path,
-        service,
+        FFMPEG_REFUSAL,
     )
 
 
-# ffmpeg commands are built as strings and split on whitespace, so a custom path
-# must stay a single plain token
-_CUSTOM_FFMPEG_PATH = re.compile(r"/[\w.+@/-]+")
+def resolve_ffmpeg_path(path: str, binary: str = "ffmpeg") -> str:
+    """Resolve an ffmpeg.path to a binary that comes with the program.
 
-
-def is_valid_ffmpeg_path(path: str) -> bool:
-    """Check that a custom ffmpeg path has no whitespace, quotes or shell syntax."""
-    return not path.startswith("/") or _CUSTOM_FFMPEG_PATH.fullmatch(path) is not None
-
-
-def resolve_ffmpeg_path(
-    path: str, binary: str = "ffmpeg", service: str = "frigate"
-) -> str:
-    """Resolve an ffmpeg version alias or custom path to a binary path.
-
-    A bare version alias that is no longer bundled (for example one that was
-    dropped when the default version changed) falls back to the default
-    bundled version so existing configs keep working across an upgrade or a
-    revert. Custom install paths (anything absolute) are used as-is. While
-    FRIGATE_ROOT_SERVICES makes the service that execs it root, a custom path
-    is resolved to its real location and refused inside a runtime-user-writable
-    tree; see RUNTIME_USER_WRITABLE_DIRS. Paths that fail
-    `is_valid_ffmpeg_path` also fall back to the default.
+    Anything else, also a version that is no longer included, gives the default
+    version, so existing configs keep recording.
     """
-    if (
-        path == "default"
-        or not is_valid_ffmpeg_path(path)
-        or (not path.startswith("/") and path not in INCLUDED_FFMPEG_VERSIONS)
-    ):
-        version = DEFAULT_FFMPEG_VERSION
-    elif path in INCLUDED_FFMPEG_VERSIONS:
-        version = path
-    elif not service_is_granular_root(service):
-        return f"{path}/bin/{binary}"
-    else:
-        # return the resolved form so a link in the path cannot be retargeted
-        # after the check
-        real = os.path.realpath(f"{path}/bin/{binary}")
-        if is_valid_ffmpeg_path(real) and not is_runtime_user_writable(real):
-            return real
-
-        _warn_ignored_ffmpeg_path(path, service)
+    version = bundled_ffmpeg_version(path)
+    if version is None:
+        _warn_ignored_ffmpeg_path(path)
         version = DEFAULT_FFMPEG_VERSION
 
-    return f"/usr/lib/ffmpeg/{version}/bin/{binary}"
+    return f"{_BUNDLED_FFMPEG_DIR}/{version}/bin/{binary}"
 
 
 def redact_credential(obj: dict[str, Any], key: str) -> None:
@@ -1213,6 +1204,9 @@ def apply_section_update(camera_config, section: str, update: dict) -> str | Non
     found = find_action_log_setting(update, section)
     if found is not None:
         return f"{found} {REFUSAL}"
+    if section == "ffmpeg" and "path" in update:
+        if bundled_ffmpeg_version(str(update["path"])) is None:
+            return f"ffmpeg.path {FFMPEG_REFUSAL}"
 
     current = getattr(camera_config, section, None)
     if current is None:

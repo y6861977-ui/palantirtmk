@@ -46,6 +46,7 @@ from frigate.api.media_auth import (
     normalize_request_path,
     split_request_uri,
 )
+from frigate.api.revoked_sessions import RevokedSessionsFile
 from frigate.config import AuthConfig, ProxyConfig
 from frigate.const import (
     CONFIG_DIR,
@@ -812,15 +813,27 @@ def create_encoded_jwt(user, role, expiration, secret, sid=None, session_start=N
 MIN_REVOCATION_S = 30 * 24 * 3600
 
 
-def load_revoked_sessions() -> dict[str, int]:
-    """Load the signed-out session ids, pruning those no token can use now."""
+def load_revoked_sessions(file: RevokedSessionsFile | None = None) -> dict[str, int]:
+    """Load the signed-out session ids, pruning those no token can use now.
+
+    The file also knows the sign-outs that the database could not store
+    because the disk was full. They are added to the database here.
+    """
     now = int(time.time())
+    revoked = file.open() if file is not None else {}
     try:
         RevokedToken.delete().where(RevokedToken.expires_at <= now).execute()
-        return {row.sid: row.expires_at for row in RevokedToken.select()}
+        stored = {row.sid: row.expires_at for row in RevokedToken.select()}
+        for sid, ends_at in revoked.items():
+            if stored.get(sid, 0) < ends_at:
+                RevokedToken.insert(
+                    sid=sid, expires_at=ends_at
+                ).on_conflict_replace().execute()
+        for sid, ends_at in stored.items():
+            revoked[sid] = max(ends_at, revoked.get(sid, 0))
     except Exception as e:
         logger.warning("Could not load revoked sessions: %s", e)
-        return {}
+    return revoked
 
 
 def _revocation_end(auth_config: AuthConfig, claims: dict, now: int) -> int:
@@ -848,7 +861,8 @@ def revoke_session(request: Request, claims: dict) -> None:
     Kept both in memory (checked on every /auth) and in the database (so it
     survives a restart), one entry per session. Entries that ended are pruned
     on every write, so both stay bounded by the sign-outs within one maximum
-    session lifetime.
+    session lifetime. A small file of fixed size has it as well, for a disk
+    that is too full for the database.
     """
     sid = claims.get("sid")
     if not sid:
@@ -867,6 +881,12 @@ def revoke_session(request: Request, claims: dict) -> None:
     revoked[sid] = ends_at
     for stale in [s for s, end in revoked.items() if end <= now]:
         revoked.pop(stale, None)
+
+    file: RevokedSessionsFile | None = getattr(
+        request.app, "revoked_sessions_file", None
+    )
+    if file is not None:
+        file.add(sid, ends_at)
 
     try:
         RevokedToken.delete().where(RevokedToken.expires_at <= now).execute()

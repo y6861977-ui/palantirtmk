@@ -12,10 +12,10 @@ from frigate.const import BIRDSEYE_PIPE
 from frigate.ffmpeg_presets import parse_preset_hardware_acceleration_encode
 from frigate.util.config import (
     find_config_file,
-    is_valid_ffmpeg_path,
     resolve_ffmpeg_path,
 )
 from frigate.util.env import apply_config_env_vars, substitute_frigate_vars
+from frigate.util.forbidden_settings import ignore_forbidden_settings
 from frigate.util.live_streams import raw_transcode_streams
 from frigate.util.services import (
     apply_go2rtc_ffmpeg_config,
@@ -39,6 +39,9 @@ try:
             config: dict[str, Any] = json.load(f)
 except FileNotFoundError:
     config: dict[str, Any] = {}
+
+# go2rtc must not reach the action log either; the file stays as it is
+config, _ = ignore_forbidden_settings(config, everything=True)
 
 # No validator runs here, so install environment_vars ourselves.
 config_env_vars = config.get("environment_vars")
@@ -93,11 +96,7 @@ if go2rtc_config.get("rtsp", {}).get("password") is not None:
 
 # ensure ffmpeg path is set correctly
 path = config.get("ffmpeg", {}).get("path", "default")
-if not is_valid_ffmpeg_path(path):
-    print(
-        "[ERROR] ffmpeg path contains spaces, quotes or shell characters, using the default ffmpeg instead."
-    )
-ffmpeg_path = resolve_ffmpeg_path(path, "ffmpeg", "go2rtc")
+ffmpeg_path = resolve_ffmpeg_path(path)
 
 for key in apply_go2rtc_ffmpeg_config(go2rtc_config, ffmpeg_path):
     print(

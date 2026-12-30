@@ -144,10 +144,11 @@ class DebugReplayManager:
 
         if "cameras" not in config_data or config_data["cameras"] is None:
             config_data["cameras"] = {}
+        saved = {**config_data, "cameras": dict(config_data["cameras"])}
         config_data["cameras"][replay_name] = camera_dict
 
         try:
-            new_config = FrigateConfig.parse_object(config_data)
+            new_config = FrigateConfig.parse_object(config_data, saved=saved)
         except Exception as e:
             raise RuntimeError(f"Failed to validate replay camera config: {e}") from e
 

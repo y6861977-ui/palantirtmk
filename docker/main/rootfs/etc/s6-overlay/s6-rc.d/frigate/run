@@ -15,15 +15,15 @@ fi
 s6-svc -O .
 
 # The helper runs as root (-I skips user site-packages). The probe runs as the
-# service user when the service drops privileges; a root probe relies on
-# resolve_ffmpeg_path refusing runtime-user-writable paths.
+# service user when the service drops privileges. resolve_ffmpeg_path only gives
+# builds that come with the image.
 function set_libva_version() {
     local ffmpeg_path
     local probe_as=()
     if [[ "$(id -u)" -eq 0 && "$runs_as_root" -eq 0 ]]; then
         probe_as=(s6-setuidgid frigate)
     fi
-    ffmpeg_path=$(python3 -I /usr/local/ffmpeg/get_ffmpeg_path.py frigate)
+    ffmpeg_path=$(python3 -I /usr/local/ffmpeg/get_ffmpeg_path.py)
     LIBAVFORMAT_VERSION_MAJOR=$("${probe_as[@]}" "$ffmpeg_path" -version | grep -Po "libavformat\W+\K\d+")
     export LIBAVFORMAT_VERSION_MAJOR
 }
