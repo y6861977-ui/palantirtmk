@@ -34,6 +34,11 @@ from frigate.const import (
 from frigate.data_processing.common.audio_transcription.model import (
     AudioTranscriptionModelRunner,
 )
+from frigate.data_processing.model_feature import (
+    LIVE_TRANSCRIPTION,
+    ModelFeature,
+    resolve_feature_notices,
+)
 from frigate.data_processing.real_time.audio_transcription import (
     AudioTranscriptionRealTimeProcessor,
 )
@@ -147,6 +152,9 @@ class AudioProcessor(FrigateProcess):
         threading.current_thread().name = "process:audio_manager"
 
         self.transcription_model_runner: AudioTranscriptionModelRunner | None = None
+        self.transcription_feature: (
+            ModelFeature[AudioTranscriptionModelRunner] | None
+        ) = None
         self.genai_manager: Any = None
 
         if any(
@@ -157,11 +165,18 @@ class AudioProcessor(FrigateProcess):
                 self.config.audio_transcription.model, AudioTranscriptionModelEnum
             ):
                 # AudioTranscriptionModelRunner.__init__ unconditionally fetches
-                # sherpa-onnx or whisper weights, so only build it on the local path
-                self.transcription_model_runner = AudioTranscriptionModelRunner(
-                    self.config.audio_transcription.device or "AUTO",
-                    self.config.audio_transcription.model_size,
+                # sherpa-onnx or whisper weights, so only build it on the local
+                # path. In the background: sound detection must not wait for it
+                large = self.config.audio_transcription.model_size == "large"
+                self.transcription_feature = ModelFeature(
+                    LIVE_TRANSCRIPTION,
+                    ["whisper"] if large else ["sherpa-onnx"],
+                    lambda: AudioTranscriptionModelRunner(
+                        self.config.audio_transcription.device or "AUTO",
+                        self.config.audio_transcription.model_size,
+                    ),
                 )
+                self.transcription_feature.start()
             else:
                 # imported here rather than at module scope: frigate.genai pulls in
                 # numpy, the provider SDKs, frigate.models, and the prompt builders,
@@ -171,6 +186,9 @@ class AudioProcessor(FrigateProcess):
                 from frigate.genai.manager import GenAIClientManager
 
                 self.genai_manager = GenAIClientManager(self.config)
+
+        if self.transcription_feature is None:
+            resolve_feature_notices(LIVE_TRANSCRIPTION)
 
         config_subscriber = CameraConfigUpdateSubscriber(
             self.config,
@@ -201,6 +219,8 @@ class AudioProcessor(FrigateProcess):
             ):
                 self.__stop_audio_thread(removed_camera)
 
+            self.__start_transcription_when_ready()
+
             for camera in self.config.cameras.values():
                 self.spawn_if_needed(camera)
 
@@ -217,6 +237,21 @@ class AudioProcessor(FrigateProcess):
                 self.logger.warning(f"Thread {thread.name} is still alive")
 
         self.logger.info("Exiting audio processor")
+
+    def __start_transcription_when_ready(self) -> None:
+        """Give the transcription model to the cameras once it is loaded."""
+        if self.transcription_feature is None:
+            return
+
+        model_runner = self.transcription_feature.poll()
+
+        if model_runner is None:
+            return
+
+        self.transcription_model_runner = model_runner
+
+        for thread in self.audio_threads.values():
+            thread.start_transcription(model_runner)
 
 
 class AudioEventMaintainer(threading.Thread):
@@ -256,8 +291,8 @@ class AudioEventMaintainer(threading.Thread):
         self.audio_listener: subprocess.Popen[Any] | None = None
         self.audio_transcription_model_runner = audio_transcription_model_runner
         self.genai_manager = genai_manager
-        self.transcription_processor = None
-        self.transcription_thread = None
+        self.transcription_processor: AudioTranscriptionRealTimeProcessor | None = None
+        self.transcription_thread: threading.Thread | None = None
 
         # create communication for audio detections
         self.requestor = InterProcessRequestor()
@@ -272,30 +307,44 @@ class AudioEventMaintainer(threading.Thread):
         )
         self.detection_publisher = DetectionPublisher(DetectionTypeEnum.audio.value)
 
-        if self.camera_config.audio_transcription.enabled and (
+        if (
             self.audio_transcription_model_runner is not None
             or self.genai_manager is not None
         ):
-            # init the transcription processor for this camera
-            self.transcription_processor = AudioTranscriptionRealTimeProcessor(
-                config=self.config,
-                camera_config=self.camera_config,
-                requestor=self.requestor,
-                model_runner=self.audio_transcription_model_runner,
-                metrics=self.embeddings_metrics,
-                stop_event=self.stop_event,
-                genai_manager=self.genai_manager,
-            )
-
-            self.transcription_thread = threading.Thread(
-                target=self.transcription_processor.run,
-                name=f"{self.camera_config.name}_transcription_processor",
-                daemon=True,
-            )
-            self.transcription_thread.start()
+            self.start_transcription(self.audio_transcription_model_runner)
 
         self.was_enabled = camera.enabled
         self.was_audio_enabled = camera.audio.enabled
+
+    def start_transcription(
+        self, model_runner: AudioTranscriptionModelRunner | None
+    ) -> None:
+        """Start the transcription for this camera, if it is enabled there."""
+        if (
+            not self.camera_config.audio_transcription.enabled
+            or self.transcription_processor is not None
+        ):
+            return
+
+        self.audio_transcription_model_runner = model_runner
+        processor = AudioTranscriptionRealTimeProcessor(
+            config=self.config,
+            camera_config=self.camera_config,
+            requestor=self.requestor,
+            model_runner=model_runner,
+            metrics=self.embeddings_metrics,
+            stop_event=self.stop_event,
+            genai_manager=self.genai_manager,
+        )
+        self.transcription_thread = threading.Thread(
+            target=processor.run,
+            name=f"{self.camera_config.name}_transcription_processor",
+            daemon=True,
+        )
+        self.transcription_thread.start()
+
+        # the audio thread uses it from here on
+        self.transcription_processor = processor
 
     def detect_audio(self, audio: np.ndarray) -> None:
         if (

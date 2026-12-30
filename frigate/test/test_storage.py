@@ -4,7 +4,7 @@ import logging
 import os
 import tempfile
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from peewee import DoesNotExist, SqliteDatabase
 from peewee_migrate import Router
@@ -590,10 +590,196 @@ class TestHttp(unittest.TestCase):
         storage = StorageMaintainer(config, MagicMock())
         storage.retention_unmet = True
 
-        with patch.object(storage, "check_storage_needs_cleanup", return_value=False):
+        with (
+            patch.object(storage, "_free_mb", return_value=1000.0),
+            patch.object(storage, "check_storage_needs_cleanup", return_value=False),
+        ):
             storage._maintain_once()
 
         self.assertFalse(storage.retention_unmet)
+
+
+class TestStorageNotices(unittest.TestCase):
+    def setUp(self):
+        # setup clean database for each test run
+        migrate_db = SqliteDatabase(TEST_DB, pragmas=TEST_DB_PRAGMAS)
+        del logging.getLogger("peewee_migrate").handlers[:]
+        router = Router(migrate_db)
+        router.run()
+        migrate_db.close()
+        self.db = SqliteQueueDatabase(TEST_DB, pragmas=TEST_DB_PRAGMAS)
+        models = [Event, Recordings]
+        self.db.bind(models)
+        self.test_dir = tempfile.mkdtemp()
+
+        # the maintainers are never stopped, so a real subscriber leaks a zmq
+        # context whose garbage collection can hang a later test in term()
+        subscriber_patch = patch("frigate.storage.CameraConfigUpdateSubscriber")
+        subscriber_patch.start()
+        self.addCleanup(subscriber_patch.stop)
+
+        raise_patch = patch("frigate.storage.notices.raise_notice")
+        resolve_patch = patch("frigate.storage.notices.resolve_notice")
+        self.raise_notice = raise_patch.start()
+        self.resolve_notice = resolve_patch.start()
+        self.addCleanup(raise_patch.stop)
+        self.addCleanup(resolve_patch.stop)
+
+        self.config = FrigateConfig(
+            **{
+                "mqtt": {"host": "mqtt"},
+                "record": {
+                    "continuous": {"days": 7},
+                    "alerts": {"retain": {"days": 7}},
+                    "detections": {"retain": {"days": 7}},
+                },
+                "cameras": {
+                    "front_door": {
+                        "ffmpeg": {
+                            "inputs": [
+                                {
+                                    "path": "rtsp://10.0.0.1:554/video",
+                                    "roles": ["detect", "record"],
+                                }
+                            ]
+                        },
+                        "detect": {"height": 1080, "width": 1920, "fps": 5},
+                        "record": {"enabled": True},
+                    }
+                },
+            }
+        )
+        self.storage = StorageMaintainer(self.config, MagicMock())
+
+    def tearDown(self):
+        if not self.db.is_closed():
+            self.db.close()
+
+        try:
+            for file in TEST_DB_CLEANUPS:
+                os.remove(file)
+        except OSError:
+            pass
+
+    def _seed_segment(self, name: str, size_mb: int) -> None:
+        path = os.path.join(self.test_dir, name)
+        with open(path, "wb") as f:
+            f.write(b"x" * 1024)
+        Recordings.create(
+            id=name,
+            camera="front_door",
+            path=path,
+            start_time=1,
+            end_time=2,
+            duration=1,
+            segment_size=size_mb,
+            motion=0,
+            objects=0,
+            dBFS=0,
+            audio_duration=0,
+        )
+
+    def test_cleanup_that_cannot_free_space_raises_space_low(self):
+        # the disk is below one hour and deletion frees nothing (read-only)
+        self.storage.camera_storage_stats = {
+            "front_door": {
+                "bandwidth_by_stream": {STREAM_TYPE_MAIN: 100.0},
+                "needs_refresh": False,
+            }
+        }
+        with (
+            patch("frigate.storage.shutil.disk_usage") as usage,
+            patch(
+                "frigate.storage.clear_and_unlink",
+                side_effect=OSError(30, "read-only"),
+            ),
+        ):
+            usage.return_value.free = 50 * 2**20
+            usage.return_value.total = 100 * 2**30
+            self.storage._maintain_once()
+
+        self.raise_notice.assert_any_call("storage_space_low", params={"free_gb": 0.0})
+
+    def test_rotation_of_a_full_archive_raises_no_space_low(self):
+        # the disk dips below one hour, but the cleanup frees an hour, as
+        # the normal rotation of a full archive does
+        self.storage.camera_storage_stats = {
+            "front_door": {
+                "bandwidth_by_stream": {STREAM_TYPE_MAIN: 1.0},
+                "needs_refresh": False,
+            }
+        }
+        self._seed_segment("old", 2)
+        with (
+            patch("frigate.storage.shutil.disk_usage") as usage,
+            patch("frigate.storage.RECORD_DIR", self.test_dir),
+        ):
+            # before and after the cleanup
+            usage.side_effect = [
+                MagicMock(free=0.5 * 2**20),
+                MagicMock(free=2.5 * 2**20),
+            ]
+            self.storage._maintain_once()
+
+        raised = [
+            c
+            for c in self.raise_notice.call_args_list
+            if c.args[0] == "storage_space_low"
+        ]
+        self.assertEqual(raised, [])
+
+    def test_read_only_delete_error_does_not_escape_cleanup(self):
+        """A disk that refuses deletions must not kill the maintainer thread."""
+        time_keep = datetime.datetime.now().timestamp()
+        _insert_mock_recording(
+            "1234567.frontdoor",
+            os.path.join(self.test_dir, "ro.tmp"),
+            time_keep,
+            time_keep + 10,
+        )
+
+        with (
+            patch.object(self.storage, "expected_hourly_bandwidth", return_value=100.0),
+            patch(
+                "frigate.storage.clear_and_unlink",
+                side_effect=OSError(30, "Read-only file system"),
+            ),
+        ):
+            self.storage.reduce_storage_consumption()
+
+        self.assertTrue(self.storage.retention_unmet)
+
+    def test_repeat_uses_the_latest_values(self):
+        # the space-low warning now follows the cleanup result, so drive the
+        # whole maintenance cycle with a disk that cleanup cannot free
+        self.storage.camera_storage_stats = {
+            "front_door": {
+                "bandwidth_by_stream": {STREAM_TYPE_MAIN: 100.0},
+                "needs_refresh": False,
+            }
+        }
+        with (
+            patch("frigate.storage.shutil.disk_usage") as usage,
+            patch(
+                "frigate.storage.clear_and_unlink",
+                side_effect=OSError(30, "read-only"),
+            ),
+        ):
+            usage.return_value.free = 10 * 2**20
+            usage.return_value.total = 100 * 2**30
+            self.storage._maintain_once()
+            usage.return_value.free = 5 * 2**20
+            self.storage._maintain_once()
+
+        space_low = [
+            c
+            for c in self.raise_notice.call_args_list
+            if c.args[0] == "storage_space_low"
+        ]
+        self.assertEqual(
+            space_low[-1],
+            call("storage_space_low", params={"free_gb": 0.0}),
+        )
 
 
 def _insert_mock_event(
@@ -649,3 +835,197 @@ def _insert_mock_recording(
         segment_size=seg_size,
         stream_type=stream_type,
     ).execute()
+
+
+class TestStorageMaintainerDiskFailures(unittest.TestCase):
+    """The maintainer thread must survive the failure modes of its database."""
+
+    def setUp(self):
+        migrate_db = SqliteDatabase(TEST_DB, pragmas=TEST_DB_PRAGMAS)
+        del logging.getLogger("peewee_migrate").handlers[:]
+        Router(migrate_db).run()
+        migrate_db.close()
+        self.db = SqliteQueueDatabase(TEST_DB, pragmas=TEST_DB_PRAGMAS)
+        self.db.bind([Event, Recordings])
+
+        self.subscriber_patch = patch("frigate.storage.CameraConfigUpdateSubscriber")
+        self.subscriber_patch.start()
+        self.addCleanup(self.subscriber_patch.stop)
+
+        self.config = FrigateConfig(
+            **{
+                "mqtt": {"host": "mqtt"},
+                "cameras": {
+                    "front_door": {
+                        "ffmpeg": {
+                            "inputs": [
+                                {
+                                    "path": "rtsp://10.0.0.1:554/video",
+                                    "roles": ["record"],
+                                }
+                            ]
+                        },
+                        "detect": {"height": 1080, "width": 1920, "fps": 5},
+                        "record": {"enabled": True, "continuous": {"days": 7}},
+                    }
+                },
+            }
+        )
+        self.storage = StorageMaintainer(self.config, MagicMock())
+        self.storage.camera_storage_stats = {
+            "front_door": {
+                "bandwidth_by_stream": {STREAM_TYPE_MAIN: 1.0},
+                "needs_refresh": False,
+            }
+        }
+        self.test_dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        if not self.db.is_closed():
+            self.db.close()
+        try:
+            for file in TEST_DB_CLEANUPS:
+                os.remove(file)
+        except OSError:
+            pass
+
+    def _seed(self, name: str, size_mb: int = 2) -> str:
+        path = os.path.join(self.test_dir, name)
+        with open(path, "wb") as f:
+            f.write(b"x" * int(size_mb * 1024 * 1024))
+        Recordings.create(
+            id=name,
+            camera="front_door",
+            path=path,
+            start_time=1,
+            end_time=2,
+            duration=1,
+            segment_size=size_mb,
+            motion=0,
+            objects=0,
+            dBFS=0,
+            audio_duration=0,
+        )
+        return path
+
+    def _fresh_rows(self) -> set[str]:
+        # a fresh connection is not held to a snapshot an earlier query began
+        fresh = SqliteDatabase(TEST_DB)
+        fresh.bind([Recordings])
+        try:
+            return {r.id for r in Recordings.select(Recordings.id)}
+        finally:
+            fresh.close()
+
+    def test_locked_database_does_not_kill_cleanup(self):
+        self._seed("old")
+        locked = sqlite3_operational_error()
+        with (
+            patch("frigate.storage.Recordings") as mock_model,
+            patch("frigate.storage.clear_and_unlink"),
+        ):
+            from types import SimpleNamespace
+
+            rec = SimpleNamespace(
+                id="x",
+                camera="front_door",
+                start_time=1,
+                end_time=2,
+                segment_size=1,
+                path="/nonexistent",
+            )
+            mock_model.select.return_value.order_by.return_value.namedtuples.return_value.iterator.return_value = iter(
+                [rec]
+            )
+            mock_model.delete.side_effect = locked
+            # must not raise: the maintainer thread lives on to retry
+            self.storage.reduce_storage_consumption()
+
+    def test_cleanup_after_a_failed_cycle_still_deletes(self):
+        """An early break must not leave a query open that hides new rows.
+
+        After the first cleanup breaks early, a row added later must still be
+        visible to the next cleanup (the query must not hold an old snapshot).
+        """
+        import gc
+
+        self._seed("first", 2)
+        self._seed("second", 2)
+        time_import = __import__("time")
+
+        # an interrupted query is only collected by the cyclic garbage
+        # collector, so without it the old cleanup keeps its stale snapshot
+        gc.disable()
+        self.addCleanup(gc.enable)
+
+        # hourly bandwidth is 1 MB/h and segments are 2 MB, so each cleanup
+        # breaks after its first deletion with the query unfinished
+        for _ in range(6):
+            if not self._fresh_rows():
+                break
+            self.storage.reduce_storage_consumption()
+            time_import.sleep(0.2)
+        self.assertEqual(self._fresh_rows(), set())
+
+        # a new recording lands; the next cleanup must see and delete it
+        third = self._seed("third", 2)
+        self.storage.reduce_storage_consumption()
+        for _ in range(20):
+            if not self._fresh_rows():
+                break
+            time_import.sleep(0.2)
+        self.assertFalse(os.path.exists(third))
+        self.assertEqual(self._fresh_rows(), set())
+
+    def test_switched_off_camera_does_not_count_in_expected_rate(self):
+        config = FrigateConfig(
+            **{
+                "mqtt": {"host": "mqtt"},
+                "cameras": {
+                    "off": {
+                        "enabled": False,
+                        "ffmpeg": {
+                            "inputs": [
+                                {
+                                    "path": "rtsp://10.0.0.2:554/video",
+                                    "roles": ["record"],
+                                }
+                            ]
+                        },
+                        "detect": {"height": 1080, "width": 1920, "fps": 5},
+                        "record": {"enabled": True, "continuous": {"days": 7}},
+                    },
+                    "on": {
+                        "ffmpeg": {
+                            "inputs": [
+                                {
+                                    "path": "rtsp://10.0.0.1:554/video",
+                                    "roles": ["record"],
+                                }
+                            ]
+                        },
+                        "detect": {"height": 1080, "width": 1920, "fps": 5},
+                        "record": {"enabled": True, "continuous": {"days": 7}},
+                    },
+                },
+            }
+        )
+        storage = StorageMaintainer(config, MagicMock())
+        storage.camera_storage_stats = {
+            "off": {
+                "bandwidth_by_stream": {STREAM_TYPE_MAIN: 100.0},
+                "needs_refresh": False,
+            },
+            "on": {
+                "bandwidth_by_stream": {STREAM_TYPE_MAIN: 1.0},
+                "needs_refresh": False,
+            },
+        }
+
+        self.assertEqual(storage.expected_hourly_bandwidth(), 1.0)
+
+
+def sqlite3_operational_error():
+    import sqlite3
+
+    return sqlite3.OperationalError("database is locked")
