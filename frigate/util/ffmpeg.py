@@ -5,6 +5,7 @@ import subprocess as sp
 from collections.abc import Callable
 from typing import Any
 
+from frigate.action_log.guard import refuse_action_log_paths
 from frigate.const import PROCESS_PRIORITY_LOW
 from frigate.log import LogPipe
 
@@ -46,6 +47,8 @@ def terminate_ffmpeg_stream(proc: sp.Popen[Any]) -> None:
 def start_or_restart_ffmpeg(
     ffmpeg_cmd, logger, logpipe: LogPipe, frame_size=None, ffmpeg_process=None
 ) -> sp.Popen[Any]:
+    refuse_action_log_paths(ffmpeg_cmd)
+
     if ffmpeg_process is not None:
         stop_ffmpeg(ffmpeg_process, logger)
 
@@ -129,6 +132,7 @@ def run_ffmpeg_with_progress(
             logger.exception("FFmpeg progress callback failed")
 
     emit(0.0)
+    refuse_action_log_paths(full_cmd)
 
     proc = sp.Popen(
         full_cmd,

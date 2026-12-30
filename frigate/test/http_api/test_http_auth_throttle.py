@@ -147,9 +147,10 @@ class TestLoginThrottleUnit(unittest.TestCase):
 
     def test_address_grouping(self):
         def addr(host):
-            return _throttle_addr(
-                SimpleNamespace(client=SimpleNamespace(host=host), headers={})
-            )
+            auth = SimpleNamespace(trusted_proxies=[])
+            app = SimpleNamespace(frigate_config=SimpleNamespace(auth=auth))
+            client = SimpleNamespace(host=host)
+            return _throttle_addr(SimpleNamespace(client=client, headers={}, app=app))
 
         self.assertEqual(addr("2001:db8:1:2::1"), addr("2001:db8:1:2:ffff::9"))
         self.assertNotEqual(addr("2001:db8:1:2::1"), addr("2001:db8:1:3::1"))

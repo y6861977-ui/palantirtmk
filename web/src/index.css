@@ -21,6 +21,19 @@
   }
 }
 
+/* Size of the app chrome. App.tsx offsets the page by the same values. */
+:root {
+  --topbar-height: 4rem;
+  --bottombar-height: 4rem;
+}
+
+/* a phone on its side has no height to spare */
+@media (orientation: landscape) and (max-height: 500px) {
+  :root {
+    --bottombar-height: 3rem;
+  }
+}
+
 @layer utilities {
   .scrollbar-container {
     @apply scrollbar-thin scrollbar-track-background_alt scrollbar-thumb-border scrollbar-track-rounded-full scrollbar-thumb-rounded-full;

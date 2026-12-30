@@ -21,10 +21,10 @@ MILD = "mild"  # М: executed, the entry follows
 # route is logged by a dedicated handler instead of the generic dependency:
 # "auth" (login/logout live in frigate/api/auth.py),
 # "nginx" (files nginx serves, logged in frigate/action_log/media_auth.py),
-# "part5" (chat, VLM monitoring, WebSocket, MQTT)
+# "chat" (each tool of the AI chat writes what it does, asking is no event)
 SPECIAL_AUTH = "auth"
 SPECIAL_NGINX = "nginx"
-SPECIAL_PART5 = "part5"
+SPECIAL_CHAT = "chat"
 
 # records that know the camera of an id, see ActionSpec.camera_from
 FROM_EVENT = "event"
@@ -37,7 +37,7 @@ class ActionSpec:
     """How one route is logged.
 
     The log takes only what is listed here from a request. The body is read
-    only when `body_fields`, `body_ids`, or `body_items` is set, which must
+    only when `camera_field`, `body_fields`, `body_ids`, or `body_items` is set, which must
     never be the case for a file upload: its body can be read only once.
     Never list a field that can hold a password, a stream address, or free
     text (design section 1.5).
@@ -49,6 +49,7 @@ class ActionSpec:
         camera_param: Path or query parameter holding the camera name, if any.
         camera_from: Record that knows the camera of `object_param`, when the
             request itself does not name it.
+        camera_field: Field of the JSON body holding the camera name.
         object_param: Path parameter for object_id (event, export, user...).
         range_params: Path parameters (start, end) of a video range.
         path_details: Further path parameters for the details.
@@ -57,6 +58,9 @@ class ActionSpec:
         body_ids: Field of the JSON body with a list of ids.
         body_items: Field of the JSON body with a list of items that each
             name a camera; the count and the cameras are stored.
+        fixed_details: Details that are the same for every request.
+        handler_writes: The handler records the start itself, because only it
+            knows how much will be done, see write_before_action().
         kind: How live video is shown; each kind gets its own entry.
         special: None, or where the entry is written instead.
     """
@@ -66,6 +70,7 @@ class ActionSpec:
     methods: frozenset = field(default_factory=lambda: frozenset({"GET"}))
     camera_param: str | None = None
     camera_from: str | None = None
+    camera_field: str | None = None
     object_param: str | None = None
     range_params: tuple[str, str] | None = None
     path_details: tuple[str, ...] = ()
@@ -73,13 +78,17 @@ class ActionSpec:
     body_fields: tuple[str, ...] = ()
     body_ids: str | None = None
     body_items: str | None = None
+    fixed_details: tuple[tuple[str, str], ...] = ()
+    handler_writes: bool = False
     kind: str | None = None
     special: str | None = None
 
     @property
     def reads_body(self) -> bool:
         """Whether the JSON body holds something for the log."""
-        return bool(self.body_fields or self.body_ids or self.body_items)
+        return bool(
+            self.camera_field or self.body_fields or self.body_ids or self.body_items
+        )
 
 
 def _specs(*entries: tuple[str, ActionSpec]) -> dict[tuple[str, str], ActionSpec]:
@@ -102,15 +111,33 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
     ("/login", ActionSpec("auth.login", methods=POST, special=SPECIAL_AUTH)),
     ("/logout", ActionSpec("auth.logout", methods=GET, special=SPECIAL_AUTH)),
     ("/auth", ActionSpec("access.check", methods=GET, special=SPECIAL_NGINX)),
-    # chat and VLM monitoring arrive with part 5
-    ("/chat/tools", ActionSpec("chat.tools", methods=GET, special=SPECIAL_PART5)),
+    # what a chat message does is written by the tools it calls
     (
         "/chat/completion",
-        ActionSpec("chat.completion", methods=POST, special=SPECIAL_PART5),
+        ActionSpec("chat.completion", methods=POST, special=SPECIAL_CHAT),
     ),
-    ("/chat/execute", ActionSpec("chat.execute", methods=POST, special=SPECIAL_PART5)),
-    ("/vlm/monitor", ActionSpec("ai.watch", methods=DELETE, special=SPECIAL_PART5)),
-    ("/vlm/monitor", ActionSpec("ai.watch", methods=GET_POST, special=SPECIAL_PART5)),
+    ("/chat/execute", ActionSpec("chat.execute", methods=POST, special=SPECIAL_CHAT)),
+    # what to look for is free text, so it is not stored
+    (
+        "/vlm/monitor",
+        ActionSpec(
+            "ai.watch",
+            STRICT,
+            methods=POST,
+            camera_field="camera",
+            body_fields=("max_duration_minutes",),
+            fixed_details=(("operation", "start"),),
+        ),
+    ),
+    (
+        "/vlm/monitor",
+        ActionSpec(
+            "ai.watch",
+            STRICT,
+            methods=DELETE,
+            fixed_details=(("operation", "stop"),),
+        ),
+    ),
     # live and archive viewing, grouped, see ViewRecorder; the other kinds of
     # live video go through nginx, see frigate/action_log/media_auth.py
     (
@@ -283,6 +310,7 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
             methods=POST,
             camera_param="camera_name",
             range_params=("start_time", "end_time"),
+            handler_writes=True,
         ),
     ),
     (
@@ -293,11 +321,18 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
             methods=POST,
             camera_param="camera_name",
             range_params=("start_time", "end_time"),
+            handler_writes=True,
         ),
     ),
     (
         "/exports/batch",
-        ActionSpec("export.create", STRICT, methods=POST, body_items="items"),
+        ActionSpec(
+            "export.create",
+            STRICT,
+            methods=POST,
+            body_items="items",
+            handler_writes=True,
+        ),
     ),
     (
         "/exports/delete",
@@ -825,6 +860,7 @@ _NO_LOG_REASONS = {
     "reference data": [
         "/audio_labels",
         "/categorized_object_names",
+        "/chat/tools",
         "/classification/attributes",
         "/ffmpeg/presets",
         "/genai/models",
@@ -835,6 +871,12 @@ _NO_LOG_REASONS = {
         "/sub_labels",
     ],
     "config read; the full config is not an event": ["/config"],
+    # refusals are still logged as access.denied
+    "the handler writes log.view and log.export itself": [
+        "/action_log",
+        "/action_log/export",
+    ],
+    "state of the action log, polled by its screen": ["/action_log/status"],
     "read-only lists": [
         "/analytics/preview",
         "/cases",
@@ -873,6 +915,7 @@ _NO_LOG_REASONS = {
         "/timeline/hourly",
         "/triggers/status/{camera_name}",
         "/users",
+        "/vlm/monitor",
         "/classification/{name}/dataset",
         "/classification/{name}/train",
     ],

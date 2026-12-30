@@ -4,7 +4,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { isDesktop } from "react-device-detect";
 import { TooltipPortal } from "@radix-ui/react-tooltip";
 import { NavData } from "@/types/navigation";
 import { IconType } from "react-icons";
@@ -12,13 +11,17 @@ import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
 
 const variants = {
+  // top bar
   primary: {
-    active: "font-bold text-white bg-selected hover:bg-selected/80",
-    inactive: "text-secondary-foreground bg-secondary hover:bg-muted",
+    base: "h-11 shrink-0 gap-2 rounded-lg px-3 text-base font-medium focus-visible:ring-inset",
+    active: "bg-accent font-semibold text-foreground",
+    inactive: "text-foreground hover:bg-muted",
   },
+  // bottom bar
   secondary: {
-    active: "font-bold text-selected",
-    inactive: "text-secondary-foreground",
+    base: "h-full min-w-0 flex-1 flex-col gap-1 border-t-[3px] pb-[3px] text-xs font-medium focus-visible:ring-inset landscape:flex-row landscape:gap-2",
+    active: "border-selected font-semibold text-foreground",
+    inactive: "border-transparent text-foreground",
   },
 };
 
@@ -27,7 +30,8 @@ type NavItemProps = {
   item: NavData;
   Icon: IconType;
   onClick?: () => void;
-  large?: boolean;
+  /** Show the title next to the icon instead of in a tooltip. */
+  labelled?: boolean;
 };
 
 export default function NavItem({
@@ -35,42 +39,45 @@ export default function NavItem({
   item,
   Icon,
   onClick,
-  large,
+  labelled = false,
 }: NavItemProps) {
   const { t } = useTranslation(["common"]);
   if (item.enabled == false) {
     return;
   }
 
-  const content = (
+  const variant = variants[item.variant ?? "primary"];
+
+  const link = (
     <NavLink
       to={item.url}
       onClick={onClick}
       className={({ isActive }) =>
         cn(
-          "flex flex-col items-center justify-center rounded-lg p-[6px]",
+          "flex items-center justify-center whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          variant.base,
+          variant[isActive ? "active" : "inactive"],
           className,
-          large && "size-12",
-          variants[item.variant ?? "primary"][isActive ? "active" : "inactive"],
         )
       }
     >
-      <Icon className={large ? "size-6" : "size-5"} />
+      <Icon className="size-5 shrink-0" aria-hidden />
+      <span className={cn(!labelled && "sr-only")}>{t(item.title)}</span>
     </NavLink>
   );
 
-  if (isDesktop) {
-    return (
-      <Tooltip>
-        <TooltipTrigger>{content}</TooltipTrigger>
-        <TooltipPortal>
-          <TooltipContent side="right">
-            <p>{t(item.title)}</p>
-          </TooltipContent>
-        </TooltipPortal>
-      </Tooltip>
-    );
+  if (labelled) {
+    return link;
   }
 
-  return content;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{link}</TooltipTrigger>
+      <TooltipPortal>
+        <TooltipContent side="bottom">
+          <p>{t(item.title)}</p>
+        </TooltipContent>
+      </TooltipPortal>
+    </Tooltip>
+  );
 }

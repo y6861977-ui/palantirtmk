@@ -10,6 +10,363 @@ servers:
   - url: https://demo.frigate.video/api
   - url: http://localhost:5001/api
 paths:
+  /action_log:
+    get:
+      tags:
+        - Action Log
+      summary: List action log entries
+      description: |-
+        **Access:** Admin role required.
+
+        Returns entries of the action log, newest first.
+            Only signed-in administrators can read it; the internal port cannot.
+            Reading is recorded in the log itself as log.view.
+      operationId: list_action_log_action_log_get
+      parameters:
+        - name: from
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: string
+                maxLength: 40
+              - type: 'null'
+            description: Oldest entries to include. A day (2026-12-28) or a 
+              moment (2026-12-28T14:00) in the time zone of the installation, a 
+              moment with its own offset, or milliseconds since epoch.
+            title: From
+          description: Oldest entries to include. A day (2026-12-28) or a moment
+            (2026-12-28T14:00) in the time zone of the installation, a moment 
+            with its own offset, or milliseconds since epoch.
+        - name: to
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: string
+                maxLength: 40
+              - type: 'null'
+            description: Newest entries to include. A day is included as a 
+              whole, a moment itself is not included. A day (2026-12-28) or a 
+              moment (2026-12-28T14:00) in the time zone of the installation, a 
+              moment with its own offset, or milliseconds since epoch.
+            title: To
+          description: Newest entries to include. A day is included as a whole, 
+            a moment itself is not included. A day (2026-12-28) or a moment 
+            (2026-12-28T14:00) in the time zone of the installation, a moment 
+            with its own offset, or milliseconds since epoch.
+        - name: actor
+          in: query
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+              minLength: 1
+              maxLength: 1000
+            maxItems: 50
+            description: User names. Can be repeated.
+            default: []
+            title: Actor
+          description: User names. Can be repeated.
+        - name: actor_kind
+          in: query
+          required: false
+          schema:
+            type: array
+            items:
+              enum:
+                - user
+                - unknown
+                - internal_port
+                - mqtt
+                - system
+              type: string
+            maxItems: 50
+            description: Who acted. Can be repeated.
+            default: []
+            title: Actor Kind
+          description: Who acted. Can be repeated.
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+              minLength: 1
+              maxLength: 1000
+            maxItems: 50
+            description: Event codes, or a whole group such as download.*. Can 
+              be repeated.
+            default: []
+            title: Action
+          description: Event codes, or a whole group such as download.*. Can be 
+            repeated.
+        - name: camera
+          in: query
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+              minLength: 1
+              maxLength: 1000
+            maxItems: 50
+            description: Camera names. Can be repeated.
+            default: []
+            title: Camera
+          description: Camera names. Can be repeated.
+        - name: result
+          in: query
+          required: false
+          schema:
+            type: array
+            items:
+              enum:
+                - ok
+                - denied
+                - error
+                - issued
+              type: string
+            maxItems: 50
+            description: Results. Can be repeated.
+            default: []
+            title: Result
+          description: Results. Can be repeated.
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            maximum: 200
+            minimum: 1
+            description: Entries per page.
+            default: 100
+            title: Limit
+          description: Entries per page.
+        - name: before_seq
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: integer
+                maximum: 9223372036854775807
+                minimum: 1
+              - type: 'null'
+            description: next_before_seq of the page before; leave out for the 
+              newest.
+            title: Before Seq
+          description: next_before_seq of the page before; leave out for the 
+            newest.
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActionLogListResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /action_log/status:
+    get:
+      tags:
+        - Action Log
+      summary: Get the state of the action log
+      description: |-
+        **Access:** Admin role required.
+
+        Returns the newest entry, the size, recorded losses, and the last
+            integrity check. The check runs in the background: it starts when there is no
+            result from the last 24 hours, or with check=true. Answers also when the log
+            itself is unavailable.
+      operationId: action_log_status_action_log_status_get
+      parameters:
+        - name: check
+          in: query
+          required: false
+          schema:
+            type: boolean
+            description: Start a new check unless one is running.
+            default: false
+            title: Check
+          description: Start a new check unless one is running.
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActionLogStatusResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /action_log/export:
+    get:
+      tags:
+        - Action Log
+      summary: Download the action log as CSV
+      description: |-
+        **Access:** Admin role required.
+
+        Returns the entries that match the filters, oldest first, as CSV in
+            UTF-8. The last lines hold the number and the hash of the newest log entry; a
+            file without them is not complete. The export is recorded as log.export before
+            the first byte is sent, and refused when it cannot be recorded.
+      operationId: export_action_log_action_log_export_get
+      parameters:
+        - name: from
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: string
+                maxLength: 40
+              - type: 'null'
+            description: Oldest entries to include. A day (2026-12-28) or a 
+              moment (2026-12-28T14:00) in the time zone of the installation, a 
+              moment with its own offset, or milliseconds since epoch.
+            title: From
+          description: Oldest entries to include. A day (2026-12-28) or a moment
+            (2026-12-28T14:00) in the time zone of the installation, a moment 
+            with its own offset, or milliseconds since epoch.
+        - name: to
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: string
+                maxLength: 40
+              - type: 'null'
+            description: Newest entries to include. A day is included as a 
+              whole, a moment itself is not included. A day (2026-12-28) or a 
+              moment (2026-12-28T14:00) in the time zone of the installation, a 
+              moment with its own offset, or milliseconds since epoch.
+            title: To
+          description: Newest entries to include. A day is included as a whole, 
+            a moment itself is not included. A day (2026-12-28) or a moment 
+            (2026-12-28T14:00) in the time zone of the installation, a moment 
+            with its own offset, or milliseconds since epoch.
+        - name: actor
+          in: query
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+              minLength: 1
+              maxLength: 1000
+            maxItems: 50
+            description: User names. Can be repeated.
+            default: []
+            title: Actor
+          description: User names. Can be repeated.
+        - name: actor_kind
+          in: query
+          required: false
+          schema:
+            type: array
+            items:
+              enum:
+                - user
+                - unknown
+                - internal_port
+                - mqtt
+                - system
+              type: string
+            maxItems: 50
+            description: Who acted. Can be repeated.
+            default: []
+            title: Actor Kind
+          description: Who acted. Can be repeated.
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+              minLength: 1
+              maxLength: 1000
+            maxItems: 50
+            description: Event codes, or a whole group such as download.*. Can 
+              be repeated.
+            default: []
+            title: Action
+          description: Event codes, or a whole group such as download.*. Can be 
+            repeated.
+        - name: camera
+          in: query
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+              minLength: 1
+              maxLength: 1000
+            maxItems: 50
+            description: Camera names. Can be repeated.
+            default: []
+            title: Camera
+          description: Camera names. Can be repeated.
+        - name: result
+          in: query
+          required: false
+          schema:
+            type: array
+            items:
+              enum:
+                - ok
+                - denied
+                - error
+                - issued
+              type: string
+            maxItems: 50
+            description: Results. Can be repeated.
+            default: []
+            title: Result
+          description: Results. Can be repeated.
+        - name: separator
+          in: query
+          required: false
+          schema:
+            enum:
+              - semicolon
+              - comma
+            type: string
+            description: Column separator. Excel expects a semicolon with 
+              Russian regional settings and a comma with English ones.
+            default: semicolon
+            title: Separator
+          description: Column separator. Excel expects a semicolon with Russian 
+            regional settings and a comma with English ones.
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            text/csv: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
   /analytics/preview:
     get:
       tags:
@@ -7719,6 +8076,582 @@ paths:
       x-required-role: admin
 components:
   schemas:
+    ActionLogCheck:
+      properties:
+        status:
+          type: string
+          enum:
+            - intact
+            - tampered
+            - error
+          title: Status
+        checked_ms:
+          type: integer
+          title: Checked Ms
+        time:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Time
+        duration_ms:
+          type: integer
+          title: Duration Ms
+        checked_entries:
+          type: integer
+          title: Checked Entries
+        head_seq:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Head Seq
+          description: Last entry found to be right.
+        head_hash:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Head Hash
+        broken_seq:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Broken Seq
+          description: First entry that is not right.
+        tail_truncated:
+          type: boolean
+          title: Tail Truncated
+          description: The newest entries were removed.
+      type: object
+      required:
+        - status
+        - checked_ms
+        - time
+        - duration_ms
+        - checked_entries
+        - head_seq
+        - head_hash
+        - broken_seq
+        - tail_truncated
+      title: ActionLogCheck
+    ActionLogCheckState:
+      properties:
+        running:
+          type: boolean
+          title: Running
+        running_since_ms:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Running Since Ms
+        last:
+          anyOf:
+            - $ref: '#/components/schemas/ActionLogCheck'
+            - type: 'null'
+          description: Last finished check, also from before a restart.
+      type: object
+      required:
+        - running
+        - running_since_ms
+        - last
+      title: ActionLogCheckState
+    ActionLogEntryHalf:
+      properties:
+        seq:
+          type: integer
+          title: Seq
+          description: Number of the entry, counted from 1.
+        ts_ms:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Ts Ms
+          description: UTC time in milliseconds since epoch.
+        time:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Time
+          description: The same with the offset of the installation time zone.
+        actor_kind:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Actor Kind
+          description: user, unknown, internal_port, mqtt, or system.
+        actor:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Actor
+        role:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Role
+          description: Role at the time of the action.
+        ip:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Ip
+        via:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Via
+          description: web, nginx, ws, mqtt, ai_chat, or system.
+        action:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Action
+          description: Event code, for example download.clip.
+        phase:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Phase
+          description: start, finish, or single.
+        result:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Result
+          description: ok, denied, error, or issued.
+        camera:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Camera
+        object_id:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Object Id
+          description: Export, event, file name, or user the action was about.
+        range_start:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Range Start
+          description: Start of the video range, ms.
+        range_end:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Range End
+          description: End of the video range, ms.
+        request_id:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Request Id
+          description: Ties start and finish together.
+        details:
+          anyOf:
+            - additionalProperties: true
+              type: object
+            - type: 'null'
+          title: Details
+      type: object
+      required:
+        - seq
+        - ts_ms
+        - time
+        - actor_kind
+        - actor
+        - role
+        - ip
+        - via
+        - action
+        - phase
+        - result
+        - camera
+        - object_id
+        - range_start
+        - range_end
+        - request_id
+        - details
+      title: ActionLogEntryHalf
+    ActionLogEntryResponse:
+      properties:
+        seq:
+          type: integer
+          title: Seq
+          description: Number of the entry, counted from 1.
+        ts_ms:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Ts Ms
+          description: UTC time in milliseconds since epoch.
+        time:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Time
+          description: The same with the offset of the installation time zone.
+        actor_kind:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Actor Kind
+          description: user, unknown, internal_port, mqtt, or system.
+        actor:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Actor
+        role:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Role
+          description: Role at the time of the action.
+        ip:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Ip
+        via:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Via
+          description: web, nginx, ws, mqtt, ai_chat, or system.
+        action:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Action
+          description: Event code, for example download.clip.
+        phase:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Phase
+          description: start, finish, or single.
+        result:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Result
+          description: ok, denied, error, or issued.
+        camera:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Camera
+        object_id:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Object Id
+          description: Export, event, file name, or user the action was about.
+        range_start:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Range Start
+          description: Start of the video range, ms.
+        range_end:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Range End
+          description: End of the video range, ms.
+        request_id:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Request Id
+          description: Ties start and finish together.
+        details:
+          anyOf:
+            - additionalProperties: true
+              type: object
+            - type: 'null'
+          title: Details
+        pair:
+          anyOf:
+            - $ref: '#/components/schemas/ActionLogEntryHalf'
+            - type: 'null'
+          description: The finish that belongs to a start, or the start that 
+            belongs to a finish. None on a start means that the outcome is 
+            unknown.
+      type: object
+      required:
+        - seq
+        - ts_ms
+        - time
+        - actor_kind
+        - actor
+        - role
+        - ip
+        - via
+        - action
+        - phase
+        - result
+        - camera
+        - object_id
+        - range_start
+        - range_end
+        - request_id
+        - details
+        - pair
+      title: ActionLogEntryResponse
+    ActionLogFilterValues:
+      properties:
+        actors:
+          items:
+            type: string
+          type: array
+          title: Actors
+        actions:
+          items:
+            type: string
+          type: array
+          title: Actions
+        cameras:
+          items:
+            type: string
+          type: array
+          title: Cameras
+      type: object
+      required:
+        - actors
+        - actions
+        - cameras
+      title: ActionLogFilterValues
+    ActionLogHead:
+      properties:
+        seq:
+          type: integer
+          title: Seq
+        ts_ms:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Ts Ms
+        time:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Time
+        hash:
+          type: string
+          title: Hash
+      type: object
+      required:
+        - seq
+        - ts_ms
+        - time
+        - hash
+      title: ActionLogHead
+    ActionLogKeptFile:
+      properties:
+        name:
+          type: string
+          title: Name
+        size_bytes:
+          type: integer
+          title: Size Bytes
+      type: object
+      required:
+        - name
+        - size_bytes
+      title: ActionLogKeptFile
+    ActionLogListResponse:
+      properties:
+        timezone:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Timezone
+          description: Time zone of the installation; None when it has no name.
+        entries:
+          items:
+            $ref: '#/components/schemas/ActionLogEntryResponse'
+          type: array
+          title: Entries
+          description: Newest first.
+        next_before_seq:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Next Before Seq
+          description: before_seq for the next page, None on the last one.
+        head_seq:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Head Seq
+          description: Newest entry of the whole log, whatever the filters are.
+      type: object
+      required:
+        - timezone
+        - entries
+        - next_before_seq
+        - head_seq
+      title: ActionLogListResponse
+    ActionLogLoss:
+      properties:
+        seq:
+          type: integer
+          title: Seq
+        ts_ms:
+          type: integer
+          title: Ts Ms
+        time:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Time
+        reason:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Reason
+          description: tail_removed, rolled_back, replaced, damaged, or missing.
+        lost_from:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Lost From
+          description: First lost number, when known.
+        lost_to:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Lost To
+          description: Last lost number, when known.
+        kept_files:
+          items:
+            type: string
+          type: array
+          title: Kept Files
+      type: object
+      required:
+        - seq
+        - ts_ms
+        - time
+        - reason
+        - lost_from
+        - lost_to
+        - kept_files
+      title: ActionLogLoss
+    ActionLogStatusResponse:
+      properties:
+        state:
+          type: string
+          enum:
+            - unavailable
+            - not_writing
+            - tampered
+            - check_error
+            - losses
+            - not_checked
+            - ok
+          title: State
+          description: The most important thing to tell, worst first.
+        available:
+          type: boolean
+          title: Available
+        cause:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Cause
+          description: 'Why the log is unavailable or cannot be written: damaged,
+            foreign, altered, newer_version, no_space, no_rights, locked, io_error,
+            closed, or unknown.'
+        last_write_failed:
+          type: boolean
+          title: Last Write Failed
+        outage_since_ms:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          title: Outage Since Ms
+          description: Since when entries cannot be stored, None when they can.
+        waiting_entries:
+          type: integer
+          title: Waiting Entries
+          description: Entries only in memory; a crash now would lose them.
+        lost_entries:
+          type: integer
+          title: Lost Entries
+          description: Entries of this outage that did not fit into the memory.
+        memory_limit:
+          type: integer
+          title: Memory Limit
+          description: How many entries the memory can hold.
+        checkpoint_ok:
+          anyOf:
+            - type: boolean
+            - type: 'null'
+          title: Checkpoint Ok
+          description: Whether the checkpoint outside the log could be written.
+        reserve_bytes:
+          type: integer
+          title: Reserve Bytes
+          description: Disk space set aside for the log now.
+        reserve_size:
+          type: integer
+          title: Reserve Size
+          description: Disk space that should be set aside.
+        timezone:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Timezone
+        head:
+          anyOf:
+            - $ref: '#/components/schemas/ActionLogHead'
+            - type: 'null'
+        size_bytes:
+          type: integer
+          title: Size Bytes
+        recorded_losses:
+          items:
+            $ref: '#/components/schemas/ActionLogLoss'
+          type: array
+          title: Recorded Losses
+          description: Newest 100.
+        recorded_loss_count:
+          type: integer
+          title: Recorded Loss Count
+        kept_files:
+          items:
+            $ref: '#/components/schemas/ActionLogKeptFile'
+          type: array
+          title: Kept Files
+        check:
+          $ref: '#/components/schemas/ActionLogCheckState'
+        filters:
+          $ref: '#/components/schemas/ActionLogFilterValues'
+          description: Values that occur in the log, also of deleted users.
+      type: object
+      required:
+        - state
+        - available
+        - cause
+        - last_write_failed
+        - outage_since_ms
+        - waiting_entries
+        - lost_entries
+        - memory_limit
+        - checkpoint_ok
+        - reserve_bytes
+        - reserve_size
+        - timezone
+        - head
+        - size_bytes
+        - recorded_losses
+        - recorded_loss_count
+        - kept_files
+        - check
+        - filters
+      title: ActionLogStatusResponse
     AppConfigSetBody:
       properties:
         requires_restart:

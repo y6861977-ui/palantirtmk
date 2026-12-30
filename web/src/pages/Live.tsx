@@ -12,6 +12,7 @@ import { useEffect, useMemo, useRef } from "react";
 import useSWR from "swr";
 import { useAllowedCameras } from "@/hooks/use-allowed-cameras";
 import { useHasFullCameraAccess } from "@/hooks/use-has-full-camera-access";
+import { CameraGroupSelector } from "@/components/filter/CameraGroupSelector";
 
 function Live() {
   const { t } = useTranslation(["views/live"]);
@@ -150,35 +151,44 @@ function Live() {
   }, [config, selectedCameraName, allowedCameras]);
 
   return (
-    <div className="size-full" ref={mainRef}>
-      {selectedCameraName === "birdseye" &&
-      hasFullCameraAccess &&
-      config?.birdseye?.enabled ? (
-        <LiveBirdseyeView
-          supportsFullscreen={supportsFullScreen}
-          fullscreen={fullscreen}
-          toggleFullscreen={toggleFullscreen}
-          onSelectCamera={setSelectedCameraName}
-        />
-      ) : selectedCamera ? (
-        <LiveCameraView
-          key={selectedCameraName}
-          config={config}
-          camera={selectedCamera}
-          supportsFullscreen={supportsFullScreen}
-          fullscreen={fullscreen}
-          toggleFullscreen={toggleFullscreen}
-        />
-      ) : (
-        <LiveDashboardView
-          cameras={cameras}
-          cameraGroup={cameraGroup ?? "default"}
-          includeBirdseye={includesBirdseye}
-          onSelectCamera={setSelectedCameraName}
-          fullscreen={fullscreen}
-          toggleFullscreen={toggleFullscreen}
-        />
-      )}
+    <div className="flex size-full flex-col" ref={mainRef}>
+      {selectedCameraName &&
+        !fullscreen &&
+        Object.keys(config?.camera_groups ?? {}).length > 0 && (
+          <div className="relative shrink-0 px-4 pt-3">
+            <CameraGroupSelector onSelect={() => setSelectedCameraName("")} />
+          </div>
+        )}
+      <div className="min-h-0 flex-1">
+        {selectedCameraName === "birdseye" &&
+        hasFullCameraAccess &&
+        config?.birdseye?.enabled ? (
+          <LiveBirdseyeView
+            supportsFullscreen={supportsFullScreen}
+            fullscreen={fullscreen}
+            toggleFullscreen={toggleFullscreen}
+            onSelectCamera={setSelectedCameraName}
+          />
+        ) : selectedCamera ? (
+          <LiveCameraView
+            key={selectedCameraName}
+            config={config}
+            camera={selectedCamera}
+            supportsFullscreen={supportsFullScreen}
+            fullscreen={fullscreen}
+            toggleFullscreen={toggleFullscreen}
+          />
+        ) : (
+          <LiveDashboardView
+            cameras={cameras}
+            cameraGroup={cameraGroup ?? "default"}
+            includeBirdseye={includesBirdseye}
+            onSelectCamera={setSelectedCameraName}
+            fullscreen={fullscreen}
+            toggleFullscreen={toggleFullscreen}
+          />
+        )}
+      </div>
     </div>
   );
 }
