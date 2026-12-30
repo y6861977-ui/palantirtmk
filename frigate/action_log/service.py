@@ -60,6 +60,9 @@ CHECKPOINT_ACTION = "log.checkpoint"
 # a flood of views cannot push out sign-ins and refusals
 MEMORY_LIMIT = 5000
 VIEW_LIMIT = 4000
+# of these for failed sign-ins and refusals without a name: anybody can cause
+# them, from as many addresses as they like
+STRANGER_LIMIT = 500
 
 # how long a view waits to see its entry stored while the log is healthy
 CONFIRM_SECONDS = 0.1
@@ -126,6 +129,17 @@ def may_wait(entry: NewActionLogEntry) -> bool:
     # with a request id it follows a start entry that gave the permission,
     # like the camera entries of a settings change
     return entry.request_id is not None or entry.action in _MILD_ACTIONS
+
+
+def _memory_share(entry: NewActionLogEntry) -> str:
+    """Which part of the memory an entry takes, so none can fill all of it."""
+    if entry.action.startswith("view."):
+        return "views"
+    if entry.action == "auth.login_failed" or (
+        entry.result == "denied" and entry.actor is None
+    ):
+        return "strangers"
+    return "others"
 
 
 def _now_ms() -> int:
@@ -250,12 +264,19 @@ class ActionLogService(ActionLog):
         timezone: Callable[[], tzinfo] = lambda: UTC,
         memory_limit: int = MEMORY_LIMIT,
         view_limit: int = VIEW_LIMIT,
+        stranger_limit: int = STRANGER_LIMIT,
     ) -> None:
         super().__init__(db_path)
         self.checker = IntegrityChecker(on_finish=self._check_finished)
         self._timezone = timezone
         self._memory_limit = memory_limit
-        self._view_limit = view_limit
+        self._shares = {
+            "views": view_limit,
+            "strangers": stranger_limit,
+            "others": memory_limit,
+        }
+        # places taken by each share
+        self._held: Counter[str] = Counter()
         self._checkpoint = CheckpointFile(checkpoint_path)
         self._found_checkpoint: Checkpoint | None = None
         self._checkpoint_state = "missing"
@@ -454,20 +475,23 @@ class ActionLogService(ActionLog):
         self._validate(entry)
         item = _Waiting(entry)
         item.on_done = on_done
-        is_view = entry.action.startswith("view.")
+        share = _memory_share(entry)
         with self._state:
             if self._stopping:
                 raise ActionLogWriteError(
                     "The action log is closed", ActionLogCause.CLOSED
                 )
-            limit = self._view_limit if is_view else self._memory_limit
-            if len(self._pending) >= limit:
+            if (
+                len(self._pending) >= self._memory_limit
+                or self._held[share] >= self._shares[share]
+            ):
                 if self._outage is None:
                     # slower than what comes in, although nothing failed
                     self._outage = _Outage(ActionLogCause.LOCKED, causes={"slow"})
                 self._outage.lose(entry)
                 return item, False
             self._pending.append(item)
+            self._held[share] += 1
             self._state.notify_all()
             return item, self._quick and self._outage is None
 
@@ -609,8 +633,9 @@ class ActionLogService(ActionLog):
         quick: bool,
     ) -> None:
         with self._state:
-            for _ in waiting:
+            for item in waiting:
                 self._pending.popleft()
+                self._held[_memory_share(item.entry)] -= 1
             if outage is not None:
                 logger.info("The action log can be written again")
                 later = outage.lost - lost

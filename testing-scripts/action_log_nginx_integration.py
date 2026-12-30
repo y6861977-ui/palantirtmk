@@ -385,6 +385,14 @@ class Answer:
             name.lower(): value
             for name, _, value in (line.partition(": ") for line in lines[1:])
         }
+        self.session = next(
+            (
+                line.partition(": ")[2].split(";")[0]
+                for line in lines[1:]
+                if line.lower().startswith("set-cookie: frigate_token=")
+            ),
+            "",
+        )
 
     def lines(self) -> list[str]:
         body, text = self.body, b""
@@ -455,7 +463,8 @@ def sign_in(name: str) -> dict[str, str]:
         body=json.dumps({"user": name, "password": f"pw-{name}"}).encode(),
     )
     assert answer.status == 200, answer.status
-    return {"Cookie": answer.headers["set-cookie"].split(";")[0]}
+    # the answer sets a cookie for the known device too
+    return {"Cookie": answer.session}
 
 
 class NginxTestCase(unittest.TestCase):

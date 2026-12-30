@@ -295,6 +295,33 @@ class TestOutage(ServiceTestCase):
         self.assertEqual(len(self.rows("access.denied")), 10)
         self.assertEqual(len(self.rows("view.live")), 40)
 
+    def test_failed_sign_ins_leave_room_for_others(self) -> None:
+        log = self.make(memory_limit=50, view_limit=30, stranger_limit=10)
+        log.append(entry("auth.login"))
+        lock = self.lock_from_outside()
+        nobody = {"actor": None, "role": None, "result": "denied"}
+        for number in range(200):
+            address = f"10.0.{number}.1"
+            log.append(entry("auth.login_failed", ip=address, **nobody))
+            log.append(
+                entry("access.denied", actor_kind="internal_port", ip=address, **nobody)
+            )
+            log.append(entry(camera=f"cam{number}"))
+        for _ in range(10):
+            log.append(entry("auth.login"))
+        health = log.health()
+        self.assertEqual((health.waiting_entries, health.lost_entries), (50, 560))
+
+        lock.execute("ROLLBACK")
+        self.wait_for(lambda: log.writable and log.health().waiting_entries == 0)
+        self.assertEqual(len(self.rows("auth.login")), 11)
+        self.assertEqual(
+            len(self.rows("auth.login_failed") + self.rows("access.denied")), 10
+        )
+        self.assertEqual(len(self.rows("view.live")), 30)
+        # the places are free again
+        self.assertEqual(+log._held, {})
+
     def test_wrong_types_are_still_errors_of_the_caller(self) -> None:
         log = self.make()
         with self.assertRaises(ValueError):
