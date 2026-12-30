@@ -3,6 +3,23 @@ import { statsFactory } from "../fixtures/mock-data/stats";
 import { viewerProfile } from "../fixtures/mock-data/profile";
 
 test.describe("Live status freshness @high @mobile", () => {
+  test("damaged statistics do not interrupt subsequent camera messages", async ({
+    frigateApp,
+  }) => {
+    const errors: string[] = [];
+    frigateApp.page.on("pageerror", (error) => errors.push(error.message));
+    await frigateApp.goto("/");
+    const caption = frigateApp.page.getByTestId("camera-caption-front_door");
+    await expect(caption).toHaveAttribute("data-status", "working");
+    for (const damaged of ["{", "null", "[]", '{"service":{},"cameras":{}}'])
+      frigateApp.ws.send("stats", damaged);
+    frigateApp.ws.send("front_door/enabled/state", "OFF");
+    await expect(caption).toHaveAttribute("data-status", "off");
+    frigateApp.ws.send("stats", JSON.stringify(statsFactory()));
+    frigateApp.ws.send("front_door/enabled/state", "ON");
+    await expect(caption).toHaveAttribute("data-status", "working");
+    expect(errors).toEqual([]);
+  });
   test("status explanation opens from keyboard or touch", async ({
     frigateApp,
   }) => {

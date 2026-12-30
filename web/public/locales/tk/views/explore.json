@@ -261,5 +261,11 @@
   },
   "objectLifecycle": {
     "noImageFound": "Bu obýekt üçin surat tapylmady."
+  },
+  "searchUnavailable": {
+    "title": "Akylly gözleg elýeterli däl",
+    "description": "Serwer akylly gözlegi başladyp bilmedi. Kameralary görmek we arhiw elýeterli. Administratordan ulgamyň ýagdaýy baradaky bildirişleri barlamagy haýyş ediň.",
+    "retry": "Gaýtadan barlamak",
+    "requestFailed": "Serwer haýyşy ýerine ýetirip bilmedi."
   }
 }

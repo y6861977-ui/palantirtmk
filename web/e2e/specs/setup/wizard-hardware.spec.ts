@@ -116,11 +116,11 @@ test.describe("setup wizard hardware @high @mobile", () => {
     await expect(page.getByText("You're done!")).toBeVisible();
 
     await expect(
-      page.getByText("Frigate needs to restart to apply your settings"),
+      page.getByText("Palantirmk needs to restart to apply your settings"),
     ).toBeVisible();
     await page.getByRole("button", { name: "Apply & Restart" }).click();
 
-    await expect(page.getByText("Starting Frigate...")).toBeVisible();
+    await expect(page.getByText("Starting Palantirmk...")).toBeVisible();
     await expect.poll(() => restarts).toHaveLength(1);
   });
 

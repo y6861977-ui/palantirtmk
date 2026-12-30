@@ -2,6 +2,49 @@ import { test, expect } from "../fixtures/frigate-test";
 import { viewerProfile } from "../fixtures/mock-data/profile";
 
 test.describe("Simple product interface @high @mobile", () => {
+  test("all primary menu links fit a narrow desktop window", async ({
+    frigateApp,
+  }) => {
+    test.skip(frigateApp.isMobile, "Phone uses the bottom navigation");
+    await frigateApp.page.setViewportSize({ width: 390, height: 844 });
+    await frigateApp.goto("/");
+    const nav = frigateApp.page.getByTestId("topbar").getByRole("navigation");
+    for (const name of [
+      "Cameras",
+      "Archive",
+      "Search",
+      "Downloads",
+      "Settings",
+    ]) {
+      const link = nav.getByRole("link", { name, exact: true });
+      await expect(link).toBeVisible();
+      const box = await link.boundingBox();
+      const container = await nav.boundingBox();
+      expect(box!.x).toBeGreaterThanOrEqual(container!.x);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(
+        container!.x + container!.width,
+      );
+    }
+  });
+  test("camera deletion names the camera rather than its internal code", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.installDefaults({
+      config: { cameras: { front_door: { friendly_name: "Вход в магазин" } } },
+    });
+    await frigateApp.goto("/settings?page=cameraManagement");
+    await frigateApp.page
+      .getByRole("button", { name: "Delete Camera", exact: true })
+      .click();
+    const dialog = frigateApp.page.getByRole("dialog");
+    await dialog.getByRole("combobox").click();
+    await frigateApp.page
+      .getByRole("option", { name: "Вход в магазин" })
+      .click();
+    await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(dialog).toContainText("Вход в магазин");
+    await expect(dialog).not.toContainText("front_door");
+  });
   test("product identity and administrator licence page", async ({
     frigateApp,
   }) => {
@@ -85,6 +128,68 @@ test.describe("Simple product interface @high @mobile", () => {
       expect(box!.x).toBeGreaterThanOrEqual(0);
       expect(box!.x + box!.width).toBeLessThanOrEqual(390);
     }
+  });
+});
+
+test.describe("Smart search availability @high @mobile", () => {
+  test.use({ expectedErrors: [/400/] });
+  test("a muted server notice still makes smart search unavailable", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.installDefaults({
+      notices: [{ kind: "smart_search_unavailable", muted_at: 1 }],
+    });
+    await frigateApp.goto("/explore");
+    await expect(
+      frigateApp.page.getByRole("heading", {
+        name: "Smart search is unavailable",
+      }),
+    ).toBeVisible();
+    await frigateApp.page.route(/\/api\/notices(?:\?.*)?$/, (route) =>
+      route.fulfill({ json: [] }),
+    );
+    await frigateApp.page.getByRole("button", { name: "Check again" }).click();
+    await expect(
+      frigateApp.page.getByRole("heading", {
+        name: "Smart search is unavailable",
+      }),
+    ).toHaveCount(0);
+  });
+  test("a viewer sees the refused search without fetching administrator notices", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.installDefaults({ profile: viewerProfile() });
+    const noticeCalls: string[] = [];
+    frigateApp.page.on("request", (request) => {
+      if (request.url().includes("/api/notices"))
+        noticeCalls.push(request.url());
+    });
+    await frigateApp.page.route("**/api/events/search**", (route) =>
+      route.fulfill({
+        status: 400,
+        json: {
+          success: false,
+          message:
+            "Semantic search is not available, its tables could not be opened",
+        },
+      }),
+    );
+    await frigateApp.goto("/explore?query=person");
+    await expect(
+      frigateApp.page.getByRole("heading", {
+        name: "Smart search is unavailable",
+      }),
+    ).toBeVisible();
+    expect(noticeCalls).toEqual([]);
+    await frigateApp.page.route("**/api/events/search**", (route) =>
+      route.fulfill({ json: [] }),
+    );
+    await frigateApp.page.getByRole("button", { name: "Check again" }).click();
+    await expect(
+      frigateApp.page.getByRole("heading", {
+        name: "Smart search is unavailable",
+      }),
+    ).toHaveCount(0);
   });
 });
 

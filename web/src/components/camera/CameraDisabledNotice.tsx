@@ -1,4 +1,4 @@
-import { useRecordingsState, useWs } from "@/api/ws";
+import { useEnabledState, useRecordingsState, useWs } from "@/api/ws";
 import { useIsAdmin } from "@/hooks/use-is-admin";
 import { CameraConfig } from "@/types/frigateConfig";
 import { useTranslation } from "react-i18next";
@@ -20,6 +20,10 @@ export default function CameraDisabledNotice({
   const isAdmin = useIsAdmin();
   const [saving, setSaving] = useState(false);
   const recording = useRecordingsState(camera.name);
+  const enabled = useEnabledState(camera.name);
+  const cameraEnabled = enabled.payload
+    ? enabled.payload === "ON"
+    : camera.enabled;
   const motion = useWs(
     `${camera.name}/motion/state`,
     `${camera.name}/motion/set`,
@@ -55,7 +59,7 @@ export default function CameraDisabledNotice({
       setSaving(false);
     }
   };
-  if (!camera.enabled || (!recordOff && !motionOff)) return null;
+  if (!cameraEnabled || (!recordOff && !motionOff)) return null;
   return (
     <div
       data-testid={`camera-disabled-${camera.name}`}

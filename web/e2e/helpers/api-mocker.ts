@@ -238,7 +238,7 @@ export class ApiMocker {
     });
 
     // Notices
-    await this.page.route("**/api/notices", (route) =>
+    await this.page.route(/\/api\/notices(?:\?.*)?$/, (route) =>
       route.fulfill({ json: overrides?.notices ?? [] }),
     );
     await this.page.route("**/api/notices/muted_checks", (route) =>

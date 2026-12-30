@@ -7,6 +7,7 @@ import GeneralSettings from "../menu/GeneralSettings";
 import AccountSettings from "../menu/AccountSettings";
 import useNavigation, { ID_EXPORT } from "@/hooks/use-navigation";
 import { NavData } from "@/types/navigation";
+import { useEffect, useState } from "react";
 
 const SETTINGS_ITEM: NavData = {
   id: 0,
@@ -18,6 +19,14 @@ const SETTINGS_ITEM: NavData = {
 function Topbar() {
   const { t } = useTranslation(["common"]);
   const navItems = useNavigation();
+  const [compact, setCompact] = useState(() => window.innerWidth < 900);
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 899px)");
+    const update = () => setCompact(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
 
   // everyday pages carry a label, the admin and development ones after them
   // only an icon, so the row still fits a small laptop
@@ -41,11 +50,17 @@ function Topbar() {
         className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1 xl:justify-center"
       >
         {[...mainItems, SETTINGS_ITEM].map((item) => (
-          <NavItem key={item.id} item={item} Icon={item.icon} labelled />
+          <NavItem
+            key={item.id}
+            item={item}
+            Icon={item.icon}
+            labelled={!compact}
+          />
         ))}
-        {extraItems.map((item) => (
-          <NavItem key={item.id} item={item} Icon={item.icon} />
-        ))}
+        {!compact &&
+          extraItems.map((item) => (
+            <NavItem key={item.id} item={item} Icon={item.icon} />
+          ))}
       </nav>
       <div className="flex shrink-0 items-center gap-1 md:gap-2">
         <GeneralSettings />

@@ -1,3 +1,4 @@
+import { resolveCameraName } from "@/hooks/use-camera-friendly-name";
 import ExternalLink from "@/components/ExternalLink";
 import Heading from "@/components/ui/heading";
 import {
@@ -1087,7 +1088,7 @@ function CameraTypeSection({
         toast.success(
           t("cameraManagement.cameraType.saveSuccess", {
             ns: "views/settings",
-            cameraName: camera,
+            cameraName: resolveCameraName(config, camera),
           }),
           {
             position: "top-center",
@@ -1115,7 +1116,7 @@ function CameraTypeSection({
         setSavingCamera(null);
       }
     },
-    [onConfigChanged, setRestartDialogOpen, t],
+    [config, onConfigChanged, setRestartDialogOpen, t],
   );
 
   const getCameraType = useCallback(

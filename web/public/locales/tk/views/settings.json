@@ -530,7 +530,8 @@
       "record_sub": "Goşmaça ýazgy",
       "audio": "Ses"
     },
-    "autoRecordStream": "Anyklama akymy ýazgy üçin hem ulanylar. Öňki ädimde başga ýazgy akymyny saýlap bilersiňiz."
+    "autoRecordStream": "Anyklama akymy ýazgy üçin hem ulanylar. Öňki ädimde başga ýazgy akymyny saýlap bilersiňiz.",
+    "recordingStreamRequired": "Öňki ädimde esasy ýazgy akymyny saýlaň ýa-da ýazgyny öçüriň."
   },
   "cameraManagement": {
     "title": "Kameralary dolandyrmak",

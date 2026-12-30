@@ -530,7 +530,8 @@
       "record_sub": "record_sub",
       "audio": "audio"
     },
-    "autoRecordStream": "The detection stream will also be used for recording. You can select another recording stream in the previous step."
+    "autoRecordStream": "The detection stream will also be used for recording. You can select another recording stream in the previous step.",
+    "recordingStreamRequired": "Select a main recording stream in the previous step, or switch recording off."
   },
   "cameraManagement": {
     "title": "Manage Cameras",

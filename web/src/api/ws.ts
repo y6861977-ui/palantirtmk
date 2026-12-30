@@ -69,10 +69,20 @@ export function processWsMessage(raw: string) {
 
   const { topic, payload } = data;
   if (topic === "stats") {
+    if (typeof payload !== "string") return;
     try {
-      const sample = typeof payload === "string" ? JSON.parse(payload) : payload;
-      if (!sample || typeof sample.service !== "object" || !sample.service ||
-          typeof sample.cameras !== "object" || !sample.cameras) return;
+      const sample = JSON.parse(payload);
+      if (
+        !sample ||
+        typeof sample.service !== "object" ||
+        !sample.service ||
+        typeof sample.service.uptime !== "number" ||
+        typeof sample.detectors !== "object" ||
+        !sample.detectors ||
+        typeof sample.cameras !== "object" ||
+        !sample.cameras
+      )
+        return;
       recordStatsReceipt(sample);
     } catch {
       // Ignore this damaged sample; retain the last known state and continue

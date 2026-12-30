@@ -13,7 +13,11 @@ import {
 
 axios.defaults.baseURL = `${baseUrl}api/`;
 axios.interceptors.response.use(undefined, (error: unknown) => {
-  if (axios.isAxiosError(error) && error.response?.data) {
+  if (
+    axios.isAxiosError(error) &&
+    error.response?.data &&
+    typeof error.response.data === "object"
+  ) {
     for (const field of ["message", "detail"]) {
       error.response.data[field] = translateApiMessage(
         error.response.data[field],

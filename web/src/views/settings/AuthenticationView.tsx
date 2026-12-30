@@ -459,9 +459,9 @@ export default function AuthenticationView({
                       <TableCell className="font-medium">
                         <div className="flex min-w-0 items-center gap-2 break-all">
                           {user.username === "admin" ? (
-                            <LuShield className="size-4 text-primary" />
+                            <LuShield className="size-4 shrink-0 text-primary" />
                           ) : (
-                            <LuUserCog className="size-4 text-primary-variant" />
+                            <LuUserCog className="size-4 shrink-0 text-primary-variant" />
                           )}
                           {user.username}
                         </div>

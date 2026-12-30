@@ -261,5 +261,11 @@
   },
   "objectLifecycle": {
     "noImageFound": "No image found for this tracked object."
+  },
+  "searchUnavailable": {
+    "title": "Smart search is unavailable",
+    "description": "The server could not start smart search. Camera viewing and the archive remain available. Ask the administrator to check the system notices.",
+    "retry": "Check again",
+    "requestFailed": "The server could not complete the request."
   }
 }

@@ -770,3 +770,95 @@ Babbling, Bellow, Whoop, Snicker, Yodeling, Chant, Mantra, Humming, Grunt, Wheez
 Также обновлены формы `summary.all_*`, `summary.some_*`, `summary.offline_*`,
 `summary.none`, `summary.group`, `summary.allOff`. Проверить формулировку
 «Aragatnaşyk bar» и порядок числа камер; наличие связи не означает наличие записи.
+
+Новые `views/explore:searchUnavailable.*`: «Akylly gözleg elýeterli däl» означает недоступный умный поиск; «Gaýtadan barlamak» означает повторную проверку. Причина отделена от доступности архива и камер. `common:product.modelService`: «Model hyzmaty» (сервис моделей), проверить термин.
+
+### Полный список текстов второй части для проверки
+
+Ниже черновые предложения, не одобренные носителем языка. Все изменённые туркменские строки второй части перечислены для проверки; технические переменные сохранены.
+
+| Ключ | Русский смысл | Туркменский черновик |
+| --- | --- | --- |
+| `common.json:menu.language.srLatn` | Сербский (латиница) | Serbçe (latyn) |
+| `common.json:role.desc` | Доступны камеры, архив, поиск и выгрузка видео. Настройки системы и пользователей доступны только администратору. | Kameralar, arhiw, gözleg we wideo ýüklemek elýeterli. Ulgam we ulanyjy sazlamalary diňe administrator üçin. |
+| `common.json:product.name` | {{productName}} | {{productName}} |
+| `common.json:product.about` | О программе | Programma barada |
+| `common.json:product.basedOn` | На основе {{upstream}} | {{upstream}} esasynda |
+| `common.json:product.license` | Лицензия MIT | MIT ygtyýarnamasy |
+| `common.json:product.modelService` | Сервис моделей | Model hyzmaty |
+| `common.json:apiErrors.actionLogUnavailable` | Журнал действий недоступен. Действие отменено. | Hereketler žurnaly elýeterli däl. Hereket ýatyryldy. |
+| `common.json:apiErrors.passwordEmpty` | Введите пароль. | Paroly giriziň. |
+| `common.json:apiErrors.passwordWeak` | Этот пароль легко угадать. Придумайте более надёжный пароль. | Bu paroly çaklamak aňsat. Has ygtybarly parol saýlaň. |
+| `common.json:apiErrors.passwordProduct` | Пароль не должен содержать название программы. | Parolda programmanyň ady bolmaly däl. |
+| `common.json:apiErrors.passwordUsername` | Пароль не должен содержать имя пользователя. | Parolda ulanyjynyň ady bolmaly däl. |
+| `common.json:apiErrors.passwordLength` | Используйте не менее {{length}} символов. | Iň azyndan {{length}} nyşan ulanyň. |
+| `components/auth.json:form.firstTimeLogin` | Если вы не знаете данные для входа, обратитесь к администратору. | Giriş maglumatlaryňyzy bilmeýän bolsaňyz, administratora ýüz tutuň. |
+| `components/auth.json:form.errors.rateLimit` | Слишком много попыток входа. Подождите несколько минут и попробуйте снова. | Girmek üçin aşa köp synanyşyk edildi. Birnäçe minut garaşyň we gaýtadan synanyşyň. |
+| `components/auth.json:form.errors.loginFailed` | Неверное имя пользователя или пароль. | Ulanyjynyň ady ýa-da paroly nädogry. |
+| `views/explore.json:searchUnavailable.title` | Умный поиск недоступен | Akylly gözleg elýeterli däl |
+| `views/explore.json:searchUnavailable.description` | Сервер не смог запустить умный поиск. Просмотр камер и архив доступны. Попросите администратора проверить сообщения о состоянии системы. | Serwer akylly gözlegi başladyp bilmedi. Kameralary görmek we arhiw elýeterli. Administratordan ulgamyň ýagdaýy baradaky bildirişleri barlamagy haýyş ediň. |
+| `views/explore.json:searchUnavailable.retry` | Проверить снова | Gaýtadan barlamak |
+| `views/explore.json:searchUnavailable.requestFailed` | Сервер не смог выполнить запрос. | Serwer haýyşy ýerine ýetirip bilmedi. |
+| `views/live.json:twoWayTalk.requiresWebRTC` | Для разговора с камерой нужен WebRTC. | Kamera bilen gepleşmek üçin WebRTC gerek. |
+| `views/live.json:twoWayTalk.error.microphone` | Нет доступа к микрофону. Проверьте разрешения браузера. | Mikrofona giriş ýok. Brauzeriň rugsatlaryny barlaň. |
+| `views/live.json:twoWayTalk.error.refused` | Камера отклонила подключение для разговора. | Kamera gepleşik birikmesini ret etdi. |
+| `views/live.json:recording.offWarning` | Запись выключена. Видео не сохраняется. | Ýazgy öçürilen. Wideo ýatda saklanmaýar. |
+| `views/live.json:recording.configure` | Включить запись в настройках | Sazlamalarda ýazgyny açmak |
+| `views/live.json:recording.enableFailed` | Не удалось включить запись. Проверьте настройки камеры и попробуйте снова. | Ýazgyny açyp bolmady. Kameranyň sazlamalaryny barlaň we gaýtadan synanyşyň. |
+| `views/live.json:stream.auto.label` | Автоматически | Awtomatiki |
+| `views/live.json:stream.auto.tips` | Выбирает поток по качеству соединения | Birikmäniň hiline görä akymy saýlaýar |
+| `views/live.json:stream.auto.selected` | Автоматически · {{stream}} | Awtomatiki · {{stream}} |
+| `views/live.json:stream.auto.floorLabel` | Низкое качество | Pes hil |
+| `views/live.json:stream.auto.retry` | Попробовать высокое качество | Ýokary hili synap görmek |
+| `views/live.json:stream.auto.reason.bandwidth` | Выбран {{stream}}: соединения недостаточно для более высокого качества | {{stream}} saýlandy: birikme has ýokary hil üçin ýeterlik däl |
+| `views/live.json:stream.auto.reason.codec` | Выбран {{stream}}: браузер не поддерживает поток более высокого качества | {{stream}} saýlandy: brauzer has ýokary hilli akymy goldamaýar |
+| `views/live.json:stream.auto.reason.saveData` | Выбран {{stream}}: включена экономия трафика | {{stream}} saýlandy: maglumat tygşytlamak açyk |
+| `views/live.json:stream.auto.reason.floor` | Включено низкое качество: соединения недостаточно для других потоков | Pes hil açyldy: birikme beýleki akymlar üçin ýeterlik däl |
+| `views/live.json:stream.debug.technology` | В режиме диагностики нельзя выбрать способ передачи видео. | Barlag tertibinde wideo geçiriş usulyny saýlap bolmaýar. |
+| `views/live.json:stream.lowBandwidth.force.label` | Всегда использовать низкое качество | Hemişe pes hili ulanmak |
+| `views/live.json:stream.lowBandwidth.force.desc` | Использовать встроенный поток низкого качества без звука. Подходит для медленного соединения. | Sessi bolmadyk pes hilli içerki akymy ulanmak. Haýal birikme üçin amatly. |
+| `views/live.json:stream.metadata.loading` | Получение данных потока… | Akym maglumatlary alynýar… |
+| `views/live.json:stream.mode` | Способ передачи видео | Wideo geçiriş usuly |
+| `views/live.json:stream.technology.description` | Выберите способ передачи видео. При ошибках сети или воспроизведения качество может быть снижено автоматически. | Wideo geçiriş usulyny saýlaň. Tor ýa-da görkeziliş ýalňyşlygynda hil awtomatiki peseldilip bilner. |
+| `views/live.json:stream.technology.tips.mse` | Рекомендуется: совместим с большинством устройств, плавное воспроизведение | Maslahat berilýär: enjamlaryň köpüsi bilen işleýär, wideo tekiz görkezilýär |
+| `views/live.json:stream.technology.tips.webrtc` | Требует настройки, поддерживается не на всех устройствах | Sazlamak gerek, ähli enjamlar goldamaýar |
+| `views/live.json:stream.technology.unavailable.browser` | Браузер не поддерживает WebRTC. | Brauzer WebRTC-ni goldamaýar. |
+| `views/live.json:stream.technology.unavailable.not-configured` | WebRTC не настроен на сервере. | Serwerde WebRTC sazlanmadyk. |
+| `views/live.json:stream.technology.unavailable.notConfiguredOptional` | Для этого способа просмотра нужно настроить WebRTC. | Bu görkeziliş usuly üçin WebRTC sazlanmaly. |
+| `views/live.json:stream.technology.unavailable.unreachable` | Не удалось подключиться к WebRTC. Проверьте сеть и настройки сервера. | WebRTC birikmesi başa barmady. Tory we serweriň sazlamalaryny barlaň. |
+| `views/live.json:stream.technology.unavailable.video-codec` | Браузер не поддерживает видеокодек этого потока через WebRTC. | Brauzer bu akymyň wideo kodegini WebRTC arkaly goldamaýar. |
+| `views/live.json:stream.technology.unavailable.audio-codec` | WebRTC не поддерживает аудиокодек потока. В go2rtc требуется преобразование в opus или G.711. | WebRTC akymyň ses kodegini goldamaýar. go2rtc arkaly opus ýa-da G.711 görnüşine öwürmek gerek. |
+| `views/live.json:stream.technology.unavailable.checking` | Проверка доступности WebRTC… | WebRTC elýeterliligi barlanýar… |
+| `views/live.json:cameraStatus.working` | На связи | Aragatnaşyk bar |
+| `views/live.json:cameraStatus.offline` | Нет связи | Aragatnaşyk ýok |
+| `views/live.json:cameraStatus.unknown` | Нет данных | Maglumat ýok |
+| `views/live.json:cameraStatus.stale` | Данные устарели | Maglumat köneldi |
+| `views/live.json:summary.all_one` | Все камеры на связи: {{count}} | Ähli kameralar bilen aragatnaşyk bar: {{count}} |
+| `views/live.json:summary.all_other` | Все камеры на связи: {{count}} | Ähli kameralar bilen aragatnaşyk bar: {{count}} |
+| `views/live.json:summary.some_one` | На связи {{count}} камера из {{total}} | {{total}} kameradan {{count}} kamera bilen aragatnaşyk bar |
+| `views/live.json:summary.some_other` | На связи {{count}} камеры из {{total}} | {{total}} kameradan {{count}} kamera bilen aragatnaşyk bar |
+| `views/live.json:summary.none` | Нет связи ни с одной камерой | Hiç bir kamera bilen aragatnaşyk ýok |
+| `views/live.json:summary.offline_one` | Нет связи: {{names}} | Aragatnaşyk ýok: {{names}} |
+| `views/live.json:summary.offline_other` | Нет связи: {{names}} | Aragatnaşyk ýok: {{names}} |
+| `views/live.json:summary.help.source` |  | Serwer kameradan wideo alýar. Ýazgynyň alnyp barylýandygyny Arhiwden barlaň. |
+| `views/live.json:summary.help.statusInfo` |  | Kamera ýagdaýy barada |
+| `views/live.json:summary.source` | Сервер получает видео с камеры. Идёт ли запись, смотрите в «Архиве». | Serwer kameradan wideo alýar. Ýazgynyň alnyp barylýandygyny Arhiwden barlaň. |
+| `views/live.json:summary.group` | На связи: {{online}} из {{total}} | Aragatnaşyk bar: {{online}} / {{total}} |
+| `views/live.json:summary.allOff` | Все камеры выключены | Ähli kameralar öçürilen |
+| `views/live.json:summary.statusInfo` | О статусе камер | Kamera ýagdaýy barada |
+| `views/live.json:motion.offWarning` | Определение движения выключено. После перезапуска оно останется выключенным. | Hereketi anyklamak öçürilen. Täzeden başladylandan soň hem öçük galar. |
+| `views/live.json:motion.enable` | Включить определение движения | Hereketi anyklamagy açmak |
+| `views/recording.json:detailStream` | Подробная шкала | Jikme-jik şkala |
+| `views/settings.json:cameraWizard.save.success` | Камера «{{cameraName}}» сохранена и включена в настройках. Для применения всех изменений перезапустите сервер. | {{cameraName}} kamerasy ýatda saklandy we sazlamalarda işledildi. Ähli üýtgeşmeleri ulanmak üçin serweri täzeden başladyň. |
+| `views/settings.json:cameraWizard.save.invalid` | Проверьте название камеры и потоки. | Kameranyň adyny we akymlaryny barlaň. |
+| `views/settings.json:cameraWizard.recordingOff` | Камера не будет записывать видео. | Bu kamera wideo ýazmaz. |
+| `views/settings.json:cameraWizard.roleLabels.detect` | Обнаружение | Anyklama |
+| `views/settings.json:cameraWizard.roleLabels.record` | Запись | Ýazgy |
+| `views/settings.json:cameraWizard.roleLabels.record_sub` | Дополнительная запись | Goşmaça ýazgy |
+| `views/settings.json:cameraWizard.roleLabels.audio` | Звук | Ses |
+| `views/settings.json:cameraWizard.autoRecordStream` | Для записи будет использоваться поток обнаружения. Другой поток для записи можно выбрать на предыдущем шаге. | Anyklama akymy ýazgy üçin hem ulanylar. Öňki ädimde başga ýazgy akymyny saýlap bilersiňiz. |
+| `views/settings.json:cameraWizard.recordingStreamRequired` | Выберите основной поток для записи на предыдущем шаге или выключите запись. | Öňki ädimde esasy ýazgy akymyny saýlaň ýa-da ýazgyny öçüriň. |
+| `views/settings.json:users.dialog.changeRole.roleInfo.viewerDesc` | Доступны камеры, архив, поиск и выгрузка видео. Настройки системы и пользователей доступны только администратору. | Kameralar, arhiw, gözleg we wideo ýüklemek elýeterli. Ulgam we ulanyjy sazlamalary diňe administrator üçin. |
+| `views/system.json:health.notices.kinds.models_missing` | {{feature}} не работает: файлов модели {{files}} нет, и скачать их не удалось. Подключите компьютер к интернету или скопируйте файлы в {{folder}}. После этого функция включится сама | {{feature}} işlemeýär: {{files}} model faýllary ýok we olary ýükläp bolmady. Kompýuteri internete birikdiriň ýa-da faýllary {{folder}} papkasyna göçüriň. Soňra ol özi işläp başlar |
+| `views/system.json:health.notices.kinds.models_damaged` | {{feature}} не работает: файлы модели {{files}} в {{folder}} не загружаются, скорее всего, они повреждены. Замените их или удалите, чтобы скачать снова. После этого функция включится сама | {{feature}} işlemeýär: {{folder}} papkasyndaky {{files}} model faýllary açylmady, olar zaýalanan bolmagy mümkin. Olary çalşyň ýa-da täzeden ýüklenmegi üçin pozuň. Soňra ol özi işläp başlar |
+| `views/system.json:logs.title` | Подробности записи журнала | Žurnal ýazgysynyň jikme-jiklikleri |

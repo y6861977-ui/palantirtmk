@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { Plugin } from "vite";
-import { PRODUCT_MARK_PATH, PRODUCT_NAME } from "./src/branding";
+import { PRODUCT_MARK, PRODUCT_NAME } from "./src/branding";
 
 export function productBuild(): Plugin {
   const theme = readFileSync(
@@ -11,7 +11,11 @@ export function productBuild(): Plugin {
     const values = [...theme.matchAll(new RegExp(`--${name}: ([^;]+);`, "g"))];
     return `hsl(${values.at(-1)![1]})`;
   };
-  const mark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="${token("selected")}"/><g fill="none" stroke="${token("selected-foreground")}" stroke-width="2.2" stroke-linecap="round"><path d="${PRODUCT_MARK_PATH}"/><circle cx="16" cy="16" r="3.6"/></g></svg>`;
+  const attributes = (values: Record<string, number>) =>
+    Object.entries(values)
+      .map(([key, value]) => `${key}="${value}"`)
+      .join(" ");
+  const mark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${PRODUCT_MARK.viewBox}"><rect ${attributes(PRODUCT_MARK.background)} fill="${token("selected")}"/><g fill="none" stroke="${token("selected-foreground")}" stroke-width="${PRODUCT_MARK.strokeWidth}" stroke-linecap="${PRODUCT_MARK.strokeLinecap}"><path d="${PRODUCT_MARK.path}"/><circle ${attributes(PRODUCT_MARK.lens)}/></g></svg>`;
   let base = "/";
   return {
     name: "product-identity",

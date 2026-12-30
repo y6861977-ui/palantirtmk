@@ -25,6 +25,10 @@ import useSWRInfinite from "swr/infinite";
 import { useDocDomain } from "@/hooks/use-doc-domain";
 import { JINA_EMBEDDING_MODELS } from "@/lib/const";
 import { useDateLocale } from "@/hooks/use-date-locale";
+import { useIsAdmin } from "@/hooks/use-is-admin";
+import { Notice } from "@/types/notice";
+import { Button } from "@/components/ui/button";
+import { isSemanticSearchUnavailable } from "@/utils/searchAvailability";
 
 const API_LIMIT = 25;
 
@@ -45,6 +49,13 @@ export default function Explore() {
   // search field handler
 
   const { t } = useTranslation(["views/explore"]);
+  const isAdmin = useIsAdmin();
+  // Hidden notices still describe the underlying capability. Muting a notice
+  // must not make an unavailable search look usable again.
+  const { data: notices, mutate: refreshNotices } = useSWR<Notice[]>(
+    isAdmin ? ["notices", { include_hidden: true }] : null,
+    { refreshInterval: 30000 },
+  );
   const { getLocaleDocUrl } = useDocDomain();
 
   const dateLocale = useDateLocale();
@@ -232,22 +243,30 @@ export default function Explore() {
     return [url, { ...params, limit: API_LIMIT }];
   };
 
-  const { data, size, setSize, isValidating, mutate } = useSWRInfinite<
-    SearchResult[]
-  >(getKey, {
+  const {
+    data,
+    error: searchError,
+    size,
+    setSize,
+    isValidating,
+    mutate,
+  } = useSWRInfinite<SearchResult[]>(getKey, {
     revalidateFirstPage: true,
     revalidateOnFocus: true,
     revalidateAll: false,
     onError: (error) => {
+      if (isSemanticSearchUnavailable(error)) return;
       toast.error(
         t("fetchingTrackedObjectsFailed", {
-          errorMessage: error.response.data.message,
+          errorMessage:
+            error.response?.data?.message ??
+            t("searchUnavailable.requestFailed"),
         }),
         {
           position: "top-center",
         },
       );
-      if (error.response.status === 404) {
+      if (error.response?.status === 404) {
         // reset all filters if 404
         setSearchFilter({});
       }
@@ -390,6 +409,39 @@ export default function Explore() {
     }
     return null;
   };
+
+  const searchUnavailable =
+    notices?.some(
+      (notice) =>
+        notice.kind === "smart_search_unavailable" ||
+        (["models_missing", "models_damaged"].includes(notice.kind) &&
+          notice.params?.feature === "semantic_search"),
+    ) || isSemanticSearchUnavailable(searchError);
+  if (searchUnavailable) {
+    return (
+      <div className="flex h-full items-center justify-center overflow-auto p-4">
+        <section
+          className="max-w-lg space-y-4 rounded-lg border bg-background_alt p-6"
+          role="status"
+        >
+          <h1 className="text-xl font-semibold">
+            {t("searchUnavailable.title")}
+          </h1>
+          <p>{t("searchUnavailable.description")}</p>
+          <Button
+            variant="outline"
+            disabled={isValidating}
+            onClick={() => {
+              void refreshNotices();
+              void mutate();
+            }}
+          >
+            {t("searchUnavailable.retry")}
+          </Button>
+        </section>
+      </div>
+    );
+  }
 
   if (
     !defaultViewLoaded ||

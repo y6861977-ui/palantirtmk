@@ -240,14 +240,20 @@ export default function Step4Validation({
     onSave(configData);
   }, [wizardData, onSave, t, onUpdate, checkBackchannel, registeredStreamIds]);
 
+  const canRecord = streams.some(
+    (s) =>
+      s.roles.includes("record") ||
+      (s.roles.includes("detect") && !s.roles.includes("record_sub")),
+  );
   const canSave = useMemo(() => {
     return (
+      (wizardData.recordingEnabled === false || canRecord) &&
       wizardData.cameraName &&
       wizardData.streams?.length &&
       wizardData.streams.some((s) => s.roles.includes("detect")) &&
       wizardData.streams.every((s) => s.testResult) // All streams must be tested
     );
-  }, [wizardData]);
+  }, [wizardData, canRecord]);
 
   return (
     <div className="space-y-6">
@@ -263,7 +269,13 @@ export default function Step4Validation({
           {t("cameraWizard.recordingOff")}
         </p>
       )}
+      {wizardData.recordingEnabled !== false && !canRecord && (
+        <p role="alert" className="text-danger">
+          {t("cameraWizard.recordingStreamRequired")}
+        </p>
+      )}
       {wizardData.recordingEnabled !== false &&
+        canRecord &&
         !streams.some((s) => s.roles.includes("record")) && (
           <p className="text-sm text-muted-foreground">
             {t("cameraWizard.autoRecordStream")}

@@ -214,7 +214,8 @@ export default function CameraWizardDialog({
                       !wizardData.streams?.some((s) =>
                         s.roles.includes("record"),
                       ) &&
-                      stream.roles.includes("detect")
+                      stream.roles.includes("detect") &&
+                      !stream.roles.includes("record_sub")
                         ? [...stream.roles, "record"]
                         : stream.roles,
                   };
@@ -226,7 +227,8 @@ export default function CameraWizardDialog({
                       !wizardData.streams?.some((s) =>
                         s.roles.includes("record"),
                       ) &&
-                      stream.roles.includes("detect")
+                      stream.roles.includes("detect") &&
+                      !stream.roles.includes("record_sub")
                         ? [...stream.roles, "record"]
                         : stream.roles,
                   };

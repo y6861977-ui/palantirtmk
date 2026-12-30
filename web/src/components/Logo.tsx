@@ -1,22 +1,22 @@
 import { cn } from "@/lib/utils";
-import { PRODUCT_MARK_PATH } from "@/branding";
+import { PRODUCT_MARK } from "@/branding";
 export default function Logo({ className }: { className?: string }) {
   return (
     <svg
-      viewBox="0 0 32 32"
+      viewBox={PRODUCT_MARK.viewBox}
       data-product-mark
       className={cn("text-selected", className)}
       aria-hidden
     >
-      <rect width="32" height="32" rx="8" fill="currentColor" />
+      <rect {...PRODUCT_MARK.background} fill="currentColor" />
       <g
         className="stroke-selected-foreground"
         fill="none"
-        strokeWidth="2.2"
-        strokeLinecap="round"
+        strokeWidth={PRODUCT_MARK.strokeWidth}
+        strokeLinecap={PRODUCT_MARK.strokeLinecap}
       >
-        <path d={PRODUCT_MARK_PATH} />
-        <circle cx="16" cy="16" r="3.6" />
+        <path d={PRODUCT_MARK.path} />
+        <circle {...PRODUCT_MARK.lens} />
       </g>
     </svg>
   );
