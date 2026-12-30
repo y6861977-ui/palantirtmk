@@ -1,19 +1,25 @@
 """Utilities for builtin types manipulation."""
 
 import ast
+import contextlib
 import copy
+import errno
+import glob
 import logging
 import math
 import multiprocessing.queues
+import os
 import queue
 import re
 import shlex
 import struct
+import tempfile
 import threading
 import time
 import urllib.parse
 from collections import deque
 from collections.abc import Mapping
+from io import StringIO
 from multiprocessing.managers import ValueProxy
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -352,22 +358,153 @@ def split_config_key_path(key_path_str: str) -> list[str]:
     return parts
 
 
-def update_yaml_file_bulk(file_path: str, updates: dict[str, Any]):
-    yaml = YAML()
-    yaml.indent(mapping=2, sequence=4, offset=2)
-
+def _copy_stat(source: str, target: str) -> None:
+    """Carry the mode and, when permitted, the owner over to a replacement."""
     try:
-        with open(file_path) as f:
-            data = yaml.load(f)
-    except FileNotFoundError:
-        logger.error(
-            f"Unable to read from Frigate config file {file_path}. Make sure it exists and is readable."
-        )
+        st = os.stat(source)
+    except OSError:
         return
 
+    with contextlib.suppress(PermissionError):
+        os.chown(target, st.st_uid, st.st_gid)
+
+    os.chmod(target, st.st_mode)
+
+
+def _fsync_dir(path: str) -> None:
+    """Best-effort directory fsync so a rename survives a power cut."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _write_in_place(path: str, data: bytes) -> None:
+    """Overwrite an existing file, putting the old content back on an error."""
+    with open(path, "r+b") as f:
+        old = f.read()
+
+        try:
+            f.seek(0)
+            f.write(data)
+            f.truncate()
+            f.flush()
+            os.fsync(f.fileno())
+        except OSError:
+            # the old blocks are still allocated, so this also fits a full disk
+            with contextlib.suppress(OSError):
+                f.seek(0)
+                f.write(old)
+                f.truncate()
+                f.flush()
+                os.fsync(f.fileno())
+            raise
+
+
+def atomic_write_file(path: str, content: str, *, mode: int | None = None) -> None:
+    """Write content to path atomically: temp file, fsync, rename.
+
+    The temp file is readable by its owner only from the first byte, because a
+    config holds camera passwords. Without a mode the target keeps the one it
+    has, and a new file gets 0600.
+
+    Two cases cannot be renamed over and are written in place: a single file
+    bind mounted into a container (EBUSY), and a folder this user may not
+    create files in while the file itself is writable. A power cut at that
+    moment can truncate the file, which is why a last-good copy is kept.
+    """
+    real = os.path.realpath(path)
+    folder, name = os.path.split(real)
+    data = content.encode("utf-8")
+
+    try:
+        fd, tmp_file = tempfile.mkstemp(prefix=f".{name}.", suffix=".tmp", dir=folder)
+    except OSError as e:
+        if e.errno not in (
+            errno.EACCES,
+            errno.EPERM,
+            errno.EROFS,
+        ) or not os.path.isfile(real):
+            raise
+
+        _write_in_place(real, data)
+        return
+
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+
+        _copy_stat(real, tmp_file)
+        if mode is not None:
+            os.chmod(tmp_file, mode)
+
+        try:
+            os.replace(tmp_file, real)
+        except OSError as e:
+            if e.errno != errno.EBUSY:
+                raise
+
+            _write_in_place(real, data)
+        else:
+            _fsync_dir(folder)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(tmp_file)
+
+
+def remove_stale_temp_files(path: str) -> None:
+    """Drop temp files of atomic_write_file that a kill left next to path."""
+    folder, name = os.path.split(os.path.realpath(path))
+
+    for stale in glob.glob(
+        os.path.join(glob.escape(folder), f".{glob.escape(name)}*.tmp")
+    ):
+        with contextlib.suppress(OSError):
+            os.remove(stale)
+
+
+def last_good_config_path(config_file: str) -> str:
+    """Where the last known-good copy of the config lives."""
+    return f"{config_file}.last_good"
+
+
+def save_last_good_config(config_file: str) -> None:
+    """Keep a copy of the current, valid config for disaster recovery.
+
+    Called after every save that validated, so a config corrupted by a power
+    cut can be offered back to the user instead of losing their settings.
+    """
+    try:
+        with open(config_file, encoding="utf-8") as f:
+            content = f.read()
+
+        # it holds the same passwords, and nothing but Frigate needs to read it
+        atomic_write_file(last_good_config_path(config_file), content, mode=0o600)
+    except (OSError, UnicodeDecodeError) as e:
+        # the config itself is saved, so a failed copy must not undo that
+        logger.error("Unable to keep a last good copy of the config: %s", e)
+
+
+def apply_yaml_updates(raw: str, updates: dict[str, Any]) -> str:
+    """Apply updates to a YAML document and return the new text.
+
+    Dumping reformats the document, so it comes back unchanged when no update
+    applied. Raises when the document cannot be parsed.
+    """
+    yaml = YAML()
+    yaml.indent(mapping=2, sequence=4, offset=2)
+    data = yaml.load(raw)
     changed = False
 
-    # Apply all updates
     for key_path_str, new_value in updates.items():
         key_path = split_config_key_path(key_path_str)
         for i in range(len(key_path)):
@@ -385,15 +522,37 @@ def update_yaml_file_bulk(file_path: str, updates: dict[str, Any]):
         data = update_yaml(data, key_path, new_value)
         changed = True
 
-    # dumping reformats the file, so leave it alone when nothing was applied
     if not changed:
-        return
+        return raw
+
+    buffer = StringIO()
+    yaml.dump(data, buffer)
+    return buffer.getvalue()
+
+
+def update_yaml_file_bulk(file_path: str, updates: dict[str, Any]) -> bool:
+    """Apply updates to a YAML file. Returns whether the file holds them now."""
+    try:
+        with open(file_path, encoding="utf-8") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        logger.error(
+            f"Unable to read from Frigate config file {file_path}. Make sure it exists and is readable."
+        )
+        return False
+
+    updated = apply_yaml_updates(raw, updates)
+
+    if updated == raw:
+        return True
 
     try:
-        with open(file_path, "w") as f:
-            yaml.dump(data, f)
-    except Exception as e:
+        atomic_write_file(file_path, updated)
+    except OSError as e:
         logger.error(f"Unable to write to Frigate config file {file_path}: {e}")
+        return False
+
+    return True
 
 
 def clear_orphaned_comments(collection, parent, parent_key) -> None:

@@ -84,7 +84,12 @@ from frigate.models import (
     Trigger,
     User,
 )
-from frigate.notices import install_registry, report_ignored_settings
+from frigate.notices import (
+    install_registry,
+    raise_notice,
+    report_ignored_settings,
+    resolve_kind,
+)
 from frigate.notices.registry import NoticeRegistry
 from frigate.object_detection.base import ObjectDetectProcess
 from frigate.object_detection.util import create_detection_input_shm
@@ -93,6 +98,7 @@ from frigate.ptz.autotrack import PtzAutoTracker
 from frigate.ptz.onvif import OnvifController
 from frigate.record.cleanup import RecordingCleanup
 from frigate.record.export import migrate_exports
+from frigate.record.maintainer import RECORDING_STOP_LIMIT
 from frigate.record.record import RecordProcess
 from frigate.review.review import ReviewProcess
 from frigate.stats.emitter import StatsEmitter
@@ -117,8 +123,14 @@ DATABASE_START_BYTES = 16 * 2**20
 
 class FrigateApp:
     def __init__(
-        self, config: FrigateConfig, manager: SyncManager, stop_event: MpEvent
+        self,
+        config: FrigateConfig,
+        manager: SyncManager,
+        stop_event: MpEvent,
+        *,
+        config_error: str | None = None,
     ) -> None:
+        self.config_error = config_error
         self.metrics_manager = manager
         self.audio_process: mp.Process | None = None
         self.stop_event = stop_event
@@ -407,6 +419,12 @@ class FrigateApp:
         self.notice_registry = NoticeRegistry()
         install_registry(self.notice_registry)
         report_ignored_settings(self.config.ignored_settings)
+
+        # the safe mode records nothing, so say why it is on
+        if self.config_error is not None:
+            raise_notice("config_broken", params={"reason": self.config_error})
+        else:
+            resolve_kind("config_broken")
 
     def init_embeddings_client(self) -> None:
         # Create a client for other processes to use
@@ -852,6 +870,7 @@ class FrigateApp:
         stop_all_motion_search_jobs()
 
         self.stop_event.set()
+        stop_started = time.monotonic()
 
         # set an end_time on entries without an end_time before exiting
         now = datetime.datetime.now().timestamp()
@@ -898,6 +917,10 @@ class FrigateApp:
         self.output_processor.terminate()
         self.output_processor.join()
 
+        # it stores the last segments first, and it has its own time limit
+        self.recording_process.join(
+            timeout=max(0, RECORDING_STOP_LIMIT - (time.monotonic() - stop_started))
+        )
         self.recording_process.terminate()
         self.recording_process.join()
 

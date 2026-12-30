@@ -171,6 +171,12 @@ class SegmentInfo:
         return not keep
 
 
+# seconds after the stop: how long to wait for the last segments of the cameras,
+# when to give up storing them, and when the main process ends this one
+CAMERA_STOP_WAIT = 3
+FINAL_SWEEP_LIMIT = 5
+RECORDING_STOP_LIMIT = 6
+
 MIN_SYSTEM_DISK_RESERVE = 5 * 2**30  # bytes
 
 # a failure without a known cause is reported after this many seconds in which
@@ -204,6 +210,9 @@ class RecordingMaintainer(threading.Thread):
     # the database cannot store new review items at the moment, so a segment
     # without one may still belong to an alert
     entries_waiting = False
+
+    # the sweep that runs is the last one before the exit
+    final_sweep = False
 
     def __init__(
         self,
@@ -465,7 +474,32 @@ class RecordingMaintainer(threading.Thread):
 
         return filename_start
 
-    async def move_files(self) -> None:
+    def _files_in_use(self) -> set[str]:
+        """Names of the cache files that ffmpeg is still writing."""
+        in_use: set[str] = set()
+
+        for process in psutil.process_iter():
+            try:
+                if process.name() != "ffmpeg":
+                    continue
+
+                for file in process.open_files():
+                    if file.path.startswith(CACHE_DIR):
+                        in_use.add(file.path.split("/")[-1])
+            except psutil.Error:
+                continue
+
+        return in_use
+
+    async def move_files(self, time_limit: float | None = None) -> None:
+        """Store the finished segments of the cache.
+
+        Args:
+            time_limit: Seconds for the last sweep before the exit. It also
+                stores segments whose detection data is not complete, because
+                nothing more will arrive. None for a normal sweep
+        """
+        self.final_sweep = time_limit is not None
         self.probe_semaphore = asyncio.Semaphore(MAX_CONCURRENT_SEGMENT_PROBES)
 
         cache_files = [
@@ -526,18 +560,7 @@ class RecordingMaintainer(threading.Thread):
                         RecordingsDataTypeEnum.latest.value,
                     )
 
-        files_in_use = []
-        for process in psutil.process_iter():
-            try:
-                if process.name() != "ffmpeg":
-                    continue
-                file_list = process.open_files()
-                if file_list:
-                    for nt in file_list:
-                        if nt.path.startswith(CACHE_DIR):
-                            files_in_use.append(nt.path.split("/")[-1])
-            except psutil.Error:
-                continue
+        files_in_use = self._files_in_use()
 
         # group recordings by camera and stream type (skip in-use for validation/moving)
         grouped_recordings: defaultdict[tuple[str, str], list[dict[str, Any]]] = (
@@ -715,13 +738,27 @@ class RecordingMaintainer(threading.Thread):
 
         # one segment must not abort the cycle: an exception propagating out
         # of gather would abandon the other segments' in-flight probes
+        running = [asyncio.ensure_future(task) for task in tasks]
+
+        if time_limit is not None and running:
+            _, late = await asyncio.wait(running, timeout=time_limit)
+
+            for task in late:
+                task.cancel()
+
+            if late:
+                logger.warning("No time left to store %d recording segments", len(late))
+
         results: list[dict[str, Any] | None | BaseException] = await asyncio.gather(
-            *tasks, return_exceptions=True
+            *running, return_exceptions=True
         )
 
         recordings_to_insert: list[dict[str, Any]] = []
 
         for result in results:
+            if isinstance(result, asyncio.CancelledError):
+                continue
+
             if isinstance(result, BaseException):
                 logger.error(
                     "Failed to validate and move a recording segment", exc_info=result
@@ -900,7 +937,8 @@ class RecordingMaintainer(threading.Thread):
         # ensure delayed segment info does not lead to lost segments, every
         # retention decision below depends on complete stats for the segment
         if (
-            datetime.datetime.fromtimestamp(
+            not self.final_sweep
+            and datetime.datetime.fromtimestamp(
                 most_recently_processed_frame_time
             ).astimezone(datetime.UTC)
             < end_time
@@ -1248,7 +1286,13 @@ class RecordingMaintainer(threading.Thread):
                     stderr=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.DEVNULL,
                 )
-                await p.wait()
+                try:
+                    await p.wait()
+                except asyncio.CancelledError:
+                    # out of time: a part of a file is worse than none
+                    p.kill()
+                    Path(file_path).unlink(missing_ok=True)
+                    raise
 
                 if p.returncode != 0:
                     logger.error(f"Unable to convert {cache_path} to {file_path}")
@@ -1412,13 +1456,38 @@ class RecordingMaintainer(threading.Thread):
 
         return cast(float, frame_time)
 
+    def _store_last_segments(self) -> None:
+        """Store what is in the cache at the stop, it is gone with the container.
+
+        The cameras stop at the same moment, and ffmpeg then finishes the
+        segment it was writing. So this waits for them, but not for long:
+        Docker ends the container 10 seconds after the stop.
+        """
+        started = time.monotonic()
+
+        while time.monotonic() - started < CAMERA_STOP_WAIT and self._files_in_use():
+            time.sleep(0.1)
+
+        try:
+            self._read_detections(datetime.datetime.now().timestamp())
+        except Exception:
+            logger.exception("Unable to read the detections for recording")
+
+        try:
+            time_left = FINAL_SWEEP_LIMIT - (time.monotonic() - started)
+            asyncio.run(self.move_files(time_limit=max(1, time_left)))
+            logger.info(
+                "The last sweep of the recording cache took %.1f seconds",
+                time.monotonic() - started,
+            )
+        except Exception:
+            logger.exception("Unable to store the last recording segments")
+
     def run(self) -> None:
         # Check for new files every 5 seconds
         wait_time = 0.0
         while not self.stop_event.is_set():
-            time.sleep(wait_time)
-
-            if self.stop_event.is_set():
+            if self.stop_event.wait(wait_time):
                 break
 
             run_start = datetime.datetime.now().timestamp()
@@ -1444,6 +1513,8 @@ class RecordingMaintainer(threading.Thread):
                 )
             duration = datetime.datetime.now().timestamp() - run_start
             wait_time = max(0, 5 - duration)
+
+        self._store_last_segments()
 
         self.requestor.stop()
         self.config_subscriber.stop()

@@ -344,8 +344,33 @@ def detect_lighter_ane() -> DetectionHardware | None:
     return _hardware("onnx:lighter", "onnx", "Apple Neural Engine", units)
 
 
+def cpu_supports_openvino() -> bool:
+    """Whether the CPU can run the OpenVINO detector.
+
+    OpenVINO on CPU needs an x86-64 with AVX2, which every processor Frigate
+    runs on realistically has; anything else keeps the plain cpu detector.
+    """
+    if os.uname().machine != "x86_64":
+        return False
+
+    try:
+        with open(f"{PROC_ROOT}/cpuinfo") as f:
+            return "avx2" in f.read()
+    except OSError:
+        return False
+
+
 def detect_cpu() -> DetectionHardware:
-    """The CPU, which is always available."""
+    """The CPU, which is always available.
+
+    Reported as OpenVINO on CPU when the processor supports it: it is
+    measurably faster than the plain cpu detector, and the setup wizard
+    otherwise downgrades the config default (openvino:CPU) to plain cpu.
+    """
+    if cpu_supports_openvino():
+        units = [HardwareUnit(device="openvino:CPU", label="CPU")]
+        return _hardware("cpu", "openvino", "CPU (OpenVINO)", units)
+
     units = [HardwareUnit(device="cpu", label="CPU")]
     return _hardware("cpu", "cpu", "CPU", units)
 

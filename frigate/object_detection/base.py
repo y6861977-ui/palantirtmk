@@ -407,6 +407,11 @@ class ObjectDetectProcess:
         self.detect_process.start()
 
 
+# seconds in one step, together the 5 seconds a detection may take
+DETECTION_WAIT_STEP = 0.25
+DETECTION_WAIT_STEPS = 20
+
+
 class RemoteObjectDetector:
     def __init__(
         self,
@@ -454,7 +459,16 @@ class RemoteObjectDetector:
         # copy input to shared memory
         self.np_shm[:] = tensor_input[:]
         self.detection_queue.put(self.name)
-        result = self.detector_subscriber.check_for_update()
+        result = None
+
+        # in short steps, because at a stop the detector ends without an answer
+        for _ in range(DETECTION_WAIT_STEPS):
+            result = self.detector_subscriber.check_for_update(
+                timeout=DETECTION_WAIT_STEP
+            )
+
+            if result is not None or self.stop_event.is_set():
+                break
 
         # if it timed out
         if result is None:

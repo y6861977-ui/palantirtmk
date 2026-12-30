@@ -108,7 +108,7 @@ function ConfigEditor() {
   }, [onHandleSaveConfig]);
 
   useEffect(() => {
-    if (!rawConfig) {
+    if (rawConfig === undefined) {
       return;
     }
 
@@ -180,7 +180,7 @@ function ConfigEditor() {
   useEffect(() => {
     if (
       config?.safe_mode &&
-      rawConfig &&
+      rawConfig !== undefined &&
       !initialValidationRef.current &&
       !error
     ) {
@@ -260,7 +260,8 @@ function ConfigEditor() {
     }
   }, [error, width, height]);
 
-  if (!rawConfig) {
+  // an empty file still needs the editor, to repair it
+  if (rawConfig === undefined) {
     return <ActivityIndicator />;
   }
 

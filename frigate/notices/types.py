@@ -68,6 +68,7 @@ _KINDS = (
     NoticeKind(
         "detector_stuck", NoticeSeverity.warning, "detector", link="/system#general"
     ),
+    # not raised any more, models_missing says it for the whole function
     NoticeKind("model_download_failed", NoticeSeverity.error, "model"),
     NoticeKind(
         "skipped_detections",
@@ -89,6 +90,12 @@ _KINDS = (
         link="/settings?page=cameraFfmpeg&camera={camera}",
     ),
     NoticeKind("shm_too_low", NoticeSeverity.warning, "system", link="/system#storage"),
+    # the config did not load and Frigate runs in safe mode, without cameras
+    NoticeKind("config_broken", NoticeSeverity.error, "system", counts_repeats=False),
+    # a function is off because its model files are absent and cannot be
+    # fetched, or because they do not load; the scope is the function
+    NoticeKind("models_missing", NoticeSeverity.error, "system", counts_repeats=False),
+    NoticeKind("models_damaged", NoticeSeverity.error, "system", counts_repeats=False),
     # the storage kinds are checked every few minutes, so a repeat is the same
     # lasting condition and must not count or show a hidden notice again
     # less than an hour of recording space left, and the cleanup can't free more
