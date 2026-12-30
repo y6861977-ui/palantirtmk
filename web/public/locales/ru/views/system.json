@@ -64,7 +64,16 @@
         "failed_login_other": "Неудачные попытки входа пользователя {{user}}",
         "update_available": "Доступна новая версия Frigate: {{version}}",
         "analytics_prompt": "Можно включить отправку анонимной статистики, чтобы помочь разработчикам улучшать Frigate",
-        "models_missing": "Умный поиск, лица и номера нуждаются в файлах модели {{model}} ({{files}}), которых нет на этом компьютере, и скачать их нельзя. Подключите компьютер к интернету один раз или скопируйте файлы с USB-накопителя установщика"
+        "models_missing": "$t(views/system:health.notices.functions.{{feature}}) не работает: файлов модели {{files}} нет, и скачать их не удалось. Подключите компьютер к интернету или скопируйте файлы в {{folder}}. После этого функция включится сама",
+        "models_damaged": "$t(views/system:health.notices.functions.{{feature}}) не работает: файлы модели {{files}} в {{folder}} не загружаются, скорее всего, они повреждены. Замените их или удалите, чтобы скачать снова. После этого функция включится сама"
+      },
+      "functions": {
+        "semantic_search": "Умный поиск",
+        "face_recognition": "Распознавание лиц",
+        "bird_classification": "Распознавание птиц",
+        "license_plates": "Распознавание номеров",
+        "audio_transcription": "Расшифровка речи в записях",
+        "live_transcription": "Расшифровка речи в прямом эфире"
       },
       "streamPrefix": "Поток {{index}}: {{message}}",
       "streamPrefixRestream": "Поток {{index}} (через go2rtc): {{message}}",

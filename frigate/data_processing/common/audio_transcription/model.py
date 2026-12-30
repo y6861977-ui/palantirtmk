@@ -2,78 +2,144 @@
 
 import logging
 import os
+from typing import Any
 
-import sherpa_onnx
-
-from frigate.comms.inter_process import InterProcessRequestor
 from frigate.const import MODEL_CACHE_DIR
 from frigate.data_processing.types import AudioTranscriptionModel
-from frigate.util.downloader import ModelDownloader
+from frigate.util.downloader import (
+    ModelDownloader,
+    ModelUnavailableError,
+    load_model,
+)
 
 logger = logging.getLogger(__name__)
 
+SHERPA_MODEL_DIR = os.path.join(MODEL_CACHE_DIR, "sherpa-onnx")
+WHISPER_MODEL_DIR = os.path.join(MODEL_CACHE_DIR, "whisper")
+
+
+def load_whisper_model(size: str, device: str, compute_type: str) -> Any:
+    """Load a Whisper model, and download it first when it is not there.
+
+    Raises ModelUnavailableError when its files are missing or damaged.
+    """
+    # Import dynamically to avoid crashes on systems without AVX support
+    from faster_whisper import WhisperModel
+    from faster_whisper.utils import download_model
+
+    os.makedirs(WHISPER_MODEL_DIR, exist_ok=True)
+
+    def find(local_files_only: bool) -> str | None:
+        try:
+            path = download_model(
+                size, local_files_only=local_files_only, cache_dir=WHISPER_MODEL_DIR
+            )
+        except Exception as e:
+            logger.debug("Whisper model %s was not found: %s", size, e)
+            return None
+
+        # a download that was cut off leaves the folder without the model
+        return path if os.path.exists(os.path.join(path, "model.bin")) else None
+
+    path = find(local_files_only=True) or find(local_files_only=False)
+    # the whole folder of the model: its files are links into another part of it,
+    # so replacing or deleting less would leave a damaged file in use
+    model_folder = f"models--Systran--faster-whisper-{size}"
+    models: list[Any] = []
+
+    if path is None:
+        raise ModelUnavailableError("whisper", [f"whisper/{model_folder}"])
+
+    load_model(
+        "whisper",
+        WHISPER_MODEL_DIR,
+        [model_folder],
+        lambda: models.append(
+            WhisperModel(path, device=device, compute_type=compute_type)
+        ),
+    )
+    return models[0]
+
 
 class AudioTranscriptionModelRunner:
+    """The model for live transcription, shared by all cameras.
+
+    Raises ModelUnavailableError when its files are missing or damaged.
+    """
+
     def __init__(
         self,
         device: str = "CPU",
         model_size: str = "small",
     ):
         self.model: AudioTranscriptionModel = None
-        self.requestor = InterProcessRequestor()
 
         if model_size == "large":
-            # use the Whisper download function instead of our own
-            # Import dynamically to avoid crashes on systems without AVX support
-            from faster_whisper.utils import download_model
+            # every camera loads its own copy when it starts to transcribe, so
+            # this one only proves that the files are there and can be loaded
+            load_whisper_model("tiny", device="cpu", compute_type="int8")
+            return
 
-            logger.debug("Downloading Whisper audio transcription model")
-            download_model(
-                size_or_id="small" if device == "cuda" else "tiny",
-                local_files_only=False,
-                cache_dir=os.path.join(MODEL_CACHE_DIR, "whisper"),
+        # small model as default
+        HF_ENDPOINT = os.environ.get("HF_ENDPOINT", "https://huggingface.co")
+        base = f"{HF_ENDPOINT}/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/resolve/main"
+        self.model_files = {
+            "encoder.onnx": f"{base}/encoder-epoch-99-avg-1-chunk-16-left-128.onnx",
+            "decoder.onnx": f"{base}/decoder-epoch-99-avg-1-chunk-16-left-128.onnx",
+            "joiner.onnx": f"{base}/joiner-epoch-99-avg-1-chunk-16-left-128.onnx",
+            "tokens.txt": f"{base}/tokens.txt",
+        }
+
+        if not all(
+            os.path.exists(os.path.join(SHERPA_MODEL_DIR, n)) for n in self.model_files
+        ):
+            downloader = ModelDownloader(
+                model_name="sherpa-onnx",
+                download_path=SHERPA_MODEL_DIR,
+                file_names=list(self.model_files.keys()),
+                download_func=self.__download_models,
             )
-            logger.debug("Whisper audio transcription model downloaded")
+            downloader.ensure_model_files()
+            downloader.wait_for_download()
 
-        else:
-            # small model as default
-            download_path = os.path.join(MODEL_CACHE_DIR, "sherpa-onnx")
-            HF_ENDPOINT = os.environ.get("HF_ENDPOINT", "https://huggingface.co")
-            self.model_files = {
-                "encoder.onnx": f"{HF_ENDPOINT}/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/resolve/main/encoder-epoch-99-avg-1-chunk-16-left-128.onnx",
-                "decoder.onnx": f"{HF_ENDPOINT}/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/resolve/main/decoder-epoch-99-avg-1-chunk-16-left-128.onnx",
-                "joiner.onnx": f"{HF_ENDPOINT}/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/resolve/main/joiner-epoch-99-avg-1-chunk-16-left-128.onnx",
-                "tokens.txt": f"{HF_ENDPOINT}/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/resolve/main/tokens.txt",
-            }
+        load_model(
+            "sherpa-onnx",
+            SHERPA_MODEL_DIR,
+            list(self.model_files.keys()),
+            self.__load,
+        )
 
-            if not all(
-                os.path.exists(os.path.join(download_path, n))
-                for n in self.model_files.keys()
-            ):
-                self.downloader = ModelDownloader(
-                    model_name="sherpa-onnx",
-                    download_path=download_path,
-                    file_names=list(self.model_files.keys()),
-                    download_func=self.__download_models,
-                )
-                self.downloader.ensure_model_files()
-                self.downloader.wait_for_download()
+    def __load(self) -> None:
+        # sherpa ends the whole process when it cannot read this file
+        try:
+            with open(
+                os.path.join(SHERPA_MODEL_DIR, "tokens.txt"), encoding="utf-8"
+            ) as f:
+                ids = [int(line.split()[-1]) for line in f if line.strip()]
+        except ValueError as e:
+            raise ValueError(f"tokens.txt: {e}") from e
 
-            self.model = sherpa_onnx.OnlineRecognizer.from_transducer(
-                tokens=os.path.join(MODEL_CACHE_DIR, "sherpa-onnx/tokens.txt"),
-                encoder=os.path.join(MODEL_CACHE_DIR, "sherpa-onnx/encoder.onnx"),
-                decoder=os.path.join(MODEL_CACHE_DIR, "sherpa-onnx/decoder.onnx"),
-                joiner=os.path.join(MODEL_CACHE_DIR, "sherpa-onnx/joiner.onnx"),
-                num_threads=2,
-                sample_rate=16000,
-                feature_dim=80,
-                enable_endpoint_detection=True,
-                rule1_min_trailing_silence=2.4,
-                rule2_min_trailing_silence=1.2,
-                rule3_min_utterance_length=300,
-                decoding_method="greedy_search",
-                provider="cpu",
-            )
+        if not ids:
+            raise ValueError("tokens.txt is empty")
+
+        # imported here because the embeddings process only needs Whisper
+        import sherpa_onnx
+
+        self.model = sherpa_onnx.OnlineRecognizer.from_transducer(
+            tokens=os.path.join(SHERPA_MODEL_DIR, "tokens.txt"),
+            encoder=os.path.join(SHERPA_MODEL_DIR, "encoder.onnx"),
+            decoder=os.path.join(SHERPA_MODEL_DIR, "decoder.onnx"),
+            joiner=os.path.join(SHERPA_MODEL_DIR, "joiner.onnx"),
+            num_threads=2,
+            sample_rate=16000,
+            feature_dim=80,
+            enable_endpoint_detection=True,
+            rule1_min_trailing_silence=2.4,
+            rule2_min_trailing_silence=1.2,
+            rule3_min_utterance_length=300,
+            decoding_method="greedy_search",
+            provider="cpu",
+        )
 
     def __download_models(self, path: str) -> None:
         try:

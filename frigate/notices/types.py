@@ -59,6 +59,7 @@ _KINDS = (
     NoticeKind(
         "detector_stuck", NoticeSeverity.warning, "detector", link="/system#general"
     ),
+    # not raised any more, models_missing says it for the whole function
     NoticeKind("model_download_failed", NoticeSeverity.error, "model"),
     NoticeKind(
         "skipped_detections",
@@ -82,15 +83,10 @@ _KINDS = (
     NoticeKind("shm_too_low", NoticeSeverity.warning, "system", link="/system#storage"),
     # the config did not load and Frigate runs in safe mode, without cameras
     NoticeKind("config_broken", NoticeSeverity.error, "system", counts_repeats=False),
-    # model files for smart search, faces or plates are absent and cannot be
-    # fetched; the smart features stay off until the files arrive
-    NoticeKind(
-        "models_missing",
-        NoticeSeverity.error,
-        "system",
-        link="/settings?page=systemModels",
-        counts_repeats=False,
-    ),
+    # a function is off because its model files are absent and cannot be
+    # fetched, or because they do not load; the scope is the function
+    NoticeKind("models_missing", NoticeSeverity.error, "system", counts_repeats=False),
+    NoticeKind("models_damaged", NoticeSeverity.error, "system", counts_repeats=False),
     NoticeKind(
         "object_processing_behind",
         NoticeSeverity.warning,

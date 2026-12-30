@@ -59,7 +59,17 @@
         "failed_login_one": "Girip bilmedik ulanyjy: {{user}}",
         "failed_login_other": "Birnäçe gezek girip bilmedik ulanyjy: {{user}}",
         "update_available": "Frigate {{version}} çykdy",
-        "analytics_prompt": "Işläp düzüjilere Frigate-i gowulandyrmaga kömek etmek üçin anonim ulanyş maglumatyny paýlaşyp bilersiňiz"
+        "analytics_prompt": "Işläp düzüjilere Frigate-i gowulandyrmaga kömek etmek üçin anonim ulanyş maglumatyny paýlaşyp bilersiňiz",
+        "models_missing": "$t(views/system:health.notices.functions.{{feature}}) işlemeýär: {{files}} model faýllary ýok we olary ýükläp bolmady. Kompýuteri internete birikdiriň ýa-da faýllary {{folder}} papkasyna göçüriň. Soňra ol özi işläp başlar",
+        "models_damaged": "$t(views/system:health.notices.functions.{{feature}}) işlemeýär: {{folder}} papkasyndaky {{files}} model faýllary açylmady, olar zaýalanan bolmagy mümkin. Olary çalşyň ýa-da täzeden ýüklenmegi üçin pozuň. Soňra ol özi işläp başlar"
+      },
+      "functions": {
+        "semantic_search": "Akylly gözleg",
+        "face_recognition": "Ýüz tanamak",
+        "bird_classification": "Guş tanamak",
+        "license_plates": "Awtoulag belgisini tanamak",
+        "audio_transcription": "Ýazgylardaky sesi teksde öwürmek",
+        "live_transcription": "Göni ýaýlymdaky sesi teksde öwürmek"
       },
       "streamPrefix": "Akym {{index}}: {{message}}",
       "streamPrefixRestream": "Akym {{index}} (go2rtc arkaly): {{message}}",

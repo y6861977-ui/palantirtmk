@@ -60,7 +60,16 @@
         "failed_login_other": "Failed login attempts for {{user}}",
         "update_available": "Frigate {{version}} is available",
         "analytics_prompt": "Consider sharing anonymous usage statistics to help the developers improve Frigate",
-        "models_missing": "Smart search, faces and plates need the model files for {{model}} ({{files}}), which are not on this machine and cannot be downloaded. Connect the machine to the internet once, or copy the files from the installer USB drive"
+        "models_missing": "$t(views/system:health.notices.functions.{{feature}}) is off: the model files {{files}} are missing and could not be downloaded. Connect this computer to the internet, or copy the files to {{folder}}. It then starts by itself",
+        "models_damaged": "$t(views/system:health.notices.functions.{{feature}}) is off: the model files {{files}} in {{folder}} could not be loaded and are probably damaged. Replace them, or delete them to download them again. It then starts by itself"
+      },
+      "functions": {
+        "semantic_search": "Smart search",
+        "face_recognition": "Face recognition",
+        "bird_classification": "Bird recognition",
+        "license_plates": "License plate recognition",
+        "audio_transcription": "Transcription of recordings",
+        "live_transcription": "Live transcription"
       },
       "streamPrefix": "Stream {{index}}: {{message}}",
       "streamPrefixRestream": "Stream {{index}} (via go2rtc): {{message}}",

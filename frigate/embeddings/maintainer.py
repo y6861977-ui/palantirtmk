@@ -6,6 +6,7 @@ import json
 import logging
 import threading
 import time
+from collections.abc import Callable
 from multiprocessing.synchronize import Event as MpEvent
 from typing import Any
 
@@ -39,9 +40,23 @@ from frigate.config.camera.updater import (
     CameraConfigUpdateEnum,
     CameraConfigUpdateSubscriber,
 )
-from frigate.config.classification import ObjectClassificationType
+from frigate.config.classification import (
+    AudioTranscriptionModelEnum,
+    ObjectClassificationType,
+)
 from frigate.data_processing.common.license_plate.model import (
     LicensePlateModelRunner,
+)
+from frigate.data_processing.model_feature import (
+    ALL_FEATURES,
+    AUDIO_TRANSCRIPTION,
+    BIRD_CLASSIFICATION,
+    FACE_RECOGNITION,
+    LICENSE_PLATES,
+    LIVE_TRANSCRIPTION,
+    SEMANTIC_SEARCH,
+    ModelFeature,
+    resolve_feature_notices,
 )
 from frigate.data_processing.post.api import PostProcessorApi
 from frigate.data_processing.post.audio_transcription import (
@@ -74,10 +89,8 @@ from frigate.events.types import (
 )
 from frigate.genai import GenAIClientManager
 from frigate.models import Event, Recordings, ReviewSegment, Timeline, Trigger
-from frigate.notices import raise_notice
 from frigate.types import TrackedObjectUpdateTypesEnum
 from frigate.util.builtin import serialize
-from frigate.util.downloader import ModelUnavailableError
 from frigate.util.file import get_event_thumbnail_bytes
 from frigate.util.image import SharedMemoryFrameManager
 
@@ -86,6 +99,18 @@ from .embeddings import Embeddings
 logger = logging.getLogger(__name__)
 
 MAX_THUMBNAILS = 10
+
+# longest time to wait at the start for models that are on the disk
+MODEL_START_WAIT = 10
+
+SEMANTIC_SEARCH_TOPICS = frozenset(
+    {
+        EmbeddingsRequestEnum.embed_description.value,
+        EmbeddingsRequestEnum.embed_thumbnail.value,
+        EmbeddingsRequestEnum.generate_search.value,
+        EmbeddingsRequestEnum.reindex.value,
+    }
+)
 
 GENAI_UPDATE_TOPICS = frozenset(
     {
@@ -111,8 +136,12 @@ class EmbeddingMaintainer(threading.Thread):
         self.config = config
         self.metrics = metrics
         self._published_devices: dict[str, str] = {}
-        self.embeddings = None
-        self._models_missing_reported: str | None = None
+        # None until the models of semantic search are loaded
+        self.embeddings: Embeddings | None = None
+        # functions whose models are still loading or cannot be loaded
+        self._model_features: list[tuple[ModelFeature[Any], Callable[[Any], None]]] = []
+        # config changes by topic, for functions that become ready after them
+        self._enrichment_updates: dict[str, Any] = {}
         self.config_updater = CameraConfigUpdateSubscriber(
             self.config,
             self.config.cameras,
@@ -152,22 +181,6 @@ class EmbeddingMaintainer(threading.Thread):
 
         self.genai_manager = GenAIClientManager(config)
 
-        if config.semantic_search.enabled:
-            self.embeddings = Embeddings(config, db, metrics, self.genai_manager)
-
-            try:
-                # Check if we need to re-index events
-                if config.semantic_search.reindex:
-                    self.embeddings.reindex()
-
-                # Sync semantic search triggers in db with config
-                self.embeddings.sync_triggers()
-            except ModelUnavailableError as e:
-                # without the model files (first run without internet) smart
-                # search stays off; ordinary search and everything else keep
-                # working, and a notice says what is missing
-                self._report_models_missing(e)
-
         # create communication for updating event descriptions
         self.requestor = InterProcessRequestor()
 
@@ -188,44 +201,8 @@ class EmbeddingMaintainer(threading.Thread):
 
         self.detected_license_plates: dict[str, dict[str, Any]] = {}
 
-        # model runners to share between realtime and post processors
-        if self.config.lpr.enabled:
-            lpr_model_runner = LicensePlateModelRunner(
-                self.requestor,
-                device=self.config.lpr.device,
-                model_size=self.config.lpr.model_size,
-            )
-
         # realtime processors
         self.realtime_processors: list[RealTimeProcessorApi] = []
-
-        if self.config.face_recognition.enabled:
-            logger.debug("Face recognition enabled, initializing FaceRealTimeProcessor")
-            self.realtime_processors.append(
-                FaceRealTimeProcessor(
-                    self.config, self.requestor, self.event_metadata_publisher, metrics
-                )
-            )
-            logger.debug("FaceRealTimeProcessor initialized successfully")
-
-        if self.config.classification.bird.enabled:
-            self.realtime_processors.append(
-                BirdRealTimeProcessor(
-                    self.config, self.event_metadata_publisher, metrics
-                )
-            )
-
-        if self.config.lpr.enabled:
-            self.realtime_processors.append(
-                LicensePlateRealTimeProcessor(
-                    self.config,
-                    self.requestor,
-                    self.event_metadata_publisher,
-                    metrics,
-                    lpr_model_runner,
-                    self.detected_license_plates,
-                )
-            )
 
         for model_config in self.config.classification.custom.values():
             if not model_config.enabled:
@@ -248,43 +225,19 @@ class EmbeddingMaintainer(threading.Thread):
         # post processors
         self.post_processors: list[PostProcessorApi] = []
 
-        if self.config.lpr.enabled:
-            self.post_processors.append(
-                LicensePlatePostProcessor(
-                    self.config,
-                    self.requestor,
-                    self.event_metadata_publisher,
-                    metrics,
-                    lpr_model_runner,
-                    self.detected_license_plates,
-                )
-            )
-
-        if any(
+        # the GenAI provider needs no model on this machine
+        self._transcription_enabled = any(
             c.enabled_in_config and c.audio_transcription.enabled
             for c in self.config.cameras.values()
-        ):
-            self.post_processors.append(
-                AudioTranscriptionPostProcessor(
-                    self.config,
-                    self.requestor,
-                    self.embeddings,
-                    metrics,
-                    self.genai_manager,
-                )
-            )
+        )
+        self._local_transcription = self._transcription_enabled and isinstance(
+            self.config.audio_transcription.model, AudioTranscriptionModelEnum
+        )
+
+        if self._transcription_enabled and not self._local_transcription:
+            self.post_processors.append(self._build_transcription())
 
         self.semantic_trigger_processor: SemanticTriggerProcessor | None = None
-        if self.config.semantic_search.enabled:
-            self.semantic_trigger_processor = SemanticTriggerProcessor(
-                db,
-                self.config,
-                self.requestor,
-                self.event_metadata_publisher,
-                metrics,
-                self.embeddings,
-            )
-            self.post_processors.append(self.semantic_trigger_processor)
 
         self._sync_genai_processors()
 
@@ -293,7 +246,181 @@ class EmbeddingMaintainer(threading.Thread):
         # recordings data
         self.recordings_available_through: dict[str, float] = {}
 
+        self._start_model_features(db)
+
+    def _start_model_features(self, db: SqliteVecQueueDatabase) -> None:
+        """Load the models of every enabled function in the background.
+
+        Each function is on its own: without its model it stays off, and the
+        others and the requests from the web page go on.
+        """
+        if self.config.semantic_search.enabled:
+            embeddings = Embeddings(self.config, db, self.metrics, self.genai_manager)
+            self._add_model_feature(
+                SEMANTIC_SEARCH,
+                ["jinaai"],
+                lambda: self._build_semantic_search(db, embeddings),
+                self._install_semantic_search,
+            )
+
+        if self.config.face_recognition.enabled:
+            self._add_model_feature(
+                FACE_RECOGNITION,
+                ["facedet"],
+                lambda: FaceRealTimeProcessor(
+                    self.config,
+                    self.requestor,
+                    self.event_metadata_publisher,
+                    self.metrics,
+                ),
+                lambda processor: self._install_processors([processor], []),
+            )
+
+        if self.config.classification.bird.enabled:
+            self._add_model_feature(
+                BIRD_CLASSIFICATION,
+                ["bird"],
+                lambda: BirdRealTimeProcessor(
+                    self.config, self.event_metadata_publisher, self.metrics
+                ),
+                lambda processor: self._install_processors([processor], []),
+            )
+
+        if self.config.lpr.enabled:
+            self._add_model_feature(
+                LICENSE_PLATES,
+                ["paddleocr-onnx", "yolov9_license_plate"],
+                self._build_license_plates,
+                lambda built: self._install_processors([built[0]], [built[1]]),
+            )
+
+        if self._local_transcription:
+            self._add_model_feature(
+                AUDIO_TRANSCRIPTION,
+                ["whisper"],
+                self._build_transcription,
+                lambda processor: self._install_processors([], [processor]),
+            )
+
+        # the audio process takes care of its own function
+        in_use = {feature.name for feature, _ in self._model_features}
+        for name in ALL_FEATURES - in_use - {LIVE_TRANSCRIPTION}:
+            resolve_feature_notices(name)
+
+        for feature, _ in self._model_features:
+            feature.start()
+
+        # models that are on the disk load in seconds; the first objects are
+        # worth that wait, a download is not
+        deadline = time.monotonic() + MODEL_START_WAIT
+        for feature, _ in self._model_features:
+            feature.wait(deadline - time.monotonic())
+
+    def _add_model_feature(
+        self,
+        name: str,
+        folders: list[str],
+        build: Callable[[], Any],
+        install: Callable[[Any], None],
+    ) -> None:
+        self._model_features.append((ModelFeature(name, folders, build), install))
+
+    def _poll_model_features(self) -> None:
+        """Turn on the functions whose models have just been loaded."""
+        for feature, install in self._model_features:
+            built = feature.poll()
+
+            if built is not None:
+                install(built)
+                logger.debug("%s is ready", feature.name)
+
+    def _install_processors(
+        self,
+        realtime: list[RealTimeProcessorApi],
+        post: list[PostProcessorApi],
+    ) -> None:
+        for processor in [*realtime, *post]:
+            for topic, payload in self._enrichment_updates.items():
+                processor.update_config(topic, payload)
+
+        self.realtime_processors.extend(realtime)
+        self.post_processors.extend(post)
+
+    def _build_semantic_search(
+        self, db: SqliteVecQueueDatabase, embeddings: Embeddings
+    ) -> tuple[Embeddings, SemanticTriggerProcessor]:
+        embeddings.load_models()
+
+        try:
+            # Sync semantic search triggers in db with config
+            embeddings.sync_triggers()
+        except Exception:
+            # the search itself works without them
+            logger.exception("Unable to sync the semantic search triggers")
+
+        return embeddings, SemanticTriggerProcessor(
+            db,
+            self.config,
+            self.requestor,
+            self.event_metadata_publisher,
+            self.metrics,
+            embeddings,
+        )
+
+    def _install_semantic_search(
+        self, built: tuple[Embeddings, SemanticTriggerProcessor]
+    ) -> None:
+        self.embeddings, self.semantic_trigger_processor = built
+        self._install_processors([], [self.semantic_trigger_processor])
+
+        # these exist without semantic search and use it when it is there
+        for processor in self.post_processors:
+            if isinstance(processor, ObjectDescriptionProcessor):
+                processor.embeddings = self.embeddings
+                processor.semantic_trigger_processor = self.semantic_trigger_processor
+            elif isinstance(processor, AudioTranscriptionPostProcessor):
+                processor.embeddings = self.embeddings
+
+        # Check if we need to re-index events
+        if self.config.semantic_search.reindex:
+            self.embeddings.start_reindex()
+
+    def _build_license_plates(
+        self,
+    ) -> tuple[LicensePlateRealTimeProcessor, LicensePlatePostProcessor]:
+        # share the models between realtime and post processors
+        model_runner = LicensePlateModelRunner(
+            self.requestor,
+            device=self.config.lpr.device or "CPU",
+            model_size=self.config.lpr.model_size,
+        )
+        return LicensePlateRealTimeProcessor(
+            self.config,
+            self.requestor,
+            self.event_metadata_publisher,
+            self.metrics,
+            model_runner,
+            self.detected_license_plates,
+        ), LicensePlatePostProcessor(
+            self.config,
+            self.requestor,
+            self.event_metadata_publisher,
+            self.metrics,
+            model_runner,
+            self.detected_license_plates,
+        )
+
+    def _build_transcription(self) -> AudioTranscriptionPostProcessor:
+        return AudioTranscriptionPostProcessor(
+            self.config,
+            self.requestor,
+            self.embeddings,
+            self.metrics,
+            self.genai_manager,
+        )
+
     def _run_cycle(self) -> None:
+        self._poll_model_features()
         self._check_camera_config_updates()
         self._check_enrichment_config_updates()
         self._process_requests()
@@ -362,31 +489,10 @@ class EmbeddingMaintainer(threading.Thread):
         if updated_topics.keys() & GENAI_UPDATE_TOPICS:
             self._sync_genai_processors()
 
-    def _report_models_missing(self, error: ModelUnavailableError) -> None:
-        """Notice for model files that are absent and cannot be fetched."""
-        if self._models_missing_reported == error.model_name:
-            return
-
-        self._models_missing_reported = error.model_name
-        raise_notice(
-            "models_missing",
-            scope=error.model_name,
-            params={
-                "model": error.model_name,
-                "files": ", ".join(error.files),
-            },
-        )
-
     def run(self) -> None:
         """Maintain a SQLite-vec database for semantic search."""
         while not self.stop_event.is_set():
-            try:
-                self._run_cycle()
-            except ModelUnavailableError as e:
-                # missing model files must not kill this process: the restart
-                # loop takes the whole search page down with it
-                self._report_models_missing(e)
-                time.sleep(5)
+            self._run_cycle()
 
         # Shutdown deferred processors
         for processor in self.realtime_processors:
@@ -420,6 +526,8 @@ class EmbeddingMaintainer(threading.Thread):
         if topic == "config/genai":
             self.config.genai = payload
             self.genai_manager.update_config(self.config)
+
+        self._enrichment_updates[topic] = payload
 
         # Broadcast to all processors — each decides if the topic is relevant
         for processor in self.realtime_processors:
@@ -512,7 +620,12 @@ class EmbeddingMaintainer(threading.Thread):
         def _handle_request(topic: str, data: dict[str, Any]) -> str:
             try:
                 # First handle the embedding-specific topics when semantic search is enabled
-                if self.config.semantic_search.enabled:
+                if self.embeddings is None and topic in SEMANTIC_SEARCH_TOPICS:
+                    # off, or still without its models; answer at once
+                    logger.debug("Semantic search is not ready for %s", topic)
+                    return None
+
+                if self.embeddings is not None:
                     if topic == EmbeddingsRequestEnum.embed_description.value:
                         return serialize(
                             self.embeddings.embed_description(
@@ -570,7 +683,7 @@ class EmbeddingMaintainer(threading.Thread):
             )
             return
 
-        if self.config.semantic_search.enabled:
+        if self.embeddings is not None:
             self.embeddings.update_stats()
 
         camera_config = self.config.cameras.get(camera)
@@ -953,7 +1066,7 @@ class EmbeddingMaintainer(threading.Thread):
 
     def _embed_thumbnail(self, event_id: str, thumbnail: bytes | None) -> None:
         """Embed the thumbnail for an event, if it has a usable one."""
-        if not self.config.semantic_search.enabled or thumbnail is None:
+        if self.embeddings is None or thumbnail is None:
             return
 
         try:

@@ -2,6 +2,7 @@
 
 import logging
 import os
+import shutil
 from abc import ABC, abstractmethod
 from io import BytesIO
 from typing import Any
@@ -10,10 +11,14 @@ import numpy as np
 import requests
 from PIL import Image
 
+from frigate.comms.inter_process import InterProcessRequestor
 from frigate.const import MODEL_CACHE_DIR, UPDATE_MODEL_STATE
-from frigate.notices import resolve_notice
 from frigate.types import ModelStatusTypesEnum
-from frigate.util.downloader import ModelDownloader, ModelUnavailableError
+from frigate.util.downloader import (
+    ModelDownloader,
+    ModelUnavailableError,
+    load_model,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -25,43 +30,103 @@ class BaseEmbedding(ABC):
         self.model_name = model_name
         self.model_file = model_file
         self.download_urls = download_urls
-        self.downloader: ModelDownloader = None
-        self._unavailable_reported = False
+        self.downloader: ModelDownloader | None = None
+        self.runner: Any = None
+        self.download_path = os.path.join(MODEL_CACHE_DIR, model_name)
+        self.requestor: InterProcessRequestor | None = None
+        # folder with the tokenizer, for the models that have one
+        self.tokenizer_file: str | None = None
+        # what _load_model_and_utils is reading, to name the damaged file
+        self._loading = model_file
 
-    def _missing_files(self) -> list[str]:
-        """Model files this embedding needs that are not on disk."""
-        download_path = getattr(
-            self, "download_path", os.path.join(MODEL_CACHE_DIR, self.model_name)
-        )
+    def _needed_files(self) -> list[str]:
+        """Files and folders in the model folder that this model needs."""
         names = list(self.download_urls.keys())
 
-        # tokenizers and feature extractors are directories saved next to the
-        # model files by the downloaders that need them
-        tokenizer_file = getattr(self, "tokenizer_file", None)
-        if tokenizer_file:
-            names.append(tokenizer_file)
+        if self.tokenizer_file:
+            names.append(self.tokenizer_file)
 
-        return [
-            name
-            for name in names
-            if not os.path.exists(os.path.join(download_path, name))
+        return names
+
+    def _remove_unfinished_tokenizer(self) -> None:
+        """Remove the folder that an interrupted tokenizer download leaves.
+
+        It holds only the cache folders of the hub, but it would count as
+        downloaded. A folder with files of its own stays as it is.
+        """
+        if not self.tokenizer_file:
+            return
+
+        folder = os.path.join(self.download_path, self.tokenizer_file)
+
+        if not os.path.isdir(folder):
+            return
+
+        with os.scandir(folder) as entries:
+            # the hub writes only this one file next to its folders
+            if any(e.is_file() and e.name != "CACHEDIR.TAG" for e in entries):
+                return
+
+        shutil.rmtree(folder)
+
+    def _prepare_files(self) -> None:
+        """Start the download when a file is missing. Does not load the model."""
+        self._remove_unfinished_tokenizer()
+        needed = self._needed_files()
+
+        if not all(os.path.exists(os.path.join(self.download_path, n)) for n in needed):
+            logger.debug(f"starting model download for {self.model_name}")
+            self.downloader = ModelDownloader(
+                model_name=self.model_name,
+                download_path=self.download_path,
+                file_names=needed,
+                download_func=self._download_model,
+            )
+            self.downloader.ensure_model_files()
+            return
+
+        logger.debug(f"models are already downloaded for {self.model_name}")
+        self._mark_files(needed, ModelStatusTypesEnum.downloaded)
+
+    def _mark_files(self, files: list[str], state: ModelStatusTypesEnum) -> None:
+        if self.requestor is not None:
+            ModelDownloader.mark_files_state(
+                self.requestor, self.model_name, files, state
+            )
+
+    def load(self) -> None:
+        """Wait for a running download, then load the model once.
+
+        Raises ModelUnavailableError when a file is missing or damaged.
+        """
+        if self.runner is not None:
+            return
+
+        if self.downloader:
+            self.downloader.wait_for_download()
+
+        # the tokenizer folder alone says nothing, its files can be missing
+        needed = [
+            f"{n}/tokenizer_config.json" if n == self.tokenizer_file else n
+            for n in self._needed_files()
         ]
 
-    def _ensure_model(self) -> None:
-        """Load the model, mapping a missing file to ModelUnavailableError."""
         try:
-            self._load_model_and_utils()
-        except ModelUnavailableError:
+            load_model(
+                self.model_name,
+                self.download_path,
+                needed,
+                self._load_model_and_utils,
+                lambda: [self._loading],
+            )
+        except ModelUnavailableError as e:
+            # a half loaded model must not be used
+            self.runner = None
+            names = [f.removeprefix(f"{self.model_name}/") for f in e.files]
+            self._mark_files(
+                [name.split("/")[0] for name in names], ModelStatusTypesEnum.error
+            )
             raise
-        except Exception as e:
-            missing = self._missing_files()
-            if missing:
-                raise ModelUnavailableError(self.model_name, missing) from e
-            raise
-
-        if self._unavailable_reported:
-            self._unavailable_reported = False
-            resolve_notice("models_missing", self.model_name)
 
     def _download_model(self, path: str):
         try:
@@ -88,6 +153,7 @@ class BaseEmbedding(ABC):
 
     @abstractmethod
     def _load_model_and_utils(self):
+        """Load everything the model needs. Only load() calls this."""
         pass
 
     @abstractmethod
@@ -118,7 +184,7 @@ class BaseEmbedding(ABC):
     def __call__(
         self, inputs: list[str] | list[Image.Image] | list[str]
     ) -> list[np.ndarray]:
-        self._ensure_model()
+        self.load()
         processed = self._preprocess_inputs(inputs)
         input_names = self.runner.get_input_names()
         onnx_inputs = {name: [] for name in input_names}

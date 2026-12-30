@@ -7,8 +7,8 @@ from pathlib import Path
 import requests
 
 from frigate.comms.inter_process import InterProcessRequestor
-from frigate.const import UPDATE_MODEL_STATE
-from frigate.notices import raise_notice, resolve_notice
+from frigate.const import MODEL_CACHE_DIR, UPDATE_MODEL_STATE
+from frigate.notices import resolve_notice
 from frigate.types import ModelStatusTypesEnum
 from frigate.util.file import FileLock
 
@@ -19,23 +19,115 @@ logger = logging.getLogger(__name__)
 DOWNLOAD_TIMEOUT = (15, 60)
 
 
-class ModelUnavailableError(Exception):
-    """A needed model file is not on the machine and cannot be fetched.
+# loading a model redirects stderr of the whole process for a moment, so only one
+# thread at a time may do it
+MODEL_LOAD_LOCK = threading.RLock()
 
-    Raised instead of the raw load error so callers can tell "the model is
-    missing, probably offline" apart from a real model failure and keep
-    running without the smart features instead of crashing.
+
+class ModelUnavailableError(Exception):
+    """A model cannot be used: its files are missing or do not load.
+
+    Raised instead of the raw load error, so a function without its model can
+    be turned off while the process and everything else in it go on.
     """
 
-    def __init__(self, model_name: str, files: list[str]) -> None:
+    def __init__(
+        self,
+        model_name: str,
+        files: list[str],
+        *,
+        missing: bool = True,
+        reason: str = "",
+    ) -> None:
         self.model_name = model_name
+        # relative to the folder with all models
         self.files = files
-        super().__init__(f"{model_name}: model files missing: {', '.join(files)}")
+        self.missing = missing
+        state = "missing" if missing else "damaged"
+        text = f"{model_name}: model files {state}: {', '.join(files)}"
+        super().__init__(f"{text} ({reason})" if reason else text)
+
+
+def load_model(
+    model_name: str,
+    folder: str,
+    needed: list[str],
+    load: Callable[[], None],
+    loading: Callable[[], list[str]] | None = None,
+) -> None:
+    """Load a model, and say which files are the cause when that fails.
+
+    Args:
+        model_name: Name of the model for the log
+        folder: Folder with the files
+        needed: Files and folders without which there is no use in trying
+        load: Loads the model
+        loading: The files that were being read when the load failed. Without
+            it the files in the error text are named, or else all needed ones
+    """
+
+    def names(files: list[str]) -> list[str]:
+        # with their folder, because one function can need several folders
+        return [
+            os.path.relpath(os.path.join(folder, name), MODEL_CACHE_DIR)
+            for name in files
+        ]
+
+    missing = [n for n in needed if not os.path.exists(os.path.join(folder, n))]
+
+    if missing:
+        raise ModelUnavailableError(
+            model_name,
+            names(missing),
+            reason=next(
+                (
+                    last_download_error[path]
+                    for path in (os.path.join(folder, n) for n in missing)
+                    if path in last_download_error
+                ),
+                "",
+            ),
+        )
+
+    try:
+        with MODEL_LOAD_LOCK:
+            load()
+    except Exception as e:
+        named = [n for n in needed if os.path.basename(n) in str(e)]
+        raise ModelUnavailableError(
+            model_name,
+            names(loading() if loading else named or needed),
+            missing=False,
+            reason=_first_line(e),
+        ) from e
+
+
+def load_all(*loads: Callable[[], None]) -> None:
+    """Run every load, then raise one error with all files that are at fault."""
+    errors: list[ModelUnavailableError] = []
+
+    for load in loads:
+        try:
+            load()
+        except ModelUnavailableError as e:
+            errors.append(e)
+
+    if not errors:
+        return
+
+    # missing files come first: they are reported until they are there
+    missing = [e for e in errors if e.missing]
+    raise ModelUnavailableError(
+        ", ".join(dict.fromkeys(e.model_name for e in missing or errors)),
+        [f for e in missing or errors for f in e.files],
+        missing=bool(missing),
+        reason=str(errors[0]),
+    ) from errors[0]
 
 
 # target path -> first line of the last download error for it; every existing
-# download function swallows its exceptions, so this is how the downloader
-# thread learns why a file is still missing
+# download function swallows its exceptions, so this is how load_model learns
+# why a file is still missing
 last_download_error: dict[str, str] = {}
 
 
@@ -78,20 +170,10 @@ class ModelDownloader:
         )
         self.download_thread.start()
 
-    def _notice_scope(self, file_name: str) -> str:
-        # per file: several loaders share one model_name with disjoint files,
-        # so a model wide scope lets one of them clear another's notice
-        return f"{self.model_name}/{file_name}"
-
-    def _report_failure(self, file_name: str, error: str) -> None:
-        raise_notice(
-            "model_download_failed",
-            scope=self._notice_scope(file_name),
-            params={"file": file_name, "model": self.model_name, "error": error},
-        )
-
     def _resolve_failure(self, file_name: str) -> None:
-        resolve_notice("model_download_failed", self._notice_scope(file_name))
+        # the function that needs the file has the notice now, this removes the
+        # ones that earlier versions left behind
+        resolve_notice("model_download_failed", f"{self.model_name}/{file_name}")
 
     def _send_state(self, file_name: str, state: ModelStatusTypesEnum) -> None:
         self.requestor.send_data(
@@ -118,18 +200,15 @@ class ModelDownloader:
                         if not os.path.exists(path):
                             self.download_func(path)
                 except Exception as e:
-                    self._report_failure(file_name, _first_line(e))
+                    last_download_error[path] = _first_line(e)
                     self._send_state(file_name, ModelStatusTypesEnum.error)
                     raise
 
                 if not os.path.exists(path):
-                    self._report_failure(
-                        file_name,
-                        last_download_error.pop(path, "download failed"),
-                    )
                     self._send_state(file_name, ModelStatusTypesEnum.error)
                     continue
 
+            last_download_error.pop(path, None)
             self._resolve_failure(file_name)
             self._send_state(file_name, ModelStatusTypesEnum.downloaded)
 
