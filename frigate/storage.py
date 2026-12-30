@@ -21,6 +21,7 @@ from frigate.const import (
     STREAM_TYPE_MAIN,
     STREAM_TYPE_SUB,
 )
+from frigate.db.rows import iterate_and_close
 from frigate.models import Event, Recordings
 from frigate.util.builtin import clear_and_unlink
 
@@ -246,7 +247,7 @@ class StorageMaintainer(threading.Thread):
         deleted_segments_size = 0
         hourly_bandwidth = self.expected_hourly_bandwidth()
 
-        recordings = (
+        recordings = iterate_and_close(
             Recordings.select(
                 Recordings.id,
                 Recordings.camera,
@@ -257,10 +258,11 @@ class StorageMaintainer(threading.Thread):
             )
             .order_by(Recordings.start_time.asc())
             .namedtuples()
-            .iterator()
         )
 
         deleted_recordings = []
+        failed_deletes = 0
+        delete_error: OSError | None = None
         for recording in recordings:
             # check if 1 hour of storage has been reclaimed
             if deleted_segments_size > hourly_bandwidth:
@@ -273,6 +275,21 @@ class StorageMaintainer(threading.Thread):
             except FileNotFoundError:
                 # this file was not found so we must assume no space was cleaned up
                 pass
+            except OSError as e:
+                # skip it: ending the thread or stopping at the oldest file would
+                # end every later cleanup too, and recording once the disk is full
+                failed_deletes += 1
+                delete_error = e
+
+        # an open query would hide newer recordings from the next cleanup
+        recordings.close()
+
+        if delete_error is not None:
+            logger.error(
+                "Unable to delete %s recordings, last error: %s",
+                failed_deletes,
+                delete_error,
+            )
 
         if deleted_segments_size < hourly_bandwidth:
             logger.error(
