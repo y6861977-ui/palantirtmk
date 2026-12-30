@@ -324,11 +324,11 @@ def _log_download(
     try:
         log.append(entry)
     except ActionLogError as err:
-        groups.cancel(key)
+        groups.cancel(key, entry=entry)
         logger.error("Refusing %s, it cannot be logged: %s", download.action, err)
         return 403
     if entry.phase == "start":
-        get_view_recorder(request.app).watch()
+        get_view_recorder(request.app).watch(entry)
     return None
 
 
