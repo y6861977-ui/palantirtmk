@@ -121,6 +121,16 @@ _KINDS = (
         "system",
         reportable=False,
     ),
+    # the recordings disk may belong to another installation, so its unlisted
+    # recordings are neither taken back nor deleted
+    NoticeKind(
+        "recordings_unknown_cameras",
+        NoticeSeverity.warning,
+        "system",
+        link="/system#storage",
+        counts_repeats=False,
+        reportable=False,
+    ),
     # settings in the file that the program does not follow
     NoticeKind(
         "settings_ignored",

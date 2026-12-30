@@ -1,0 +1,557 @@
+"""Tests for taking recordings without a database row back into the list."""
+
+import datetime
+import errno
+import os
+import shutil
+import subprocess as sp
+import tempfile
+import threading
+import unittest
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from peewee import SqliteDatabase
+
+from frigate.config import FrigateConfig
+from frigate.models import Previews, Recordings, ReviewSegment, UserReviewStatus
+from frigate.record import recover
+from frigate.record.cleanup import RecordingCleanup
+from frigate.record.recover import RecordingRecovery, has_whole_mp4_structure
+from frigate.util.media import REMUX_FFMPEG_PATH
+
+MODELS = [Previews, Recordings, ReviewSegment, UserReviewStatus]
+HOUR = 60 * 60
+DAY = 24 * HOUR
+SEGMENT_LENGTH = 2
+
+
+def make_config(cameras: tuple[str, ...], record: dict | None = None) -> FrigateConfig:
+    return FrigateConfig(
+        mqtt={"enabled": False},
+        cameras={
+            name: {
+                "ffmpeg": {
+                    "inputs": [{"path": "rtsp://10.0.0.1/v", "roles": ["detect"]}]
+                },
+                "record": record or {"enabled": True},
+            }
+            for name in cameras
+        },
+    )
+
+
+class RecoveryTestCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.samples = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.samples.cleanup)
+        cls.sample = os.path.join(cls.samples.name, "sample.mp4")
+        sp.run(
+            [
+                REMUX_FFMPEG_PATH,
+                *("-loglevel", "error", "-f", "lavfi", "-i"),
+                f"testsrc=size=64x48:rate=5:duration={SEGMENT_LENGTH}",
+                *("-f", "lavfi", "-i", f"sine=sample_rate=16000:d={SEGMENT_LENGTH}"),
+                *("-c:v", "mpeg4", "-c:a", "aac", "-movflags", "+faststart"),
+                cls.sample,
+            ],
+            check=True,
+        )
+        with open(cls.sample, "rb") as f:
+            cls.sound = f.read()
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = os.path.realpath(tmp.name)
+        self.record_dir = os.path.join(self.tmp, "recordings")
+        os.mkdir(self.record_dir)
+
+        # a file, since the recovery may also run in a thread of its own
+        self.db = SqliteDatabase(
+            os.path.join(self.tmp, "test.db"), pragmas={"journal_mode": "wal"}
+        )
+        self.enterContext(self.db.bind_ctx(MODELS))
+        self.db.create_tables(MODELS)
+        self.addCleanup(self.db.close)
+
+        for name in ("raise_notice", "resolve_notice"):
+            setattr(self, name, self.enterContext(patch.object(recover, name)))
+
+        self.enterContext(patch.object(recover, "MIN_REST", 0))
+        self.enterContext(patch.object(recover, "REST_FACTOR", 0))
+        self.stop_event = threading.Event()
+        # whole hours keep a few segments in one folder
+        self.now = datetime.datetime.now().timestamp() // HOUR * HOUR
+
+    def recovery(self, *cameras: str) -> RecordingRecovery:
+        holder = SimpleNamespace(
+            config=SimpleNamespace(
+                cameras=make_config(cameras or ("front",)).cameras,
+                # the config only accepts the versions of the full image
+                ffmpeg=SimpleNamespace(ffprobe_path=recover.FFPROBE_PATH),
+                safe_mode=False,
+            )
+        )
+        return RecordingRecovery(holder, self.stop_event, self.record_dir)
+
+    def path_of(self, start: float, folder: str = "front") -> str:
+        time = datetime.datetime.fromtimestamp(start, tz=datetime.UTC)
+        return (
+            f"{self.record_dir}/{time.strftime('%Y-%m-%d/%H')}/{folder}/"
+            f"{time.strftime('%M.%S')}.mp4"
+        )
+
+    def add_file(
+        self,
+        start: float,
+        folder: str = "front",
+        content: bytes | None = None,
+        modified: float | None = None,
+    ) -> str:
+        path = self.path_of(start, folder)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+
+        with open(path, "wb") as f:
+            f.write(self.sound if content is None else content)
+
+        modified = start if modified is None else modified
+        os.utime(path, (modified, modified))
+        return path
+
+    def add_row(self, start: float, camera: str = "front", **changes) -> None:
+        row = {
+            "id": f"{start}-listed",
+            "camera": camera,
+            "path": self.path_of(start, camera),
+            "start_time": start,
+            "end_time": start + SEGMENT_LENGTH,
+            "duration": SEGMENT_LENGTH,
+            "motion": 0,
+            "objects": 0,
+            "dBFS": 0,
+        }
+        Recordings.create(**{**row, **changes})
+
+    def listed(self) -> set[str]:
+        return {path for (path,) in Recordings.select(Recordings.path).tuples()}
+
+
+class TestSoundFiles(RecoveryTestCase):
+    def test_lost_database(self):
+        main = self.add_file(self.now - 2 * DAY)
+        sub = self.add_file(self.now - 2 * DAY, "front@sub")
+        other = self.add_file(self.now - 3 * DAY, "back")
+
+        result = self.recovery("front", "back").recover()
+
+        self.assertEqual(self.listed(), {main, sub, other})
+        self.assertEqual((result.recovered, result.deleted, result.left), (3, 0, 0))
+        self.assertTrue(result.finished)
+
+        row = Recordings.get(Recordings.path == main)
+        self.assertEqual((row.camera, row.stream_type), ("front", "main"))
+        self.assertEqual(row.start_time, self.now - 2 * DAY)
+        self.assertAlmostEqual(row.duration, SEGMENT_LENGTH, delta=0.2)
+        self.assertEqual(row.end_time, row.start_time + row.duration)
+        self.assertEqual(row.video_codec, "mpeg4")
+        self.assertEqual((row.has_audio, row.audio_rate), (True, 16000))
+        self.assertEqual(row.keyframes[0], 0)
+        self.assertIsNone(row.motion)
+        self.assertIsNone(row.objects)
+
+        row = Recordings.get(Recordings.path == sub)
+        self.assertEqual((row.camera, row.stream_type), ("front", "sub"))
+
+    def test_old_copy_of_the_database(self):
+        self.add_file(self.now - 5 * DAY)
+        self.add_row(self.now - 5 * DAY)
+        lost = self.add_file(self.now - DAY)
+
+        result = self.recovery().recover()
+
+        self.assertEqual(result.recovered, 1)
+        self.assertEqual(self.listed(), {self.path_of(self.now - 5 * DAY), lost})
+
+        # nothing is left for the next run
+        self.assertEqual(self.recovery().recover().recovered, 0)
+        self.assertEqual(Recordings.select().count(), 2)
+
+    def test_segment_starts_at_the_end_of_the_previous_one(self):
+        start = self.now - 2 * DAY
+        self.add_file(start)
+        self.add_row(start, end_time=start + 2.4)
+        self.add_file(start + 2)
+        self.add_file(start + 4)
+
+        self.recovery().recover()
+
+        rows = list(Recordings.select().order_by(Recordings.start_time))
+        self.assertEqual(rows[1].start_time, start + 2.4)
+        self.assertEqual(rows[2].start_time, rows[1].end_time)
+
+    def test_fresh_files_are_not_touched(self):
+        now = datetime.datetime.now().timestamp()
+        self.add_file(now - 600)
+        self.add_file(now - 660, content=b"")
+        # an old name on a file that is written right now, or a wrong clock
+        self.add_file(self.now - 5 * DAY, modified=now)
+        self.add_file(self.now + 5 * DAY, modified=now - 5 * DAY)
+
+        result = self.recovery().recover()
+
+        self.assertEqual((result.recovered, result.deleted, result.left), (0, 0, 0))
+
+    def test_newest_first_unless_space_is_low(self):
+        old = self.add_file(self.now - 5 * DAY)
+        new = self.add_file(self.now - DAY)
+
+        for free, expected in ((50, [new, old]), (1, [old, new])):
+            Recordings.delete().execute()
+            seen = []
+            recovery = self.recovery()
+            add_row = recovery._add_row
+
+            def spy(*args, add_row=add_row, seen=seen):
+                seen.append(args[2])
+                add_row(*args)
+
+            recovery._add_row = spy
+            usage = SimpleNamespace(total=100, free=free)
+
+            with patch.object(recover.shutil, "disk_usage", return_value=usage):
+                recovery.recover()
+
+            self.assertEqual(seen, expected)
+
+    def test_interrupted_run_is_continued(self):
+        for i in range(6):
+            self.add_file(self.now - 2 * DAY + i * SEGMENT_LENGTH)
+
+        recovery = self.recovery()
+        add_row = recovery._add_row
+
+        def stop_after_two(*args):
+            add_row(*args)
+            if len(recovery._rows) == 2:
+                self.stop_event.set()
+
+        recovery._add_row = stop_after_two
+        result = recovery.recover()
+        self.assertEqual((result.recovered, result.finished), (2, False))
+
+        self.stop_event.clear()
+        self.assertEqual(self.recovery().recover().recovered, 4)
+        self.assertEqual(Recordings.select().count(), 6)
+
+    def test_row_added_meanwhile_wins(self):
+        start = self.now - 2 * DAY
+        path = self.add_file(start)
+        recovery = self.recovery()
+        store = recovery._store_rows
+
+        def add_first(result):
+            if recovery._rows:
+                self.add_row(start, motion=7)
+            store(result)
+
+        recovery._store_rows = add_first
+        recovery.recover()
+
+        self.assertEqual(Recordings.get(Recordings.path == path).motion, 7)
+        self.assertEqual(Recordings.select().count(), 1)
+
+    def test_database_error_changes_no_files(self):
+        path = self.add_file(self.now - 5 * DAY, content=b"")
+        self.db.execute_sql("ALTER TABLE recordings RENAME TO gone")
+
+        with self.assertRaises(Exception):
+            self.recovery().recover()
+
+        self.assertTrue(os.path.exists(path))
+
+
+class TestDamagedFiles(RecoveryTestCase):
+    def damaged(self) -> dict[str, bytes]:
+        index = self.sound.index(b"moov")
+        broken_index = bytearray(self.sound)
+        broken_index[index + 4 : index + 600] = bytes(596)
+        return {
+            "empty": b"",
+            "zeros": bytes(len(self.sound)),
+            "cut off": self.sound[:-100],
+            "no index": self.sound[: index - 4],
+            "broken index": bytes(broken_index),
+        }
+
+    def test_deleted_after_a_day_and_named(self):
+        self.add_file(self.now - DAY)
+
+        for i, (name, content) in enumerate(self.damaged().items()):
+            with self.subTest(name):
+                path = self.add_file(self.now - 2 * DAY + i, content=content)
+
+                with self.assertLogs(recover.logger, "WARNING") as logs:
+                    result = self.recovery().recover()
+
+                self.assertEqual((result.deleted, result.left), (1, 0))
+                self.assertFalse(os.path.exists(path))
+                self.assertIn(path, logs.output[0])
+
+    def test_kept_for_a_day(self):
+        for i, content in enumerate(self.damaged().values()):
+            self.add_file(self.now - 20 * HOUR + i, content=content)
+
+        result = self.recovery().recover()
+
+        self.assertEqual((result.recovered, result.deleted), (0, 0))
+
+    def test_listed_files_are_never_deleted(self):
+        path = self.add_file(self.now - 5 * DAY, content=b"")
+        self.add_row(self.now - 5 * DAY)
+
+        self.assertEqual(self.recovery().recover().deleted, 0)
+        self.assertTrue(os.path.exists(path))
+
+    def test_broken_ffprobe_deletes_nothing(self):
+        sound = self.add_file(self.now - 3 * DAY)
+        broken = self.add_file(
+            self.now - 2 * DAY, content=self.damaged()["broken index"]
+        )
+
+        async def nothing(*args, **kwargs):
+            return {"has_valid_video": False}
+
+        cases = {
+            "missing": {"side_effect": FileNotFoundError},
+            "slow": {"side_effect": sp.TimeoutExpired("ffprobe", 30)},
+            "killed": {"return_value": sp.CompletedProcess("", -9, b"", b"")},
+            "bad disk": {
+                "return_value": sp.CompletedProcess("", 1, b"", b"Input/output error")
+            },
+            # claims that every file is damaged, sound ones as well
+            "useless": {
+                "return_value": sp.CompletedProcess(
+                    "", 1, b"", b"Invalid data found when processing input"
+                )
+            },
+        }
+
+        for name, behavior in cases.items():
+            with (
+                self.subTest(name),
+                patch.object(recover, "get_video_properties", nothing),
+                patch.object(recover.sp, "run", **behavior),
+            ):
+                result = self.recovery().recover()
+                self.assertEqual((result.deleted, result.left), (0, 2))
+
+        self.assertTrue(os.path.exists(sound))
+        self.assertTrue(os.path.exists(broken))
+
+    def test_disk_error_ends_the_run(self):
+        paths = [self.add_file(self.now - i * DAY, content=b"x" * 99) for i in (3, 4)]
+
+        with (
+            patch.object(recover.os, "pread", side_effect=OSError(errno.EIO, "")),
+            self.assertRaises(OSError),
+        ):
+            self.recovery().recover()
+
+        self.assertTrue(all(map(os.path.exists, paths)))
+
+    def test_file_replaced_during_the_check_is_kept(self):
+        path = self.add_file(self.now - 2 * DAY, content=b"")
+        recovery = self.recovery()
+
+        def replace(fd, fd_path):
+            os.unlink(path)
+            shutil.copy(self.sample, path)
+            return recover.Verdict.damaged, {}
+
+        with patch.object(recovery, "_check", replace):
+            recovery.recover()
+
+        self.assertTrue(os.path.exists(path))
+
+    def test_structure(self):
+        def check(content: bytes) -> bool:
+            with tempfile.TemporaryFile() as f:
+                f.write(content)
+                f.flush()
+                return has_whole_mp4_structure(f.fileno())
+
+        self.assertTrue(check(self.sound))
+        moov = b"\0\0\0\x08moov"
+        self.assertTrue(check(moov + b"\0\0\0\0mdatabc"))
+        self.assertTrue(check(moov + b"\0\0\0\x01mdat" + (17).to_bytes(8) + b"a"))
+        self.assertFalse(check(moov + b"\0\0\0\x01mdat" + (18).to_bytes(8) + b"a"))
+        self.assertFalse(check(moov))
+        self.assertFalse(check(moov + b"\0\0\0\x08mdat\0"))
+        self.assertFalse(check(moov + b"\0\0\0\x01mdat"))
+
+
+class TestLimits(RecoveryTestCase):
+    def test_never_through_links_or_outside(self):
+        outside = os.path.join(self.tmp, "outside")
+        os.mkdir(outside)
+        start = self.now - 5 * DAY
+        os.makedirs(os.path.join(outside, "10", "front"))
+        os.mkdir(os.path.join(outside, "front"))
+
+        for folder in ("", "front", "10/front"):
+            with open(os.path.join(outside, folder, "00.00.mp4"), "wb"):
+                pass
+
+        for folder in ("", "front", "10/front"):
+            os.utime(os.path.join(outside, folder, "00.00.mp4"), (start, start))
+
+        # a link in place of the day, the hour, the camera and the file
+        os.symlink(outside, os.path.join(self.record_dir, "2020-01-01"))
+        os.mkdir(os.path.join(self.record_dir, "2020-01-02"))
+        os.symlink(outside, os.path.join(self.record_dir, "2020-01-02", "10"))
+        os.makedirs(os.path.join(self.record_dir, "2020-01-03", "10", "front"))
+        os.symlink(
+            outside, os.path.join(self.record_dir, "2020-01-03", "10", "stranger")
+        )
+        link = os.path.join(self.record_dir, "2020-01-03", "10", "front", "00.00.mp4")
+        os.symlink(os.path.join(outside, "00.00.mp4"), link)
+        pipe = os.path.join(self.record_dir, "2020-01-03", "10", "front", "00.01.mp4")
+        os.mkfifo(pipe)
+
+        result = self.recovery().recover()
+
+        self.assertEqual((result.recovered, result.deleted), (0, 0))
+        self.assertEqual((result.left, result.unknown_cameras), (2, []))
+        self.assertTrue(os.path.islink(link))
+
+        for folder in ("", "front", "10/front"):
+            self.assertTrue(os.path.exists(os.path.join(outside, folder, "00.00.mp4")))
+
+    def test_other_names_are_ignored(self):
+        paths = [
+            "notes.mp4",
+            "2020-01-01/00.00.mp4",
+            "2020-01-01/24/front/00.00.mp4",
+            "2020-01-01/10/front/60.00.mp4",
+            "2020-01-01/10/front/00.00.mp4.part",
+            "2020-01-01/10/front/deep/00.00.mp4",
+            "backup/10/front/00.00.mp4",
+            "2020-02-31/10/front/00.00.mp4",
+            "2020-01-01/10/_replay_front/00.00.mp4",
+        ]
+
+        for path in paths:
+            path = os.path.join(self.record_dir, path)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "wb").close()
+            os.utime(path, (0, 0))
+
+        result = self.recovery().recover()
+
+        self.assertEqual((result.recovered, result.deleted), (0, 0))
+        self.assertTrue(result.finished)
+        for path in paths:
+            self.assertTrue(os.path.exists(os.path.join(self.record_dir, path)))
+
+    def test_archive_of_another_installation(self):
+        paths = [
+            self.add_file(self.now - 3 * DAY),
+            self.add_file(self.now - 3 * DAY, "warehouse"),
+            self.add_file(self.now - 3 * DAY + 5, "warehouse@sub", content=b""),
+            self.add_file(self.now - 3 * DAY + 5, content=b""),
+        ]
+
+        with self.assertLogs(recover.logger, "WARNING"):
+            result = self.recovery().recover()
+
+        self.assertEqual(result.unknown_cameras, ["warehouse"])
+        self.assertEqual(self.listed(), set())
+        self.assertTrue(all(map(os.path.exists, paths)))
+        self.raise_notice.assert_called_once_with(
+            "recordings_unknown_cameras", params={"cameras": "warehouse"}
+        )
+        self.resolve_notice.assert_not_called()
+
+        # the owner adds the camera
+        result = self.recovery("front", "warehouse").recover()
+        self.assertEqual((result.recovered, result.deleted), (2, 2))
+        self.resolve_notice.assert_called_once_with("recordings_unknown_cameras")
+
+    def test_removed_camera_with_rows_is_known(self):
+        self.add_row(self.now - 3 * DAY, "old")
+        path = self.add_file(self.now - 2 * DAY, "old")
+        # an empty folder says nothing about the archive
+        os.makedirs(os.path.dirname(self.path_of(self.now - DAY, "stranger")))
+
+        self.assertEqual(self.recovery().recover().unknown_cameras, [])
+        self.assertIn(path, self.listed())
+
+    def test_missing_folder_and_safe_mode(self):
+        os.rmdir(self.record_dir)
+        self.assertFalse(self.recovery().recover().finished)
+
+        recovery = self.recovery()
+        recovery.config_holder.config.safe_mode = True
+        recovery.recover = MagicMock()
+        with patch.object(recover, "FIRST_DELAY", 0):
+            recovery.run()
+        recovery.recover.assert_not_called()
+
+    def test_thread_waits_survives_errors_and_stops(self):
+        recovery = self.recovery()
+        called = threading.Event()
+
+        def fail():
+            called.set()
+            raise RuntimeError
+
+        recovery.recover = fail
+
+        with patch.object(recover, "FIRST_DELAY", 0.2):
+            recovery.start()
+            self.assertFalse(called.is_set())
+            with self.assertLogs(recover.logger, "ERROR"):
+                self.assertTrue(called.wait(5))
+                recovery.join(0.5)
+
+            self.assertTrue(recovery.is_alive())
+            self.stop_event.set()
+            recovery.join(5)
+
+        self.assertFalse(recovery.is_alive())
+
+
+class TestRetention(RecoveryTestCase):
+    def remaining(self, record: dict) -> set[str]:
+        config = make_config(("front",), {"enabled": True, **record})
+        RecordingCleanup(config, MagicMock()).expire_recordings()
+        return self.listed()
+
+    def test_recovered_recordings_use_the_longest_period(self):
+        ages = {age: self.add_file(self.now - age * DAY) for age in (2, 12, 20)}
+        sub = self.add_file(self.now - 12 * DAY, "front@sub")
+        self.recovery().recover()
+
+        remaining = self.remaining(
+            {
+                "alerts": {"retain": {"days": 15}},
+                "detections": {"retain": {"days": 5}},
+                "sub": {"alerts": {"days": 8}, "detections": {"days": 3}},
+            }
+        )
+
+        self.assertEqual(remaining, {ages[2], ages[12]})
+        self.assertFalse(os.path.exists(ages[20]))
+        self.assertFalse(os.path.exists(sub))
+
+    def test_known_recordings_expire_as_before(self):
+        self.add_row(self.now - 2 * DAY)
+        self.add_row(self.now - 3 * DAY, motion=5)
+
+        self.assertEqual(self.remaining({"alerts": {"retain": {"days": 15}}}), set())
+
+
+if __name__ == "__main__":
+    unittest.main()
