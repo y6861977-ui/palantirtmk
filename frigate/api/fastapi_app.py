@@ -13,6 +13,13 @@ from slowapi.middleware import SlowAPIMiddleware
 from starlette_context import middleware, plugins
 from starlette_context.plugins import Plugin
 
+from frigate.action_log import ActionLog, ActionLogUnavailable
+from frigate.action_log.api import (
+    action_log_dependency,
+    action_log_middleware_hook,
+    flush_failed_logins,
+    setup_action_log,
+)
 from frigate.api import (
     analytics,
     auth,
@@ -82,6 +89,7 @@ def create_fastapi_app(
     enforce_default_admin: bool = True,
     config_holder: ConfigHolder | None = None,
     notice_registry: NoticeRegistry | None = None,
+    action_log: ActionLog | ActionLogUnavailable | None = None,
 ):
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -92,15 +100,30 @@ def create_fastapi_app(
             )
         )
         yield
+        await flush_failed_logins(app, everything=True)
 
     logger.info("Starting FastAPI app")
+    admin_check = require_admin_by_default()
+
+    async def check_rights(request: Request) -> None:
+        if enforce_default_admin:
+            await admin_check(request)
+        await auth.check_route_rights(request)
+
     app = FastAPI(
         debug=False,
         lifespan=lifespan,
         swagger_ui_parameters={"apisSorter": "alpha", "operationsSorter": "alpha"},
-        dependencies=[Depends(require_admin_by_default())]
-        if enforce_default_admin
-        else [],
+        dependencies=(
+            [Depends(action_log_dependency), Depends(admin_check)]
+            if enforce_default_admin
+            else [Depends(action_log_dependency)]
+        ),
+    )
+    setup_action_log(
+        app,
+        action_log if action_log is not None else ActionLogUnavailable(),
+        check_rights,
     )
 
     # update the request_address with the x-forwarded-for header from nginx
@@ -125,7 +148,18 @@ def create_fastapi_app(
         if database.is_closed():
             database.connect()
 
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception:
+            # a handler that raised still gets its finish entry with result
+            # error before the exception travels on
+            try:
+                await action_log_middleware_hook(request, 500)
+            except Exception:  # noqa: BLE001
+                logger.exception("Action log hook failed on the exception path")
+            raise
+
+        await action_log_middleware_hook(request, response.status_code)
 
         # After request https://stackoverflow.com/a/75487519
         if not database.is_closed():
