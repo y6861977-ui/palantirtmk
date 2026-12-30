@@ -49,6 +49,17 @@ def resolve_notice(kind: str, scope: str | None = None) -> None:
     _send({"action": "resolve", "kind": kind, "scope": scope})
 
 
+def report_ignored_settings(names: list[str]) -> None:
+    """Tell the administrator which settings in the file are not followed."""
+    if not names:
+        resolve_notice("settings_ignored")
+        return
+    shown = ", ".join(names[:5])
+    if len(names) > 5:
+        shown += f" (+{len(names) - 5})"
+    raise_notice("settings_ignored", params={"settings": shown})
+
+
 def resolve_kind(kind: str) -> None:
     """Delete every notice of a kind. Never raises."""
     _send({"action": "resolve_kind", "kind": kind})

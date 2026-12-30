@@ -121,6 +121,14 @@ _KINDS = (
         "system",
         reportable=False,
     ),
+    # settings in the file that the program does not follow
+    NoticeKind(
+        "settings_ignored",
+        NoticeSeverity.error,
+        "system",
+        counts_repeats=False,
+        reportable=False,
+    ),
     # one row per release, so muting it lasts until the next release
     NoticeKind(
         "update_available",
