@@ -1682,7 +1682,7 @@ def restart():
     description="""Start an asynchronous media sync job to find and (optionally) remove orphaned media files.
     Returns 202 with job details when queued, or 409 if a job is already running.""",
 )
-def sync_media(body: MediaSyncBody = Body(...)):
+def sync_media(request: Request, body: MediaSyncBody = Body(...)):
     """Start async media sync job - remove orphaned files.
 
     Syncs specified media types: event snapshots, event thumbnails, review thumbnails,
