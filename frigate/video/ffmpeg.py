@@ -718,9 +718,16 @@ class CameraWatchdog(threading.Thread):
     def stop_all_ffmpeg(self):
         """Stop all ffmpeg processes (detection and others)."""
         logger.debug(f"Stopping all ffmpeg processes for {self.config.name}")
+        # all get the signal first, so that no one waits for another to end
+        for p in self.ffmpeg_other_processes:
+            if p["process"] is not None:
+                p["process"].terminate()
+
         capture_reading = False
         if self.capture_thread is not None and self.capture_thread.is_alive():
-            self.capture_thread.join(timeout=5)
+            # it waits for a frame that a stalled stream may never send, and at a
+            # stop every second counts
+            self.capture_thread.join(timeout=1 if self.stop_event.is_set() else 5)
             if self.capture_thread.is_alive():
                 capture_reading = True
                 self.logger.warning(
@@ -741,7 +748,7 @@ class CameraWatchdog(threading.Thread):
             self.ffmpeg_detect_process = None
         for p in self.ffmpeg_other_processes[:]:
             if p["process"] is not None:
-                stop_ffmpeg(p["process"], self.logger)
+                stop_ffmpeg(p["process"], self.logger, signalled=True)
             p["logpipe"].close()
         self.ffmpeg_other_processes.clear()
 

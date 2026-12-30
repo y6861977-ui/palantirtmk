@@ -3073,6 +3073,79 @@ paths:
         - frigateAdminAuth: []
       x-required-role: admin
       description: '**Access:** Admin role required.'
+  /config/last_good:
+    get:
+      tags:
+        - App
+      summary: Config Last Good
+      description: |-
+        **Access:** Admin role required.
+
+        The last config Frigate worked with, for repairing a damaged one.
+
+        Kept after every successful start and every change made in Frigate. With
+        `previous=true` it is the version before config.yml was last changed from
+        outside. The content holds camera passwords.
+      operationId: config_last_good_config_last_good_get
+      parameters:
+        - name: previous
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+            title: Previous
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /config/last_good/restore:
+    post:
+      tags:
+        - App
+      summary: Config Restore Last Good
+      description: |-
+        **Access:** Admin role required.
+
+        Replace config.yml with a kept copy. A restart applies it.
+
+        The replaced file is kept next to it as config.yml.replaced-<time>, and
+        nothing is replaced when that copy cannot be written.
+      operationId: config_restore_last_good_config_last_good_restore_post
+      parameters:
+        - name: previous
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+            title: Previous
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
   /config/save:
     post:
       tags:

@@ -310,6 +310,9 @@ EXPOSE 8555/tcp 8555/udp
 ENV S6_LOGGING_SCRIPT="T 1 n0 s10000000 T"
 # Do not fail on long-running download scripts
 ENV S6_CMD_WAIT_FOR_SERVICES_MAXTIME=0
+# All services have ended before this wait. The default of 3 seconds would only
+# use up the 10 seconds that Docker gives a container to stop
+ENV S6_KILL_GRACETIME=500
 # Allow running with a read-only root filesystem: s6 copies its scan dir into
 # /run and executes service scripts from there, so /run must allow exec
 ENV S6_READ_ONLY_ROOT=1
