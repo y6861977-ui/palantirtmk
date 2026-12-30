@@ -6,6 +6,7 @@ import errno
 import logging
 import os
 import random
+import shutil
 import string
 import threading
 import time
@@ -168,6 +169,14 @@ class SegmentInfo:
         return not keep
 
 
+SYSTEM_DISK_RESERVE_FLOOR = 5 * 2**30
+
+
+def SYSTEM_DISK_RESERVE_BYTES(total_bytes: int) -> int:
+    """Headroom to keep on the system disk: 5 GB or 5%, whichever is larger."""
+    return max(SYSTEM_DISK_RESERVE_FLOOR, total_bytes // 20)
+
+
 class RecordingMaintainer(threading.Thread):
     # move_files replaces this per cycle: an asyncio primitive binds to the
     # first event loop that contends it, and every cycle runs in a new loop
@@ -251,6 +260,19 @@ class RecordingMaintainer(threading.Thread):
             return False
 
         return True
+
+    def _system_disk_below_reserve(self) -> bool:
+        """Whether the disk recordings would land on has less than the reserve.
+
+        When the answer cannot be measured, writing video there is paused: the
+        system disk holds the database and the settings, which must keep
+        working even while the archive disk is missing.
+        """
+        try:
+            usage = shutil.disk_usage(RECORD_DIR)
+        except OSError:
+            return True
+        return usage.free < SYSTEM_DISK_RESERVE_BYTES(usage.total)
 
     def _classify_recording_error(
         self, exc: BaseException | None, stderr: bytes | None
@@ -1113,6 +1135,20 @@ class RecordingMaintainer(threading.Thread):
         audio_duration: float | None = None,
     ) -> dict[str, Any] | None:
         path_time = segment_path_time(cache_path) or start_time
+
+        # the archive disk is gone and the reserve on the disk recordings now
+        # land on is reached: drop the segment instead of risking the system
+        # disk, which holds the database and the settings
+        if self._recording_device_changed() and self._system_disk_below_reserve():
+            logger.error(
+                f"{camera}: not writing segment {cache_path}: the recordings "
+                "disk is missing and the system disk reserve is reached"
+            )
+            self._set_recording_error(
+                camera, RecordingErrorReason.system_disk_reserve
+            )
+            self.drop_segment(cache_path)
+            return None
 
         # directory will be in utc due to path_time being in utc
         # sub segments get a tagged directory to avoid filename collisions

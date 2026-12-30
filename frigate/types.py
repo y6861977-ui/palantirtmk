@@ -32,6 +32,9 @@ class RecordingErrorReason(IntEnum):
     disk_read_only = 2
     disk_missing = 3
     other = 4
+    # the archive disk is gone and the system disk reserve is reached, so
+    # segments are dropped to keep the database and settings working
+    system_disk_reserve = 5
 
 
 class ModelStatusTypesEnum(str, Enum):

@@ -67,6 +67,7 @@
         "disk_full": "the disk is full",
         "disk_read_only": "the disk is read-only",
         "disk_missing": "the recordings disk is not the one mounted, so video is landing on the system disk",
+        "system_disk_reserve": "the recordings disk is missing and the system disk reserve is reached, so new video is not written; the database and settings keep working",
         "other": "a storage error"
       },
       "streamPrefix": "Stream {{index}}: {{message}}",
