@@ -872,9 +872,15 @@ export default function DraggableGridLayout({
             >
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <div
+                  <button
+                    type="button"
+                    aria-label={
+                      isEditMode
+                        ? t("editLayout.exitEdit")
+                        : t("editLayout.label")
+                    }
                     data-testid="toggle-edit-layout"
-                    className="cursor-pointer rounded-lg bg-secondary text-secondary-foreground opacity-60 transition-all duration-300 hover:bg-muted hover:opacity-100"
+                    className="cursor-pointer rounded-lg bg-secondary text-secondary-foreground opacity-80 transition-all duration-300 hover:bg-muted hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     onClick={() =>
                       setIsEditMode((prevIsEditMode) => !prevIsEditMode)
                     }
@@ -884,7 +890,7 @@ export default function DraggableGridLayout({
                     ) : (
                       <LuLayoutDashboard className="size-5 md:m-[6px]" />
                     )}
-                  </div>
+                  </button>
                 </TooltipTrigger>
                 <TooltipContent>
                   {isEditMode
@@ -897,14 +903,16 @@ export default function DraggableGridLayout({
                   {!fullscreen && isAdmin && (
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <div
-                          className="cursor-pointer rounded-lg bg-secondary text-secondary-foreground opacity-60 transition-all duration-300 hover:bg-muted hover:opacity-100"
+                        <button
+                          type="button"
+                          aria-label={t("editLayout.group.label")}
+                          className="cursor-pointer rounded-lg bg-secondary text-secondary-foreground opacity-80 transition-all duration-300 hover:bg-muted hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           onClick={() =>
                             setEditGroup((prevEditGroup) => !prevEditGroup)
                           }
                         >
                           <LuPencil className="size-5 md:m-[6px]" />
-                        </div>
+                        </button>
                       </TooltipTrigger>
                       <TooltipContent>
                         {isEditMode
@@ -915,8 +923,14 @@ export default function DraggableGridLayout({
                   )}
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <div
-                        className="cursor-pointer rounded-lg bg-secondary text-secondary-foreground opacity-60 transition-all duration-300 hover:bg-muted hover:opacity-100"
+                      <button
+                        type="button"
+                        aria-label={
+                          fullscreen
+                            ? t("button.exitFullscreen", { ns: "common" })
+                            : t("button.fullscreen", { ns: "common" })
+                        }
+                        className="cursor-pointer rounded-lg bg-secondary text-secondary-foreground opacity-80 transition-all duration-300 hover:bg-muted hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         onClick={toggleFullscreen}
                       >
                         {fullscreen ? (
@@ -924,7 +938,7 @@ export default function DraggableGridLayout({
                         ) : (
                           <FaExpand className="size-5 md:m-[6px]" />
                         )}
-                      </div>
+                      </button>
                     </TooltipTrigger>
                     <TooltipContent>
                       {fullscreen

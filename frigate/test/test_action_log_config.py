@@ -234,6 +234,20 @@ class TestDatabasePathRefusal(ConfigRouteTestCase):
             before,
         )
 
+    def test_every_setting_that_names_the_log_is_refused(self) -> None:
+        before = self.read()
+        ffmpeg = {"output_args": {"record": f"-f mp4 {LOG_PATH}"}}
+        self.assert_refused(self.set(data={"ffmpeg": ffmpeg}), before)
+        self.assert_refused(
+            self.set(data={"cameras": {"front_door": {"ffmpeg": ffmpeg}}}), before
+        )
+        self.assert_refused(
+            self.set(
+                data={"cameras": {"front_door": {"ffmpeg": ffmpeg}}}, skip_save=True
+            ),
+            before,
+        )
+
     def test_other_path_is_allowed(self) -> None:
         response = self.set(data={"database": {"path": "/config/custom.db"}})
         self.assertEqual(response.status_code, 200, response.text)

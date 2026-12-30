@@ -25,6 +25,7 @@ from pydantic import ValidationError
 
 from frigate.action_log.api import mark_denied, record_config_change
 from frigate.action_log.config_changes import database_path_refusal, parse_settings
+from frigate.action_log.guard import REFUSAL
 from frigate.api.auth import (
     _get_stream_owner_cameras,
     allow_any_authenticated,
@@ -746,14 +747,23 @@ def config_restore_last_good(request: Request, previous: bool = False) -> JSONRe
         )
 
     try:
-        FrigateConfig.parse_yaml(content)
+        config = FrigateConfig.parse_yaml(content)
     except Exception as e:
+        if REFUSAL in str(e):
+            mark_denied(request)
         return JSONResponse(
             content={
                 "success": False,
                 "message": f"The kept config is not valid: {describe_config_error(e)}",
             },
             status_code=400,
+        )
+
+    refusal = database_path_refusal(config.database.path)
+    if refusal is not None:
+        mark_denied(request)
+        return JSONResponse(
+            content={"success": False, "message": refusal}, status_code=400
         )
 
     try:
@@ -817,6 +827,8 @@ def config_save(
         config = FrigateConfig.parse_yaml(new_config)
 
     except ValidationError as e:
+        if REFUSAL in str(e):
+            mark_denied(request)
         error_message = []
 
         for error in e.errors():
@@ -1168,6 +1180,8 @@ def _config_set_in_memory(request: Request, body: AppConfigSetBody) -> JSONRespo
             for section_name, update in sections.items():
                 err = apply_section_update(camera_config, section_name, update)
                 if err is not None:
+                    if REFUSAL in err:
+                        mark_denied(request)
                     return JSONResponse(
                         content={"success": False, "message": err},
                         status_code=400,
@@ -1344,6 +1358,8 @@ def config_set(request: Request, body: AppConfigSetBody):
                 try:
                     config = FrigateConfig.parse(new_raw_config)
                 except ValidationError as e:
+                    if REFUSAL in str(e):
+                        mark_denied(request)
                     logger.error(
                         f"Config Validation Error:\n\n{str(traceback.format_exc())}"
                     )

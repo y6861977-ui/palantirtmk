@@ -102,6 +102,32 @@ _KINDS = (
         batch_repeats=True,
         keep_latest=100,
     ),
+    # the action log; what went wrong is on its own screen and in its entries
+    NoticeKind(
+        "action_log_not_writing",
+        NoticeSeverity.error,
+        "system",
+        counts_repeats=False,
+        reportable=False,
+    ),
+    NoticeKind(
+        "action_log_low_space",
+        NoticeSeverity.warning,
+        "system",
+        link="/system#storage",
+        counts_repeats=False,
+        reportable=False,
+    ),
+    NoticeKind("action_log_changed", NoticeSeverity.error, "system", reportable=False),
+    NoticeKind(
+        "action_log_entries_lost", NoticeSeverity.warning, "system", reportable=False
+    ),
+    NoticeKind(
+        "action_log_checkpoint_missing",
+        NoticeSeverity.warning,
+        "system",
+        reportable=False,
+    ),
     # one row per release, so muting it lasts until the next release
     NoticeKind(
         "update_available",

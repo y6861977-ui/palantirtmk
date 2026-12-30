@@ -58,6 +58,11 @@
         "object_processing_behind": "Tracked object processing could not keep up, so camera frames were dropped. Check CPU utilization, and whether CPU limits or pinning on the container or VM are leaving Frigate too little CPU",
         "failed_login_one": "Failed login attempt for {{user}}",
         "failed_login_other": "Failed login attempts for {{user}}",
+        "action_log_not_writing": "The action log cannot be written ({{cause}}). Cameras keep recording and can be watched, but exports, downloads, deletions, and settings are blocked until it works again",
+        "action_log_low_space": "The disk with the action log is full, and the log now uses its reserve. Free some space",
+        "action_log_changed": "The action log was changed or replaced outside the program, or its file was damaged. Open the action log for details",
+        "action_log_entries_lost": "{{count}} action log entries were lost while the log could not be written",
+        "action_log_checkpoint_missing": "The checkpoint of the action log is missing. This is normal after the recordings disk was replaced; otherwise someone may have removed it",
         "update_available": "Frigate {{version}} is available",
         "analytics_prompt": "Consider sharing anonymous usage statistics to help the developers improve Frigate",
         "models_missing": "$t(views/system:health.notices.functions.{{feature}}) is off: the model files {{files}} are missing and could not be downloaded. Connect this computer to the internet, or copy the files to {{folder}}. It then starts by itself",
@@ -360,7 +365,9 @@
     "detectIsSlow": "{{detect}} is slow ({{speed}} ms)",
     "detectIsVerySlow": "{{detect}} is very slow ({{speed}} ms)",
     "retentionUnmet": "Recordings are being deleted before their retention period ends to free space",
-    "debugReplayActive": "Debug replay session is active"
+    "debugReplayActive": "Debug replay session is active",
+    "statusMessages_one": "{{count}} status message",
+    "statusMessages_other": "{{count}} status messages"
   },
   "enrichments": {
     "title": "Enrichments",

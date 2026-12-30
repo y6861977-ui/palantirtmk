@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from ruamel.yaml import YAML
 
+from frigate.action_log.guard import is_action_log_file
 from frigate.const import (
     REGEX_CREDENTIAL_DICT_VALUE,
     REGEX_CREDENTIAL_QUERY_KEY,
@@ -651,6 +652,11 @@ def find_by_key(dictionary, target_key):
 
 def clear_and_unlink(file: Path, missing_ok: bool = True) -> None:
     """clear file then unlink to avoid space retained by file descriptors."""
+    # the path comes from the database, which can be another one than expected
+    if is_action_log_file(file):
+        logger.error("Refused to delete a file of the action log")
+        return
+
     if not missing_ok and not file.exists():
         raise FileNotFoundError()
 

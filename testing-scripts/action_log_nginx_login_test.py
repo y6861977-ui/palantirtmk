@@ -63,7 +63,7 @@ def serve_api(mode: str, folder: str) -> None:
     from playhouse.sqliteq import SqliteQueueDatabase
     from ruamel.yaml import YAML
 
-    from frigate.action_log import ActionLog
+    from frigate.action_log.service import ActionLogService
     from frigate.api.auth import hash_password
     from frigate.api.fastapi_app import create_fastapi_app
     from frigate.config import FrigateConfig
@@ -123,7 +123,9 @@ def serve_api(mode: str, folder: str) -> None:
         None,
         None,
         DebugReplayManager(),
-        action_log=ActionLog.open(os.path.join(folder, "action_log.db")),
+        action_log=ActionLogService(
+            os.path.join(folder, "action_log.db"), os.path.join(folder, "head")
+        ).begin(),
     )
     uvicorn.run(app, host="127.0.0.1", port=API_PORT, log_level="error")
 

@@ -25,6 +25,9 @@ from frigate.action_log.api import (
     setup_action_log,
 )
 from frigate.api import (
+    action_log as action_log_api,
+)
+from frigate.api import (
     analytics,
     auth,
     camera,
@@ -197,6 +200,7 @@ def create_fastapi_app(
 
     # Routes
     # Order of include_router matters: https://fastapi.tiangolo.com/tutorial/path-params/#order-matters
+    app.include_router(action_log_api.router)
     app.include_router(analytics.router)
     app.include_router(auth.router)
     app.include_router(camera.router)

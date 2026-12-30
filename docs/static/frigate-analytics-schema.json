@@ -1163,6 +1163,9 @@
         "detect_high_cpu",
         "recording_audio_dropout",
         "shm_too_low",
+        "config_broken",
+        "models_missing",
+        "models_damaged",
         "object_processing_behind",
         "failed_login"
       ],

@@ -245,5 +245,44 @@
       "description": "This camera group has no assigned or enabled cameras.",
       "buttonText": "Manage Groups"
     }
+  },
+  "layout": {
+    "grid": "Two cameras in a row",
+    "list": "One camera in a row"
+  },
+  "cameraStatus": {
+    "working": "Online",
+    "offline": "No connection",
+    "off": "Turned off",
+    "unknown": "No status data",
+    "stale": "Status out of date"
+  },
+  "summary": {
+    "title": "Cameras",
+    "all_one": "Camera online: {{count}}",
+    "all_other": "All cameras online: {{count}}",
+    "some_one": "{{count}} of {{total}} cameras online",
+    "some_other": "{{count}} of {{total}} cameras online",
+    "none": "No camera connection",
+    "quoted": "“{{name}}”",
+    "offline_one": "No connection: {{names}}",
+    "offline_other": "No connection: {{names}}",
+    "offlineMore_one": "and {{count}} more",
+    "offlineMore_other": "and {{count}} more",
+    "addCamera": "Add camera",
+    "help": {
+      "button": "What to check",
+      "title": "No camera connection",
+      "power": "Check that the camera has power: its light is on and the power supply is plugged in.",
+      "cable": "Check the network cable at the camera and at the switch or router.",
+      "restart": "Unplug the camera, wait 10 seconds and plug it in again. It takes a minute or two to come back.",
+      "admin": "If this does not help, open the system health page.",
+      "health": "System health",
+      "callAdmin": "If this does not help, contact your administrator."
+    },
+    "source": "Status of video capture on the server. Previews may update periodically or on activity.",
+    "statusInfo": "About camera status",
+    "allOff": "All cameras are turned off",
+    "group": "Online: {{online}} of {{total}}"
   }
 }

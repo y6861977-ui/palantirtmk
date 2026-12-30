@@ -127,7 +127,7 @@ test.describe("Error boundaries - chrome failure @high", () => {
     ],
   });
 
-  test("a thrown status bar leaves the sidebar usable", async ({
+  test("a thrown status bar leaves the top bar usable", async ({
     frigateApp,
   }) => {
     test.skip(frigateApp.isMobile, "The status bar is desktop chrome");
@@ -138,9 +138,9 @@ test.describe("Error boundaries - chrome failure @high", () => {
     await expect(strip).toHaveCount(1);
     await expect(strip.getByRole("button", { name: "Reload" })).toBeVisible();
 
-    // Each chrome component owns a boundary, so the sidebar outlives the
+    // Each chrome component owns a boundary, so the top bar outlives the
     // status bar and the user can still navigate out.
-    await expect(frigateApp.page.locator("aside")).toBeVisible();
+    await expect(frigateApp.page.getByTestId("topbar")).toBeVisible();
     await expect(
       frigateApp.page.locator('a[href="/review"]').first(),
     ).toBeVisible();

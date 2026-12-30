@@ -221,7 +221,8 @@ def validate_ffmpeg_args(args: str) -> tuple[bool, str]:
     output URL. This structurally prevents arbitrary file read/write, network
     exfiltration/SSRF, and resource-exhaustion via the export endpoint.
 
-    Admin users skip this validation entirely since they are trusted.
+    It applies to admin users too: ffmpeg runs as the same user as Frigate and
+    could overwrite the action log (design section 4).
     """
     if not args or not args.strip():
         return True, ""

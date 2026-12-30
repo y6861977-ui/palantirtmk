@@ -315,7 +315,7 @@ def _log_download(
             groups.cancel(key)
 
     if not groups.begin(key, entry=entry, file=grouped_file):
-        if log.available:
+        if log.writable:
             return None
         # without a working log not even a known group may go on
         groups.end(key)
