@@ -41,6 +41,7 @@ from frigate.const import (
 )
 from frigate.models import User
 from frigate.output.ws_auth import ws_has_camera_access
+from frigate.stream_control import StreamRegistry, identity_from_environ
 from frigate.util.builtin import scope_stats_for_non_admin
 from frigate.util.origin import origin_allowed
 
@@ -498,6 +499,10 @@ class OriginCheckedWebSocketApplication(WebSocketWSGIApplication):  # type: igno
 
 
 class WebSocket(WebSocket_):  # type: ignore[misc]
+    # set by the process that serves these sockets; without a registry the
+    # sockets only do their usual work
+    stream_registry: StreamRegistry | None = None
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._send_queue: queue.Queue[tuple[Any, bool] | None] = queue.Queue(
@@ -505,9 +510,20 @@ class WebSocket(WebSocket_):  # type: ignore[misc]
         )
         self._writer: threading.Thread | None = None
         self._aborted = False
+        self._stream_unregister: Callable[[], None] | None = None
 
     def opened(self) -> None:
         """Set a send timeout on the socket and start this client's writer thread."""
+
+        username, session = identity_from_environ(self.environ)
+        registry = type(self).stream_registry
+        if registry is not None:
+            self._stream_unregister = registry.register(
+                "websocket",
+                username,
+                session,
+                self._close_ended_session,
+            )
 
         # ws4py writes close and pong frames on the shared manager thread, so a
         # stalled client must not block sendall forever. SO_SNDTIMEO leaves recv
@@ -563,8 +579,18 @@ class WebSocket(WebSocket_):  # type: ignore[misc]
             except OSError:
                 pass
 
+    def _close_ended_session(self) -> None:
+        """Close the socket because the session or user ended elsewhere."""
+        try:
+            self.close(4000, "session ended")
+        except Exception:
+            self._abort()
+
     def closed(self, code: int, reason: str | None = None) -> None:
         """Signal the writer thread to exit."""
+        if self._stream_unregister is not None:
+            self._stream_unregister()
+            self._stream_unregister = None
         try:
             self._send_queue.put_nowait(None)
         except queue.Full:
