@@ -15,14 +15,27 @@ from multiprocessing.managers import SyncManager
 from queue import Empty, Queue
 from typing import Any, TypeVar, cast
 
-from frigate.util.builtin import clean_camera_user_pass
+from frigate.util.builtin import clean_camera_user_pass, clean_log_secrets
 
 # lets a decorator keep the signature of the function it wraps
 _F = TypeVar("_F", bound=Callable[..., Any])
 
+
+class SecretMaskingFormatter(logging.Formatter):
+    """Mask camera credentials in every record, tracebacks included.
+
+    All processes log through LOG_HANDLER, so this also covers messages of
+    third-party libraries, which put whole request URLs in their errors.
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        """Format the record and mask credentials in the result."""
+        return clean_log_secrets(super().format(record))
+
+
 LOG_HANDLER = logging.StreamHandler()
 LOG_HANDLER.setFormatter(
-    logging.Formatter(
+    SecretMaskingFormatter(
         "[%(asctime)s] %(name)-30s %(levelname)-8s: %(message)s",
         "%Y-%m-%d %H:%M:%S",
     )

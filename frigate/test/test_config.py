@@ -26,6 +26,20 @@ class TestConfig(unittest.TestCase):
 
         self.assertFalse(frigate_config.telemetry.analytics)
 
+    def test_removed_installation_section_is_ignored(self):
+        """A config written for the removed owner role must still start."""
+        config = deepcopy(self.minimal)
+        config["installation"] = {"ordinary_pc": True}
+
+        with self.assertLogs("frigate.config.config", level="WARNING") as logs:
+            frigate_config = FrigateConfig(**config)
+
+        self.assertFalse(hasattr(frigate_config, "installation"))
+        self.assertTrue(
+            any("installation" in message for message in logs.output),
+            "ignoring the leftover section must be logged",
+        )
+
     def setUp(self):
         self.minimal = {
             "mqtt": {"host": "mqtt"},

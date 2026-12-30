@@ -1,0 +1,88 @@
+{
+  "documentTitle": "Söhbet - Frigate",
+  "title": "Frigate söhbeti",
+  "subtitle": "Kameralary dolandyrmak we maglumat almak üçin emeli aň kömekçisi",
+  "placeholder": "Islän zadyňyzy soraň…",
+  "error": "Näsazlyk ýüze çykdy. Gaýtadan synanyşyň.",
+  "processing": "Işlenýär…",
+  "toolsUsed": "Ulanyldy: {{tools}}",
+  "showTools": "Gurallary görkezmek ({{count}})",
+  "hideTools": "Gurallary gizlemek",
+  "call": "Çagyryş",
+  "result": "Netije",
+  "arguments": "Argumentler:",
+  "response": "Jogap:",
+  "attachment_chip_label": "{{label}}, kamera: {{camera}}",
+  "attachment_chip_remove": "Goşundyny aýyrmak",
+  "open_in_explore": "Gözlegde açmak",
+  "attach_event_aria": "Wakany goşmak: {{eventId}}",
+  "attachment_picker_paste_label": "Ýa-da wakanyň ID-sini goýuň",
+  "attachment_picker_attach": "Goşmak",
+  "attachment_picker_placeholder": "Waka goşuň",
+  "quick_reply_find_similar": "Meňzeş wakalary tapmak",
+  "quick_reply_tell_me_more": "Bu barada giňişleýin aýdyp ber",
+  "quick_reply_when_else": "Ýene haçan göründi?",
+  "quick_reply_find_similar_text": "Muňa meňzeş wakalary tap.",
+  "quick_reply_tell_me_more_text": "Bu barada giňişleýin aýdyp ber.",
+  "quick_reply_when_else_text": "Bu ýene haçan göründi?",
+  "anchor": "Çeşme",
+  "similarity_score": "Meňzeşlik",
+  "no_similar_objects_found": "Meňzeş obýekt tapylmady.",
+  "semantic_search_required": "Meňzeş obýektleri tapmak üçin many boýunça gözleg açyk bolmaly.",
+  "send": "Ibermek",
+  "suggested_requests": "Şulary sorap görüň:",
+  "starting_requests": {
+    "show_recent_events": "Soňky wakalary görkez",
+    "show_camera_status": "Kameralaryň ýagdaýyny görkez",
+    "recap": "Men ýok wagtym näme boldy?",
+    "watch_camera": "Kamera göz-gulak bol"
+  },
+  "starting_requests_prompts": {
+    "show_recent_events": "Soňky bir sagadyň wakalaryny görkez",
+    "show_camera_status": "Kameralarymyň häzirki ýagdaýy nähili?",
+    "recap": "Men ýok wagtym näme boldy?",
+    "watch_camera": "Girelgä göz-gulak bol, biri gelse, habar ber"
+  },
+  "new_chat": "Täze söhbet",
+  "settings": {
+    "title": "Söhbetiň sazlamalary",
+    "show_stats": {
+      "title": "Görkezijileri görkezmek",
+      "desc": "Jogaplaryň döreýiş tizligini we kontekstiň göwrümini görkezmek.",
+      "while_generating": "Jogap döreýän wagty",
+      "always": "Hemişe"
+    },
+    "auto_scroll": {
+      "title": "Özi aşak süýşmek",
+      "desc": "Täze habarlar gelende aşak süýşmek."
+    },
+    "always_allow": {
+      "title": "Hemişe rugsat berlen hereketler",
+      "desc": "Kömekçiniň soraman edip bilýän hereketleri.",
+      "none": "Ýok",
+      "reset": "Başa gaýtarmak"
+    }
+  },
+  "stats": {
+    "context": "{{tokens}} token",
+    "tokens_per_second": "{{rate}} t/s"
+  },
+  "reasoning": {
+    "active": "Pikirlenýär…",
+    "show": "Pikirlenişini görkezmek",
+    "hide": "Pikirlenişini gizlemek"
+  },
+  "thinking": {
+    "toggle": "Pikirlenmegi açmak ýa-da öçürmek"
+  },
+  "approval": {
+    "title": "{{tool}}: rugsat berýärsiňizmi?",
+    "desc": "Bu hereket Frigate-de bir zady üýtgedýär. Rugsat bermezden öň jikme-jikligini barlaň.",
+    "approve": "Rugsat bermek",
+    "always_allow": "Hemişe rugsat bermek",
+    "reject": "Ret etmek",
+    "approved": "Rugsat berildi",
+    "rejected": "Ret edildi",
+    "placeholder": "Dowam etmek üçin garaşýan herekete rugsat beriň ýa-da ony ret ediň"
+  }
+}

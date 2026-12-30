@@ -1,0 +1,40 @@
+{
+  "minimum": "Azyndan {{limit}} bolmaly",
+  "maximum": "Iň köp {{limit}} bolmaly",
+  "exclusiveMinimum": "Şu sandan uly bolmaly: {{limit}}",
+  "exclusiveMaximum": "Şu sandan kiçi bolmaly: {{limit}}",
+  "minLength": "Azyndan {{limit}} belgi bolmaly",
+  "maxLength": "Iň köp {{limit}} belgi bolmaly",
+  "minItems": "Azyndan {{limit}} element bolmaly",
+  "maxItems": "Iň köp {{limit}} element bolmaly",
+  "pattern": "Görnüşi nädogry",
+  "required": "Bu meýdany dolduryň",
+  "type": "Bahanyň görnüşi nädogry",
+  "enum": "Rugsat berlen bahalardan biri bolmaly",
+  "const": "Baha garaşylýan baha gabat gelmeýär",
+  "uniqueItems": "Elementler gaýtalanmaly däl",
+  "format": "Görnüşi nädogry",
+  "additionalProperties": "Näbelli parametre rugsat berilmeýär",
+  "oneOf": "Rugsat berlen shemalaryň diňe birine gabat gelmeli",
+  "anyOf": "Rugsat berlen shemalaryň azyndan birine gabat gelmeli",
+  "proxy": {
+    "header_map": {
+      "roleHeaderRequired": "Rol gabatlyklary sazlananda rol sözbaşysy (header) hökman gerek."
+    }
+  },
+  "ffmpeg": {
+    "inputs": {
+      "rolesUnique": "Her roly diňe bir giriş akymyna berip bolýar.",
+      "detectRequired": "Azyndan bir giriş akymyna «detect» roly berilmeli.",
+      "hwaccelDetectOnly": "Enjam tizleşdirmesiniň parametrlerini diňe «detect» roly berlen giriş akymynda görkezip bolýar."
+    }
+  },
+  "detect": {
+    "dimensionMustBeEven": "Jübüt san bolmaly."
+  },
+  "models": {
+    "defaultRequired": "Bir model «default» sahnasyny ulanmaly. Bolmasa, sahna saýlamadyk kameralar üçin model galmaýar.",
+    "sceneDuplicate": "Her model aýratyn sahna ulanmaly.",
+    "sameModel": "{{scene}} we {{other}} modelleri şol bir model faýlyny ulanýar. Bir modeli birnäçe sahnada işletmek anyklamagy aýry-aýry detektorlara bölýär, bu bolsa ähli enjamlary birikdirilen bir modelden haýal işleýär."
+  }
+}

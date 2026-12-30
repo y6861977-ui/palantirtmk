@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from frigate.app import FrigateApp
 from frigate.config import FrigateConfig
 from frigate.log import setup_logging
+from frigate.util.builtin import clean_log_secrets
 from frigate.util.config import find_config_file
 
 
@@ -94,8 +95,13 @@ def main() -> None:
             if current != full_config:
                 print(f"Line #  : {line_number}")
                 print(f"Key     : {' -> '.join(map(str, error_path))}")
-                print(f"Value   : {error.get('input', '-')}")
-            print(f"Message : {error.get('msg', error.get('type', 'Unknown'))}\n")
+                # the input can be a whole camera section, not just one value
+                value = clean_log_secrets(str(error.get("input", "-")))
+                if {"password", "api_key"} & set(map(str, error_path)):
+                    value = "*"
+                print(f"Value   : {value}")
+            message = error.get("msg", error.get("type", "Unknown"))
+            print(f"Message : {clean_log_secrets(message)}\n")
 
         print("*************************************************************")
         print("***    End Config Validation Errors                       ***")

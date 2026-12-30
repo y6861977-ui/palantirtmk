@@ -53,3 +53,11 @@ export const supportedLanguageKeys = [
   "cs",
   "hu",
 ];
+
+/**
+ * Languages that are ready to be checked but not offered to users: they are
+ * absent from the language menu and are never picked from the browser language.
+ * Open one with ?language=<key> in the address. To publish a language, move its
+ * key to supportedLanguageKeys.
+ */
+export const hiddenLanguageKeys = ["tk"];

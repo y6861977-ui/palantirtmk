@@ -3,19 +3,129 @@
     "cameras": "Статистика камер - Frigate",
     "storage": "Статистика хранилища - Frigate",
     "general": "Общая статистика - Frigate",
-    "enrichments": "Статистика обогащений - Frigate",
+    "enrichments": "Статистика умных функций - Frigate",
     "logs": {
       "frigate": "Логи Frigate - Frigate",
       "go2rtc": "Логи Go2RTC - Frigate",
       "nginx": "Логи Nginx - Frigate",
       "websocket": "Логи сообщений - Frigate"
-    }
+    },
+    "health": "Состояние - Frigate"
   },
   "title": "Система",
   "metrics": "Показатели системы",
+  "showAllTabs": "Показать все вкладки",
+  "showLessTabs": "Показать меньше",
+  "health": {
+    "title": "Состояние",
+    "notices": {
+      "title": "Замечания",
+      "empty": "Система работает нормально",
+      "acknowledge": "Принять к сведению",
+      "acknowledgeHint": "Скрыть, пока это не повторится",
+      "mute": "Больше не показывать",
+      "muteHint": "Никогда больше не показывать это замечание",
+      "unmute": "Снова показывать",
+      "showAgain": "Показать снова",
+      "openSettings": "Открыть настройки",
+      "openLink": "Открыть ссылку",
+      "noMatches": "Нет замечаний, подходящих под фильтр",
+      "hiddenTitle": "Скрытые",
+      "noneHidden": "Скрытых замечаний нет",
+      "showAll": "Показать все снова",
+      "showAllTitle": "Показать все скрытые замечания?",
+      "showAllDesc": "Все скрытые замечания вернутся в список «Замечания», включая проверки конфигурации и потоков.",
+      "occurred_one": "Последний раз: {{lastTime}} · {{count}} раз с {{time}}",
+      "occurred_few": "Последний раз: {{lastTime}} · {{count}} раза с {{time}}",
+      "occurred_many": "Последний раз: {{lastTime}} · {{count}} раз с {{time}}",
+      "occurred_other": "Последний раз: {{lastTime}} · {{count}} раза с {{time}}",
+      "acknowledgedAt": "Принято к сведению {{time}}",
+      "mutedAt": "Скрыто {{time}}",
+      "filter": {
+        "showHidden": "Показать скрытые",
+        "severity": "Важность",
+        "error": "Ошибка",
+        "warning": "Предупреждение",
+        "info": "Информация"
+      },
+      "kinds": {
+        "detector_stuck": "Детектор {{detector}} перестал отвечать и был перезапущен",
+        "model_download_failed": "Не удалось загрузить {{file}} для {{model}}: {{error}}",
+        "skipped_detections": "Обнаружение не успевало и больше минуты пропускало {{pct}}% кадров",
+        "ffmpeg_high_cpu": "FFmpeg сильно загружает процессор (в среднем {{cpu}}%)",
+        "detect_high_cpu": "Обнаружение сильно загружает процессор (в среднем {{cpu}}%)",
+        "recording_audio_dropout": "В записях есть видео, но почти нет звука, поэтому воспроизведение в «Истории» может зависать. Проверьте звук камеры или преобразование звука в go2rtc либо записывайте без звука с предустановкой «Запись (универсальная, без звука)»",
+        "shm_too_low": "Размер /dev/shm ({{total}} МБ) нужно увеличить хотя бы до {{min}} МБ",
+        "object_processing_behind": "Обработка отслеживаемых объектов не успевала, поэтому часть кадров потеряна. Проверьте загрузку процессора и не мало ли процессорного времени выделено Frigate в настройках контейнера или виртуальной машины",
+        "failed_login_one": "Не удался вход пользователя {{user}}",
+        "failed_login_few": "Неудачные попытки входа пользователя {{user}}",
+        "failed_login_many": "Неудачные попытки входа пользователя {{user}}",
+        "failed_login_other": "Неудачные попытки входа пользователя {{user}}",
+        "update_available": "Доступна новая версия Frigate: {{version}}",
+        "analytics_prompt": "Можно включить отправку анонимной статистики, чтобы помочь разработчикам улучшать Frigate"
+      },
+      "streamPrefix": "Поток {{index}}: {{message}}",
+      "streamPrefixRestream": "Поток {{index}} (через go2rtc): {{message}}",
+      "streamProbeFailed": "Не удалось проверить поток {{index}}: {{error}}",
+      "cameraProbeFailed": "Не удалось проверить потоки: {{error}}"
+    },
+    "hardware": {
+      "title": "Оборудование",
+      "objectDetection": "Обнаружение объектов",
+      "hardwareAcceleration": "Аппаратное ускорение",
+      "enrichments": {
+        "title": "Умные функции",
+        "semantic_search": "Семантический поиск",
+        "face_recognition": "Распознавание лиц",
+        "lpr": "Распознавание номерных знаков",
+        "audio_transcription": "Расшифровка аудио"
+      },
+      "cameraConnections": "Соединение с камерами",
+      "allCamerasExcellent": "У всех камер отличное соединение.",
+      "fps": "{{camera}} / {{expected}} кадр/с",
+      "nothingConfigured": "Ничего не настроено",
+      "allCameras": "Все камеры",
+      "probeUnavailable": "Не удалось определить оборудование",
+      "justStarted": "Frigate только что запущен",
+      "deviceNotFound": "В системе не найдено: {{devices}}",
+      "detectorNotRunning": "Процесс детектора не работает",
+      "inferenceVerySlow": "Обнаружение работает очень медленно ({{speed}} мс)",
+      "inferenceSlow": "Обнаружение работает медленно ({{speed}} мс)",
+      "inferenceMs": "{{speed}} мс",
+      "customArgs": "Свои аргументы ffmpeg",
+      "customArgsNotVerified": "Свои аргументы ffmpeg, не проверено",
+      "hwaccelNotConfigured": "Аппаратное декодирование не используется, хотя доступно {{family}}. Выберите его в настройках ffmpeg",
+      "hwaccelHardwareMissing": "Выбрано {{family}}, но при проверке такое оборудование не найдено",
+      "unrecognizedDevice": "Указано неизвестное устройство, не проверено",
+      "decoderUsage": "декодер {{usage}}",
+      "remoteProvider": "Внешний сервис",
+      "acceleratorMissing": "Выбрано {{device}}, но подходящий ускоритель не найден",
+      "modelNotRunYet": "Модель ещё не запускалась, устройство проверяется после первого запуска",
+      "fellBackToCpu": "Выбрано {{device}}, но работает на процессоре",
+      "cpuDespiteAccelerator": "Работает на процессоре, хотя есть ускоритель",
+      "probed": "Проверено",
+      "probing": "Проверка…",
+      "recheck": "Проверить оборудование снова",
+      "cameraStreams": "Потоки камер",
+      "streamsNotChecked": "Ещё не проверено",
+      "streamsChecking": "Проверено {{done}} из {{total}}",
+      "streamsClean": "Проблем с потоками нет",
+      "checked": "Проверено",
+      "runAgain": "Проверить снова",
+      "runStreamChecks": "Проверить потоки",
+      "streamsChecked_one": "Проверена {{count}} камера",
+      "streamsChecked_few": "Проверены {{count}} камеры",
+      "streamsChecked_many": "Проверено {{count}} камер",
+      "streamsChecked_other": "Проверено {{count}} камеры",
+      "streamsFlagged_one": "{{count}} с проблемами, см. «Замечания»",
+      "streamsFlagged_few": "{{count}} с проблемами, см. «Замечания»",
+      "streamsFlagged_many": "{{count}} с проблемами, см. «Замечания»",
+      "streamsFlagged_other": "{{count}} с проблемами, см. «Замечания»"
+    }
+  },
   "logs": {
     "download": {
-      "label": "Загрузить логи"
+      "label": "Скачать логи"
     },
     "copy": {
       "label": "Копировать в буфер",
@@ -53,11 +163,15 @@
         "all_cameras": "Все камеры",
         "cameras_count_one": "{{count}} камера",
         "cameras_count_other": "{{count}} камеры",
-        "reviews": "Проверки"
+        "cameras_count_few": "{{count}} камеры",
+        "cameras_count_many": "{{count}} камер",
+        "reviews": "Обзор"
       },
       "empty": "Сообщения ещё не были получены",
       "count_one": "{{count}} сообщение",
       "count_other": "{{count}} сообщения",
+      "count_few": "{{count}} сообщения",
+      "count_many": "{{count}} сообщений",
       "expanded": {
         "payload": "Содержимое"
       }
@@ -67,11 +181,11 @@
     "title": "Общие",
     "detector": {
       "title": "Детекторы",
-      "inferenceSpeed": "Скорость вывода детектора",
+      "inferenceSpeed": "Скорость работы детектора",
       "cpuUsage": "Использование CPU детектором",
       "memoryUsage": "Использование памяти детектором",
       "temperature": "Температура детектора",
-      "cpuUsageInformation": "CPU используется при подготовке входных и выходных данных к/от моделей обнаружения. Это значение не измеряет использование вывода, даже если использовать GPU или ускоритель."
+      "cpuUsageInformation": "Загрузка CPU при подготовке данных для моделей обнаружения и обработке их результатов. Нагрузка от самого обнаружения сюда не входит, даже если используется GPU или ускоритель."
     },
     "hardwareInfo": {
       "title": "Информация об оборудовании",
@@ -140,6 +254,10 @@
       "unused": {
         "title": "Не используется",
         "tips": "Это значение может неточно отражать свободное место, доступное Frigate, если на вашем диске есть другие файлы помимо записей Frigate. Frigate не отслеживает использование хранилища за пределами своих записей."
+      },
+      "subStream": {
+        "information": "Место, занятое записями дополнительного потока",
+        "tips": "Для камер, которые записывают дополнительный поток, место показано отдельно: «Оригинал» и «Низкое» качество, как при просмотре записей. Записи низкого качества остаются на диске до конца срока хранения, поэтому разбивка может быть видна и после отключения записи дополнительного потока."
       }
     },
     "shm": {
@@ -180,17 +298,21 @@
         "gap": "Интервал ключевых кадров (мин / сред / макс):",
         "segmentLength": "Длина сегмента записи:",
         "ok": "Ключевые кадры примерно каждые {{seconds}} с, этого достаточно для записи и воспроизведения.",
+        "warningFixed": "Ключевые кадры идут равномерно, но редко (примерно раз в {{seconds}} с). Запись работает, но прямой эфир и перемотка начинаются медленнее. Настройте на камере интервал ключевых кадров (I-frame) равным частоте кадров.",
+        "warningVariable": "Ключевые кадры идут неравномерно (от {{minSeconds}} с до {{maxSeconds}} с). Обычно это значит, что на камере включён «умный» кодек (H.264+/H.265+). Так делать не рекомендуется.",
+        "errorFixed": "Ключевые кадры идут примерно раз в {{seconds}} с, это больше длины сегмента записи ({{segmentTime}} с). В части сегментов нет ключевого кадра, и они не воспроизведутся. Уменьшите на камере интервал ключевых кадров (I-frame) до частоты кадров.",
+        "errorVariable": "Промежутки между ключевыми кадрами доходят до {{seconds}} с, это больше длины сегмента записи ({{segmentTime}} с). В части сегментов не будет ключевого кадра, и они не воспроизведутся. Отключите на камере «умный» кодек (с «+») или уменьшите интервал ключевых кадров.",
         "unknown": "Не удалось определить интервал ключевых кадров.",
         "recordDisabled": "Запись для этой камеры отключена."
       }
     },
-    "framesAndDetections": "Кадры/детекции",
+    "framesAndDetections": "Кадры/обнаружения",
     "label": {
       "ffmpeg": "FFmpeg",
       "camera": "камера",
       "capture": "захват",
       "skipped": "пропущено",
-      "detect": "детекция",
+      "detect": "обнаружение",
       "cameraDetectionsPerSecond": "{{camName}} обнаружений в секунду",
       "cameraSkippedDetectionsPerSecond": "{{camName}} пропущенных обнаружений в секунду",
       "cameraFramesPerSecond": "{{camName}} кадров в секунду",
@@ -227,24 +349,31 @@
   },
   "lastRefreshed": "Обновлено: ",
   "stats": {
-    "healthy": "Система в порядке",
-    "reindexingEmbeddings": "Переиндексация эмбеддингов (выполнено {{processed}} %)",
-    "cameraIsOffline": "{{camera}} не в сети",
-    "detectIsVerySlow": "{{detect}} идёт очень медленно ({{speed}} мс)",
-    "detectIsSlow": "{{detect}} идёт медленно ({{speed}} мс)",
-    "debugReplayActive": "Активна сессия отладочного повтора",
-    "systemNotices_one": "{{count}} системное уведомление",
-    "systemNotices_few": "{{count}} системных уведомления",
-    "systemNotices_many": "{{count}} системных уведомлений",
-    "systemNotices_other": "Системные уведомления: {{count}}",
     "statusMessages_one": "{{count}} сообщение о состоянии",
     "statusMessages_few": "{{count}} сообщения о состоянии",
     "statusMessages_many": "{{count}} сообщений о состоянии",
-    "statusMessages_other": "Сообщения о состоянии: {{count}}"
+    "statusMessages_other": "Сообщения о состоянии: {{count}}",
+    "cameraSkippedDetections": "{{camera}}: обнаружение пропускает {{pct}}% кадров",
+    "healthy": "Система в порядке",
+    "systemNotices_one": "{{count}} системное замечание",
+    "systemNotices_few": "{{count}} системных замечания",
+    "systemNotices_many": "{{count}} системных замечаний",
+    "systemNotices_other": "{{count}} системных замечания",
+    "moreMessages_one": "+{{count}}",
+    "moreMessages_few": "+{{count}}",
+    "moreMessages_many": "+{{count}}",
+    "moreMessages_other": "+{{count}}",
+    "reindexingEmbeddings": "Переиндексация эмбеддингов (выполнено {{processed}} %)",
+    "reindexEmbeddingsFailed": "Не удалось переиндексировать эмбеддинги, проверьте логи",
+    "cameraIsOffline": "{{camera}} не в сети",
+    "detectIsVerySlow": "{{detect}} работает очень медленно ({{speed}} мс)",
+    "retentionUnmet": "Чтобы освободить место, записи удаляются раньше срока хранения",
+    "detectIsSlow": "{{detect}} работает медленно ({{speed}} мс)",
+    "debugReplayActive": "Активна сессия отладочного повтора"
   },
   "enrichments": {
-    "title": "Обогащение данных",
-    "infPerSecond": "Выводов в секунду",
+    "title": "Умные функции",
+    "infPerSecond": "Обработок в секунду",
     "embeddings": {
       "image_embedding_speed": "Скорость векторизации изображений",
       "plate_recognition_speed": "Скорость распознавания номеров",
@@ -257,14 +386,14 @@
       "face_recognition": "Распознавание лиц",
       "plate_recognition": "Распознавание номеров",
       "image_embedding": "Векторизация изображений",
-      "review_description": "Описание проверки",
-      "review_description_speed": "Скорость просмотра описания",
-      "review_description_events_per_second": "Описание проверки",
+      "review_description": "Описание обзора",
+      "review_description_speed": "Скорость описания обзора",
+      "review_description_events_per_second": "Описание обзора",
       "object_description": "Описание объекта",
       "object_description_speed": "Скорость описания объекта",
       "object_description_events_per_second": "Описание объекта",
-      "classification": "{{name}} Классификация",
-      "classification_speed": "{{name}}Классификация скорости",
+      "classification": "Классификация {{name}}",
+      "classification_speed": "Скорость классификации {{name}}",
       "classification_events_per_second": "{{name}} событий классификации в секунду"
     },
     "averageInf": "Среднее время обработки"

@@ -1,0 +1,214 @@
+{
+  "restart": {
+    "title": "Frigate-i täzeden işletmek isleýärsiňizmi?",
+    "description": "Frigate täzeden işleýänçä gysga wagt durar.",
+    "button": "Täzeden işletmek",
+    "restarting": {
+      "title": "Frigate täzeden işledilýär",
+      "content": "Bu sahypa {{countdown}} sekuntdan täzelener.",
+      "button": "Häzir täzelemek"
+    }
+  },
+  "explore": {
+    "plus": {
+      "submitToPlus": {
+        "label": "Frigate+ hyzmatyna ibermek",
+        "desc": "Size gerek däl ýerlerdäki obýektler ýalňyş anyklama däldir. Olary ýalňyş anyklama hökmünde iberseňiz, model bulaşar."
+      },
+      "review": {
+        "question": {
+          "label": "Frigate Plus üçin bu belligi tassyklaň",
+          "ask_a": "Bu obýekt şu bellige gabat gelýärmi: <code>{{label}}</code>?",
+          "ask_an": "Bu obýekt şu bellige gabat gelýärmi: <code>{{label}}</code>?",
+          "ask_full": "Bu obýekt şu bellige gabat gelýärmi: <code>{{untranslatedLabel}}</code> ({{translatedLabel}})?"
+        },
+        "state": {
+          "submitted": "Iberildi"
+        },
+        "toast": {
+          "error": "Frigate+ hyzmatyna iberip bolmady. Internet birikmäňizi barlap, gaýtadan synanyşyň."
+        }
+      }
+    },
+    "video": {
+      "viewInHistory": "Taryhda görmek"
+    }
+  },
+  "export": {
+    "time": {
+      "fromTimeline": "Wagt çyzygyndan saýlamak",
+      "lastHour_one": "Soňky 1 sagat",
+      "lastHour_other": "Soňky {{count}} sagat",
+      "custom": "Başga wagt",
+      "start": {
+        "title": "Başlanýan wagty",
+        "label": "Başlanýan wagtyny saýlaň"
+      },
+      "end": {
+        "title": "Gutarýan wagty",
+        "label": "Gutarýan wagtyny saýlaň"
+      }
+    },
+    "name": {
+      "placeholder": "Eksporta at goýuň"
+    },
+    "stream": {
+      "label": "Hil",
+      "auto": "Awtomatik",
+      "main": "Asyl hil",
+      "sub": "Pes hil",
+      "autoDesc": "Esasy akym ulanylýar. Esasy akym ýok ýerinde pes hilli goşmaça akym alynýar.",
+      "mainDesc": "Diňe asyl hilli esasy akym eksport edilýär. Esasy akym ýok wagtlary faýla düşmeýär.",
+      "subDesc": "Diňe pes hilli goşmaça akym eksport edilýär. Goşmaça akym ýok wagtlary faýla düşmeýär."
+    },
+    "case": {
+      "newCaseOption": "Täze bukja döretmek",
+      "newCaseNamePlaceholder": "Täze bukjanyň ady",
+      "newCaseDescriptionPlaceholder": "Bukjanyň beýany",
+      "label": "Bukja",
+      "placeholder": "Bukja saýlaň",
+      "nameRequired": "Bukjanyň adyny giriziň"
+    },
+    "select": "Saýlamak",
+    "export": "Eksport etmek",
+    "queueing": "Eksport nobata goýulýar…",
+    "selectOrExport": "Saýlamak ýa-da eksport etmek",
+    "tabs": {
+      "export": "Bir kamera",
+      "multiCamera": "Birnäçe kamera"
+    },
+    "multiCamera": {
+      "timeRange": "Wagt aralygy",
+      "selectFromTimeline": "Wagt çyzygyndan saýlamak",
+      "cameraSelection": "Kameralar",
+      "cameraSelectionHelp": "Şu wagt aralygynda obýekt anyklan kameralar öňünden saýlanan",
+      "searchOrSelectGroup": "Gözläň ýa-da kamera toparyny saýlaň…",
+      "selectAll": "Ähli kameralary saýlamak",
+      "clearSelection": "Saýlawy arassalamak",
+      "selectWithActivity": "Obýekt anyklan kameralar",
+      "selectGroup": "Topar saýlamak",
+      "noMatchingCameras": "Gözlegiňize gabat gelýän kamera ýok",
+      "selectedCount": "Saýlandy: {{selected}} / {{total}}",
+      "checkingActivity": "Kameralar barlanýar…",
+      "noCameras": "Elýeterli kamera ýok",
+      "noCamerasSelected": "Azyndan bir kamera saýlaň",
+      "detectionCount_one": "1 obýekt",
+      "detectionCount_other": "{{count}} obýekt",
+      "nameLabel": "Eksportyň ady",
+      "caseNameDefault": "Birnäçe kameradan eksport - {{date}}",
+      "namePlaceholder": "Bu eksportlar üçin umumy at (hökmany däl)",
+      "queueingButton": "Eksportlar nobata goýulýar…",
+      "exportButton_one": "1 kamerany eksport etmek",
+      "exportButton_other": "{{count}} kamerany eksport etmek"
+    },
+    "multi": {
+      "title_one": "1 wakany eksport etmek",
+      "title_other": "{{count}} wakany eksport etmek",
+      "description": "Saýlanan her waka aýratyn eksport edilýär. Eksportlaryň hemmesi bir bukja ýygnalýar.",
+      "descriptionNoCase": "Saýlanan her waka aýratyn eksport edilýär.",
+      "caseNamePlaceholder": "Wakalaryň eksporty - {{date}}",
+      "exportButton_one": "1 wakany eksport etmek",
+      "exportButton_other": "{{count}} wakany eksport etmek",
+      "exportingButton": "Eksport edilýär…",
+      "toast": {
+        "started_one": "1 eksport başlandy.",
+        "started_other": "{{count}} eksport başlandy.",
+        "partial": "Başlanan eksport: {{successful}} / {{total}}. Şowsuz: {{failedItems}}",
+        "failed": "Eksport başlanmady ({{total}}). Şowsuz: {{failedItems}}"
+      }
+    },
+    "toast": {
+      "success": "Eksport başlandy. Faýly eksport sahypasynda görüp bilersiňiz.",
+      "queued": "Eksport nobata goýuldy. Ýagdaýyny eksport sahypasynda görüp bilersiňiz.",
+      "view": "Görmek",
+      "batchSuccess_one": "1 eksport başlandy. Bukja açylýar.",
+      "batchSuccess_other": "{{count}} eksport başlandy. Bukja açylýar.",
+      "batchPartial": "Başlanan eksport: {{successful}} / {{total}}. Şowsuz kameralar: {{failedCameras}}",
+      "batchFailed": "Eksport başlanmady ({{total}}). Şowsuz kameralar: {{failedCameras}}",
+      "batchQueuedSuccess_one": "1 eksport nobata goýuldy.",
+      "batchQueuedSuccess_other": "{{count}} eksport nobata goýuldy.",
+      "batchQueuedPartial": "Nobata goýlan eksport: {{successful}} / {{total}}. Şowsuz kameralar: {{failedCameras}}",
+      "batchQueueFailed": "Eksport nobata goýulmady ({{total}}). Şowsuz kameralar: {{failedCameras}}",
+      "error": {
+        "failed": "Eksporty nobata goýup bolmady: {{error}}",
+        "endTimeMustAfterStartTime": "Gutarýan wagty başlanýan wagtyndan soň bolmaly",
+        "noValidTimeSelected": "Dogry wagt aralygy saýlanmady"
+      }
+    },
+    "fromTimeline": {
+      "saveExport": "Eksporty ýatda saklamak",
+      "queueingExport": "Eksport nobata goýulýar…",
+      "previewExport": "Eksporty öňünden görmek",
+      "useThisRange": "Şu aralygy ulanmak"
+    }
+  },
+  "streaming": {
+    "label": "Akym",
+    "restreaming": {
+      "disabled": "Bu kamera üçin gaýtadan ýaýlym (restream) açylmadyk.",
+      "desc": {
+        "title": "Bu kamerada göni ýaýlymyň goşmaça mümkinçilikleri we ses üçin go2rtc sazlaň."
+      }
+    },
+    "showStats": {
+      "label": "Akymyň maglumatlaryny görkezmek",
+      "desc": "Akymyň maglumatlaryny kameranyň şekiliniň üstünde görkezmek."
+    },
+    "debugView": "Barlag görnüşi"
+  },
+  "search": {
+    "saveSearch": {
+      "label": "Gözlegi ýatda saklamak",
+      "desc": "Ýatda saklanýan gözlege at goýuň.",
+      "placeholder": "Gözlegiň adyny giriziň",
+      "overwrite": "{{searchName}} eýýäm bar. Ýatda saklasaňyz, öňküsiniň ýerine geçer.",
+      "success": "Gözleg ({{searchName}}) ýatda saklandy.",
+      "button": {
+        "save": {
+          "label": "Bu gözlegi ýatda saklamak"
+        }
+      }
+    }
+  },
+  "recording": {
+    "shareTimestamp": {
+      "label": "Wagty paýlaşmak",
+      "title": "Wagty paýlaşmak",
+      "description": "Ýazgynyň häzirki ýerine ýa-da saýlan wagtyňyza salgy paýlaşyň. Bu salgy hemmelere açyk däl: ony diňe Frigate-e we şu kamera girmäge rugsady bar ulanyjylar açyp bilýär.",
+      "custom": "Başga wagt",
+      "button": "Salgyny paýlaşmak",
+      "shareTitle": "Frigate, wakanyň wagty: {{camera}}"
+    },
+    "confirmDelete": {
+      "title": "Pozmagy tassyklaň",
+      "desc": {
+        "selected": "Bu waka degişli ähli wideo ýazgylary pozmak isleýärsiňizmi?<br /><br />Bu soragyň indi çykmazlygy üçin pozanyňyzda <em>Shift</em> düwmesini basyp saklaň."
+      },
+      "toast": {
+        "success": "Saýlanan wakalaryň wideo ýazgylary pozuldy.",
+        "error": "Pozup bolmady: {{error}}"
+      }
+    },
+    "button": {
+      "export": "Eksport",
+      "markAsReviewed": "Görlen diýip bellemek",
+      "markAsUnreviewed": "Görülmedik diýip bellemek",
+      "deleteNow": "Häzir pozmak",
+      "generateDescription": "Beýan döretmek"
+    },
+    "genaiDescription": {
+      "toast": {
+        "success": "Bu waka üçin GenAI beýany soraldy.",
+        "error": "Beýany sorap bolmady: {{error}}"
+      }
+    }
+  },
+  "imagePicker": {
+    "selectImage": "Obýektiň kiçi suratyny saýlaň",
+    "unknownLabel": "Triggeriň ýatda saklanan suraty",
+    "search": {
+      "placeholder": "Bellik ýa-da goşmaça bellik boýunça gözläň…"
+    },
+    "noImages": "Bu kamera üçin kiçi surat tapylmady"
+  }
+}

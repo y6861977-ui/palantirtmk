@@ -1,0 +1,2107 @@
+{
+  "analyticsPreview": {
+    "show": "Hasabaty öňünden görmek",
+    "desc": "Paýlaşmak açyk wagty Frigate bu hasabaty günde bir gezek iberýär. Onda kamera atlary, zolaklar, bellikler we salgylar hiç haçan bolmaýar.",
+    "error": "Hasabaty taýýarlap bolmady"
+  },
+  "documentTitle": {
+    "default": "Sazlamalar - Frigate",
+    "authentication": "Giriş sazlamalary - Frigate",
+    "cameraManagement": "Kameralary dolandyrmak - Frigate",
+    "cameraReview": "Kamera wakalarynyň sazlamalary - Frigate",
+    "enrichments": "Akylly funksiýalaryň sazlamalary - Frigate",
+    "masksAndZones": "Maska we zolak redaktory - Frigate",
+    "motionTuner": "Hereket sazlaýjysy - Frigate",
+    "object": "Barlag - Frigate",
+    "general": "Interfeýs sazlamalary - Frigate",
+    "globalConfig": "Umumy konfigurasiýa - Frigate",
+    "cameraConfig": "Kamera konfigurasiýasy - Frigate",
+    "frigatePlus": "Frigate+ sazlamalary - Frigate",
+    "detectorsAndModel": "Detektorlar we model - Frigate",
+    "notifications": "Bildiriş sazlamalary - Frigate",
+    "maintenance": "Tehniki hyzmat - Frigate",
+    "profiles": "Profiller - Frigate"
+  },
+  "button": {
+    "overriddenGlobal": "Aýratyn sazlanan (umumydan)",
+    "overriddenGlobalTooltip": "Bu bölümde kameranyň öz sazlamalary umumy sazlamalaryň ýerine ulanylýar",
+    "overriddenGlobalHeading_one": "Bu kamerada umumy konfigurasiýadan {{count}} tapawut bar:",
+    "overriddenGlobalHeading_other": "Bu kamerada umumy konfigurasiýadan {{count}} tapawut bar:",
+    "overriddenGlobalNoDeltas": "Bu kameranyň öz sazlamalary bar, ýöne bahalary umumy konfigurasiýa bilen deň.",
+    "overriddenLive": "Aýratyn sazlanan (häzir)",
+    "overriddenLiveTooltip": "Bu kamera häzir konfigurasiýada ýatda saklanan bahadan tapawutly baha bilen işleýär (bu ýerde ýatda saklanan baha görkezilýär). Frigate işleýän wagty ony göni ýaýlym sahypasy, MQTT ýa-da işjeň profil üýtgedip biler.",
+    "overriddenLiveValue": "Häzirki baha: {{value}}",
+    "overriddenBaseConfig": "Aýratyn sazlanan (esasy konfigurasiýadan)",
+    "overriddenBaseConfigTooltip": "Bu bölümiň sazlamalaryny şu profil çalşyrýar: {{profile}}",
+    "overriddenBaseConfigHeading_one": "«{{profile}}» profilinde esasy konfigurasiýadan {{count}} tapawut bar:",
+    "overriddenBaseConfigHeading_other": "«{{profile}}» profilinde esasy konfigurasiýadan {{count}} tapawut bar:",
+    "overriddenBaseConfigNoDeltas": "Bu bölüm «{{profile}}» profilinde aýratyn sazlanan, ýöne bahalary esasy konfigurasiýa bilen deň.",
+    "overriddenInCameras": {
+      "label_one": "{{count}} kamerada aýratyn sazlanan",
+      "label_other": "{{count}} kamerada aýratyn sazlanan",
+      "tooltip_one": "{{count}} kamerada bu bölüm aýratyn sazlanan. Jikme-jik görmek üçin basyň.",
+      "tooltip_other": "{{count}} kamerada bu bölüm aýratyn sazlanan. Jikme-jik görmek üçin basyň.",
+      "heading_one": "Bu umumy bölümiň käbir sazlamalary {{count}} kamerada aýratyn bellenen.",
+      "heading_other": "Bu umumy bölümiň käbir sazlamalary {{count}} kamerada aýratyn bellenen.",
+      "othersField_one": "ýene {{count}}",
+      "othersField_other": "ýene {{count}}",
+      "profilePrefix": "«{{profile}}» profili: {{fields}}"
+    }
+  },
+  "menuDot": {
+    "overrideGlobal": "Bu bölüm umumy konfigurasiýadan tapawutlanýar",
+    "overrideProfile": "Bu bölümi şu profil çalşyrýar: {{profile}}",
+    "unsaved": "Bu bölümde ýatda saklanmadyk üýtgeşmeler bar"
+  },
+  "menu": {
+    "general": "Umumy",
+    "globalConfig": "Umumy konfigurasiýa",
+    "system": "Ulgam",
+    "integrations": "Birikdirmeler",
+    "cameras": "Kamera konfigurasiýasy",
+    "ui": "Interfeýs",
+    "uiSettings": "Interfeýs sazlamalary",
+    "profiles": "Profiller",
+    "globalDetect": "Obýekt anyklama",
+    "globalRecording": "Ýazgy",
+    "globalSnapshots": "Suratlar",
+    "globalFfmpeg": "FFmpeg",
+    "globalMotion": "Hereket anyklama",
+    "globalObjects": "Obýektler",
+    "globalReview": "Wakalar",
+    "globalAudioEvents": "Ses anyklama",
+    "globalLivePlayback": "Göni ýaýlymy oýnatmak",
+    "globalTimestampStyle": "Sene we wagtyň görnüşi",
+    "systemDatabase": "Maglumat binýady",
+    "systemTls": "TLS",
+    "systemAuthentication": "Giriş we parollar",
+    "systemNetworking": "Tor",
+    "systemProxy": "Proksi",
+    "systemUi": "Interfeýs",
+    "systemLogging": "Žurnal",
+    "systemEnvironmentVariables": "Gurşaw üýtgeýjileri",
+    "systemTelemetry": "Telemetriýa",
+    "systemBirdseye": "Birdseye",
+    "systemFfmpeg": "FFmpeg",
+    "systemDetectorsAndModel": "Anyklama modelleri",
+    "systemMqtt": "MQTT",
+    "systemGo2rtcStreams": "go2rtc akymlary",
+    "integrationSemanticSearch": "Many boýunça gözleg",
+    "integrationGenerativeAi": "Emeli aň",
+    "integrationFaceRecognition": "Ýüz tanamak",
+    "integrationLpr": "Ulag belgisini tanamak",
+    "integrationObjectClassification": "Obýekt klassifikasiýasy",
+    "integrationAudioTranscription": "Sesi tekste öwürmek",
+    "cameraDetect": "Obýekt anyklama",
+    "cameraFfmpeg": "Akymlar (FFmpeg)",
+    "cameraRecording": "Ýazgy",
+    "cameraSnapshots": "Suratlar",
+    "cameraMotion": "Hereket anyklama",
+    "cameraObjects": "Obýektler",
+    "cameraConfigReview": "Wakalar",
+    "cameraAudioEvents": "Ses anyklama",
+    "cameraAudioTranscription": "Sesi tekste öwürmek",
+    "cameraNotifications": "Bildirişler",
+    "cameraLivePlayback": "Göni ýaýlymy oýnatmak",
+    "cameraBirdseye": "Birdseye",
+    "cameraFaceRecognition": "Ýüz tanamak",
+    "cameraLpr": "Ulag belgisini tanamak",
+    "cameraMqttConfig": "MQTT",
+    "cameraOnvif": "ONVIF",
+    "cameraUi": "Kameranyň interfeýsi",
+    "cameraTimestampStyle": "Sene we wagtyň görnüşi",
+    "cameraMqtt": "Kameranyň MQTT-si",
+    "cameraManagement": "Kameralary dolandyrmak",
+    "cameraReview": "Wakalar",
+    "masksAndZones": "Maskalar / Zolaklar",
+    "motionTuner": "Hereket sazlaýjysy",
+    "enrichments": "Akylly funksiýalar",
+    "users": "Ulanyjylar",
+    "roles": "Rollar",
+    "notifications": "Bildirişler",
+    "triggers": "Triggerler",
+    "debug": "Barlag",
+    "frigateplus": "Frigate+",
+    "maintenance": "Tehniki hyzmat",
+    "mediaSync": "Faýllary deňlemek",
+    "regionGrid": "Anyklama setkasy"
+  },
+  "dialog": {
+    "unsavedChanges": {
+      "title": "Ýatda saklanmadyk üýtgeşmeler bar.",
+      "desc": "Dowam etmezden öň üýtgeşmeleri ýatda saklamak isleýärsiňizmi?"
+    }
+  },
+  "saveAllPreview": {
+    "title": "Ýatda saklanjak üýtgeşmeler",
+    "triggerLabel": "Garaşýan üýtgeşmeleri görmek",
+    "empty": "Garaşýan üýtgeşme ýok.",
+    "scope": {
+      "label": "Degişli ýeri",
+      "global": "Umumy",
+      "camera": "Kamera: {{cameraName}}"
+    },
+    "profile": {
+      "label": "Profil"
+    },
+    "field": {
+      "label": "Meýdan"
+    },
+    "value": {
+      "label": "Täze baha",
+      "reset": "Başdaky ýagdaý"
+    }
+  },
+  "cameraSetting": {
+    "camera": "Kamera",
+    "noCamera": "Kamera ýok"
+  },
+  "general": {
+    "title": "Interfeýs sazlamalary",
+    "liveDashboard": {
+      "title": "Göni ýaýlym sahypasy",
+      "automaticLiveView": {
+        "label": "Göni ýaýlymy awtomatik açmak",
+        "desc": "Hereket anyklananda kameranyň göni ýaýlymyny awtomatik açmak. Öçürilse, göni ýaýlym sahypasyndaky suratlar minutda diňe bir gezek täzelenýär."
+      },
+      "playAlertVideos": {
+        "label": "Duýduryş wideolaryny oýnatmak",
+        "desc": "Adatça göni ýaýlym sahypasynda soňky duýduryşlar gaýtalanýan gysga wideo bolup görkezilýär. Şu enjamda we şu brauzerde diňe surat görkezmek üçin öçüriň."
+      },
+      "displayCameraNames": {
+        "label": "Kamera adyny hemişe görkezmek",
+        "desc": "Birnäçe kameraly göni ýaýlym sahypasynda kameralaryň adyny hemişe görkezmek."
+      },
+      "naturalAspectLayout": {
+        "label": "Kameranyň öz ölçeglerini ulanmak",
+        "desc": "Kamera toparynyň sahypasynda her penjiräniň ölçegini kameranyň öz şekiliniň gatnaşygyna görä saýlamak. Öçürilse, penjireler adaty giň, keseligine ýa-da dikligine görnüşde bolýar.",
+        "descNote": "Bu sazlama açylanda ýa-da öçürilende ähli kamera toparlarynyň ýatda saklanan ýerleşişi arassalanýar. Ony täzeden düzmeli bolarsyňyz."
+      },
+      "liveFallbackTimeout": {
+        "label": "Haýal internet tertibine geçmek wagty",
+        "desc": "Kameranyň ýokary hilli göni ýaýlymy açylmasa, şunça sekuntdan soň haýal internet tertibine geçmek. Başdaky baha: 3."
+      }
+    },
+    "storedLayouts": {
+      "title": "Ýatda saklanan ýerleşişler",
+      "desc": "Kamera toparyndaky kameralaryň ýerini we ölçegini süýräp üýtgedip bolýar. Ýerleşiş şu brauzerde ýatda saklanýar.",
+      "clearAll": "Ähli ýerleşişleri arassalamak",
+      "clearConfirm": "Şu brauzerde ähli kamera toparlarynyň ýatda saklanan ýerleşişi arassalanar. Muny yzyna gaýtaryp bolmaýar."
+    },
+    "cameraGroupStreaming": {
+      "title": "Kamera toparynyň ýaýlym sazlamalary",
+      "desc": "Her kamera toparynyň ýaýlym sazlamalary şu brauzerde ýatda saklanýar.",
+      "clearAll": "Ähli ýaýlym sazlamalaryny arassalamak",
+      "clearConfirm": "Şu brauzerde ähli kamera toparlarynyň ýaýlym sazlamalary arassalanar. Muny yzyna gaýtaryp bolmaýar."
+    },
+    "backupRestore": {
+      "title": "Ätiýaçlyk nusga we dikeltmek",
+      "transfer": {
+        "label": "Enjamyň sazlama faýly",
+        "desc": "Kamera toparlarynyň ýerleşişi, ýaýlym we interfeýs sazlamalary brauzerde saklanýar. Ätiýaçlyk nusga almak ýa-da başga enjama geçirmek üçin olary faýla ýazyň.",
+        "export": "Sazlamalary faýla ýazmak",
+        "import": "Sazlamalary faýldan almak"
+      },
+      "importDialog": {
+        "title": "Sazlamalary faýldan almak",
+        "desc": "Bu faýldan nämäni almalydygyny saýlaň. Tamamlananda Frigate sahypany täzelär.",
+        "exportedFrom": "Ýazylan wagty: {{date}}, Frigate konfigurasiýasynyň wersiýasy: {{version}}",
+        "layouts_one": "Kamera toparlarynyň ýerleşişi ({{count}} topar)",
+        "layoutsPhone": "Telefonda kamera toparlarynyň ýerleşişi alynmaýar, telefon hemişe adaty setkany ulanýar.",
+        "layoutsModeOn": "Bu ýerleşişler kameranyň öz ölçeglerini ulanýar, şonuň üçin «Kameranyň öz ölçeglerini ulanmak» sazlamasy hem açylar.",
+        "layoutsModeOff": "Bu ýerleşişler adaty ölçegleri ulanýar, şonuň üçin «Kameranyň öz ölçeglerini ulanmak» sazlamasy hem öçüriler.",
+        "layouts_other": "Kamera toparlarynyň ýerleşişi ({{count}} topar)",
+        "streaming_one": "Ýaýlym sazlamalary ({{count}} kamera)",
+        "streaming_other": "Ýaýlym sazlamalary ({{count}} kamera)",
+        "preferences_one": "Interfeýs sazlamalary ({{count}} sazlama)",
+        "preferences_other": "Interfeýs sazlamalary ({{count}} sazlama)",
+        "unknownGroups_one": "Bu serwerde şu kamera topary ýok: {{groups}}. Sazlamalary ýatda saklanar, ýöne ulanylmaz.",
+        "unknownGroups_other": "Bu serwerde şu kamera toparlary ýok: {{groups}}. Sazlamalary ýatda saklanar, ýöne ulanylmaz.",
+        "unknownCameras_one": "Bu serwerde şu kamera ýok: {{cameras}}. Ýaýlym sazlamalary hasaba alynmaz.",
+        "unknownCameras_other": "Bu serwerde şu kameralar ýok: {{cameras}}. Ýaýlym sazlamalary hasaba alynmaz.",
+        "confirm": "Almak"
+      }
+    },
+    "recordingsViewer": {
+      "title": "Ýazgylary görmek",
+      "defaultPlaybackRate": {
+        "label": "Oýnatmagyň adaty tizligi",
+        "desc": "Ýazgylaryň adatça oýnalýan tizligi."
+      }
+    },
+    "calendar": {
+      "title": "Senenama",
+      "firstWeekday": {
+        "label": "Hepdäniň ilkinji güni",
+        "desc": "Wakalar senenamasynda hepdäniň haýsy günden başlanýandygy.",
+        "sunday": "Ýekşenbe",
+        "monday": "Duşenbe"
+      }
+    },
+    "toast": {
+      "success": {
+        "clearStoredLayout": "Ýatda saklanan ýerleşiş arassalandy: {{cameraName}}",
+        "clearStreamingSettings": "Ähli kamera toparlarynyň ýaýlym sazlamalary arassalandy.",
+        "exportUiSettings": "Sazlamalar faýla ýazyldy",
+        "importUiSettings": "Sazlamalar faýldan alyndy"
+      },
+      "error": {
+        "clearStoredLayoutFailed": "Ýerleşişi arassalap bolmady: {{errorMessage}}",
+        "clearStreamingSettingsFailed": "Ýaýlym sazlamalaryny arassalap bolmady: {{errorMessage}}",
+        "exportUiSettingsFailed": "Sazlamalary faýla ýazyp bolmady",
+        "importNothingToApply": "Sazlamalary alyp bolmady: faýlda sazlama ýok",
+        "importInvalidJson": "Sazlamalary alyp bolmady: faýl dogry JSON däl",
+        "importWrongType": "Sazlamalary alyp bolmady: bu Frigate-iň sazlama faýly däl",
+        "importUnsupportedVersion": "Sazlamalary alyp bolmady: bu faýl üçin Frigate-iň has täze wersiýasy gerek",
+        "importInvalidSchema": "Sazlamalary alyp bolmady: faýl zaýalanan",
+        "importUiSettingsFailed": "Sazlamalary faýldan alyp bolmady"
+      }
+    }
+  },
+  "enrichments": {
+    "title": "Akylly funksiýalaryň sazlamalary",
+    "unsavedChanges": "Akylly funksiýalaryň sazlamalarynda ýatda saklanmadyk üýtgeşmeler bar",
+    "birdClassification": {
+      "title": "Guşlary tanamak",
+      "desc": "Belli guşlary Tensorflow modeliniň kömegi bilen tanaýar. Guş tanalsa, onuň ady goşmaça bellik hökmünde goşulýar. Bu maglumat interfeýsde, süzgüçlerde we bildirişlerde görünýär."
+    },
+    "semanticSearch": {
+      "title": "Many boýunça gözleg",
+      "desc": "Many boýunça gözleg wakalardaky obýektleri surat, öz ýazan beýanyňyz ýa-da awtomatik döredilen beýan boýunça tapmaga mümkinçilik berýär.",
+      "reindexNow": {
+        "label": "Häzir täzeden indekslemek",
+        "desc": "Ähli obýektleriň embedding maglumatlary täzeden döredilýär. Bu iş arka planda gidýär, prosessory doly ýükläp biler we obýektleriň sanyna görä uzak dowam edip biler.",
+        "confirmTitle": "Täzeden indekslemegi tassyklaň",
+        "confirmDesc": "Ähli obýektleriň embedding maglumatlaryny täzeden indekslemek isleýärsiňizmi? Bu iş arka planda gidýär, ýöne prosessory doly ýükläp biler we uzak dowam edip biler. Ýagdaýyny «Gözleg» sahypasynda görüp bilersiňiz.",
+        "confirmButton": "Täzeden indekslemek",
+        "success": "Täzeden indekslemek başlandy.",
+        "alreadyInProgress": "Täzeden indekslemek eýýäm dowam edýär.",
+        "error": "Täzeden indekslemegi başlap bolmady: {{errorMessage}}"
+      },
+      "modelSize": {
+        "label": "Modeliň ölçegi",
+        "desc": "Many boýunça gözlegde ulanylýan modeliň ölçegi.",
+        "small": {
+          "title": "kiçi",
+          "desc": "<em>Kiçi</em> model az operatiw ýat ulanýar we prosessorda çalt işleýär, hilindäki tapawut örän az."
+        },
+        "large": {
+          "title": "uly",
+          "desc": "<em>Uly</em> model doly Jina modelidir we mümkin bolsa, wideokartada işleýär."
+        }
+      }
+    },
+    "faceRecognition": {
+      "title": "Ýüz tanamak",
+      "desc": "Adamlara at goýup bolýar: ýüzi tanalanda Frigate şol ady goşmaça bellik hökmünde goşýar. Bu maglumat interfeýsde, süzgüçlerde we bildirişlerde görünýär.",
+      "modelSize": {
+        "label": "Modeliň ölçegi",
+        "desc": "Ýüz tanamakda ulanylýan modeliň ölçegi.",
+        "small": {
+          "title": "kiçi",
+          "desc": "<em>Kiçi</em> model (FaceNet) prosessorlaryň köpüsinde gowy işleýär."
+        },
+        "large": {
+          "title": "uly",
+          "desc": "<em>Uly</em> model (ArcFace) mümkin bolsa, wideokartada işleýär."
+        }
+      }
+    },
+    "licensePlateRecognition": {
+      "title": "Ulag belgisini tanamak",
+      "desc": "Frigate ulaglaryň döwlet belgisini tanaýar we okalan belgini recognized_license_plate meýdanyna ýa-da belli ady goşmaça bellige (sub_label) ýazýar. Mysal üçin, howla girýän ýa-da köçeden geçýän awtoulaglaryň belgisini okamak üçin ulanylýar."
+    },
+    "restart_required": "Täzeden işletmek gerek (akylly funksiýalaryň sazlamalary üýtgedi)",
+    "toast": {
+      "success": "Akylly funksiýalaryň sazlamalary ýatda saklandy. Üýtgeşmeleriň güýje girmegi üçin Frigate-i täzeden işlediň.",
+      "error": "Konfigurasiýanyň üýtgeşmeleri ýatda saklanmady: {{errorMessage}}"
+    }
+  },
+  "cameraWizard": {
+    "title": "Kamera goşmak",
+    "description": "Täze kamera goşmak üçin aşakdaky ädimleri ýerine ýetiriň.",
+    "steps": {
+      "nameAndConnection": "Ady we birikdirme",
+      "probeOrSnapshot": "Barlag ýa-da surat",
+      "streamConfiguration": "Akymlaryň sazlamalary",
+      "validationAndTesting": "Barlag we synag"
+    },
+    "save": {
+      "success": "Täze kamera ýatda saklandy: {{cameraName}}.",
+      "failure": "Kamerany ýatda saklap bolmady: {{cameraName}}."
+    },
+    "testResultLabels": {
+      "resolution": "Şekiliň ölçegi",
+      "video": "Wideo",
+      "audio": "Ses",
+      "fps": "Kadr/s"
+    },
+    "commonErrors": {
+      "noUrl": "Akymyň dogry URL salgysyny giriziň",
+      "testFailed": "Akymyň barlagy başa barmady: {{error}}"
+    },
+    "step1": {
+      "description": "Kamera baradaky maglumaty giriziň, soň kamerany barlamagy ýa-da markasyny özüňiz saýlamagy saýlaň.",
+      "cameraName": "Kameranyň ady",
+      "cameraNamePlaceholder": "mysal üçin, front_door ýa-da Yzky howly",
+      "host": "Host/IP salgy",
+      "port": "Port",
+      "username": "Ulanyjy ady",
+      "usernamePlaceholder": "Hökmany däl",
+      "password": "Parol",
+      "passwordPlaceholder": "Hökmany däl",
+      "selectTransport": "Geçiriş protokolyny saýlaň",
+      "cameraBrand": "Kameranyň markasy",
+      "selectBrand": "URL nusgasy üçin kameranyň markasyny saýlaň",
+      "customUrl": "Akymyň öz URL salgysy",
+      "brandInformation": "Marka barada",
+      "brandUrlFormat": "RTSP salgysy şeýle görnüşdäki kameralar üçin: {{exampleUrl}}",
+      "customUrlPlaceholder": "rtsp://username:password@host:port/path",
+      "connectionSettings": "Birikdirme sazlamalary",
+      "detectionMethod": "Akymy tapmagyň usuly",
+      "onvifPort": "ONVIF porty",
+      "probeMode": "Kamerany barlamak",
+      "manualMode": "Özüm saýlamak",
+      "detectionMethodDescription": "Akymlaryň URL salgylaryny tapmak üçin kamerany ONVIF arkaly barlaň (goldaýan bolsa) ýa-da taýýar salgylary ulanmak üçin kameranyň markasyny saýlaň. Öz RTSP salgyňyzy girizmek üçin «Özüm saýlamak» usulyny, soň «Other» saýlaň.",
+      "onvifPortDescription": "ONVIF goldaýan kameralarda köplenç 80 ýa-da 8080.",
+      "useDigestAuth": "Digest barlagyny ulanmak",
+      "useDigestAuthDescription": "ONVIF üçin HTTP digest barlagyny ulanmak. Käbir kameralarda adaty administrator hasabynyň ýerine ONVIF üçin aýratyn ulanyjy ady we parol gerek bolýar.",
+      "errors": {
+        "brandOrCustomUrlRequired": "Kameranyň markasyny saýlap, host/IP giriziň ýa-da «Other» saýlap, öz URL salgyňyzy giriziň",
+        "nameRequired": "Kameranyň adyny giriziň",
+        "nameLength": "Kameranyň ady 64 belgiden uzyn bolmaly däl",
+        "invalidCharacters": "Kameranyň adynda rugsat berilmeýän belgi bar",
+        "nameExists": "Beýle atly kamera eýýäm bar",
+        "customUrlRtspRequired": "Salgy \"rtsp://\" ýa-da \"rtsps://\" bilen başlanmaly. RTSP däl akymlary konfigurasiýada özüňiz sazlamaly.",
+        "onvifPortInvalid": "ONVIF porty 1-den 65535-e çenli bitin san bolmaly"
+      }
+    },
+    "step2": {
+      "description": "Saýlan usulyňyza görä, elýeterli akymlary tapmak üçin kamerany barlaň ýa-da sazlamalary özüňiz giriziň.",
+      "testSuccess": "Birikme bar!",
+      "testFailed": "Birigip bolmady. Girizen maglumatyňyzy barlap, gaýtadan synanyşyň.",
+      "testFailedTitle": "Barlag başa barmady",
+      "streamDetails": "Akym barada",
+      "probing": "Kamera barlanýar…",
+      "retry": "Gaýtadan synanyşmak",
+      "testing": {
+        "probingMetadata": "Kamera barada maglumat alynýar…",
+        "fetchingSnapshot": "Kameradan surat alynýar…"
+      },
+      "probeFailed": "Kamerany barlap bolmady: {{error}}",
+      "probingDevice": "Enjam barlanýar…",
+      "probeSuccessful": "Barlag tamamlandy",
+      "probeError": "Barlag ýalňyşlygy",
+      "probeNoSuccess": "Barlag başa barmady",
+      "deviceInfo": "Enjam barada",
+      "manufacturer": "Öndüriji",
+      "model": "Model",
+      "firmware": "Içki programma (firmware)",
+      "profiles": "Profiller",
+      "ptzSupport": "PTZ goldawy",
+      "autotrackingSupport": "Awtomatik yzarlama goldawy",
+      "presets": "Taýýar ýagdaýlar",
+      "rtspCandidates": "Tapylan RTSP salgylary",
+      "rtspCandidatesDescription": "Kamera barlananda şu RTSP salgylary tapyldy. Akym barada maglumat görmek üçin birikmäni barlaň.",
+      "noRtspCandidates": "Kameradan RTSP salgysy tapylmady. Ulanyjy ady ýa-da parol nädogry bolup biler ýa-da kamera ONVIF goldamaýar. Yza gaýdyp, RTSP salgysyny özüňiz giriziň.",
+      "candidateStreamTitle": "Salgy {{number}}",
+      "useCandidate": "Ulanmak",
+      "uriCopy": "Göçürmek",
+      "uriCopied": "Salgy alyş-çalyş buferine göçürildi",
+      "testConnection": "Birikmäni barlamak",
+      "toggleUriView": "Doly salgyny görkezmek ýa-da gizlemek üçin basyň",
+      "connected": "Birikdi",
+      "notConnected": "Birikmedi",
+      "errors": {
+        "hostRequired": "Host/IP salgysyny giriziň"
+      }
+    },
+    "step3": {
+      "description": "Kameranyň mümkinçiliklerini we akymlaryň rollaryny sazlaň, goşmaça akym goşuň.",
+      "streamsTitle": "Kameranyň akymlary",
+      "addStream": "Akym goşmak",
+      "addAnotherStream": "Ýene bir akym goşmak",
+      "streamTitle": "Akym {{number}}",
+      "streamUrl": "Akymyň URL salgysy",
+      "streamUrlPlaceholder": "rtsp://username:password@host:port/path",
+      "selectStream": "Akym saýlaň",
+      "searchCandidates": "Salgy gözläň…",
+      "noStreamFound": "Akym tapylmady",
+      "url": "URL",
+      "resolution": "Şekiliň ölçegi",
+      "selectResolution": "Şekiliň ölçegini saýlaň",
+      "quality": "Hil",
+      "selectQuality": "Hili saýlaň",
+      "roles": "Rollar",
+      "roleLabels": {
+        "detect": "Obýekt anyklama",
+        "record": "Ýazgy",
+        "audio": "Ses"
+      },
+      "testStream": "Birikmäni barlamak",
+      "testSuccess": "Akym işleýär!",
+      "testFailed": "Akym işlemedi",
+      "testFailedTitle": "Barlag başa barmady",
+      "connected": "Birikdi",
+      "notConnected": "Birikmedi",
+      "featuresTitle": "Mümkinçilikler",
+      "go2rtc": "Kamera birikmeleriniň sanyny azaltmak",
+      "appleCompatibility": {
+        "title": "Apple enjamlarynda gowy oýnalmagy",
+        "description": "Ýazgylary Safari-de ýa-da iPhone, iPad, Mac enjamlarynda görýän bolsaňyz, açyň."
+      },
+      "detectRoleWarning": "Dowam etmek üçin azyndan bir akymyň «detect» roly bolmaly.",
+      "rolesPopover": {
+        "title": "Akymlaryň rollary",
+        "detect": "Obýekt anyklamak üçin esasy akym.",
+        "record": "Sazlamalara görä wideony ýazýar.",
+        "record_sub": "Internet haýal bolanda görmek we uzak saklamak üçin pes hilli ýazgy (köplenç kameranyň goşmaça akymy).",
+        "audio": "Ses anyklamak üçin akym."
+      },
+      "featuresPopover": {
+        "title": "Akymyň mümkinçilikleri",
+        "description": "Kamera birikmeleriniň sanyny azaltmak üçin go2rtc arkaly gaýtadan ýaýlym ulanyň."
+      },
+      "ptz": {
+        "title": "PTZ dolandyryşyny açmak",
+        "detectedNote": "ONVIF arkaly PTZ goldawy tapyldy. Kamera öwrülýän bolsa, bu sazlama ony interfeýsden öwürmäge we ýakynlaşdyrmaga mümkinçilik berýär.",
+        "connectionDetails": "ONVIF birikdirmesi",
+        "host": "ONVIF hosty",
+        "port": "ONVIF porty",
+        "username": "ONVIF ulanyjy ady",
+        "password": "ONVIF paroly",
+        "hostRequiredWarning": "PTZ dolandyryşy üçin ONVIF hostuny we portuny giriziň."
+      }
+    },
+    "step4": {
+      "description": "Täze kamerany ýatda saklamazdan öň soňky barlag. Her akymy birikdiriň.",
+      "validationTitle": "Akymlaryň barlagy",
+      "connectAllStreams": "Ähli akymlary birikdirmek",
+      "reconnectionSuccess": "Täzeden birikdi.",
+      "reconnectionPartial": "Käbir akymlar täzeden birikmedi.",
+      "streamUnavailable": "Akymyň şekili elýeterli däl",
+      "reload": "Täzelemek",
+      "connecting": "Birikdirilýär…",
+      "streamTitle": "Akym {{number}}",
+      "valid": "Dogry",
+      "failed": "Şowsuz",
+      "notTested": "Barlanmadyk",
+      "connectStream": "Birikdirmek",
+      "connectingStream": "Birikdirilýär",
+      "disconnectStream": "Aýyrmak",
+      "estimatedBandwidth": "Takmynan tizlik",
+      "roles": "Rollar",
+      "ffmpegModule": "Akymyň laýyklyk tertibi",
+      "ffmpegModuleDescription": "Birnäçe synanyşykdan soň akym açylmasa, muny açyň. Şonda Frigate go2rtc bilen ffmpeg modulyny ulanýar. Bu käbir kameralarda gowy işleýär.",
+      "none": "Ýok",
+      "error": "Ýalňyşlyk",
+      "streamValidated": "Akym {{number}} barlandy, işleýär",
+      "streamValidationFailed": "Akym {{number}} barlagdan geçmedi",
+      "saveAndApply": "Täze kamerany ýatda saklamak",
+      "saveError": "Konfigurasiýa nädogry. Sazlamalary barlaň.",
+      "issues": {
+        "title": "Akymlaryň barlagy",
+        "videoCodecGood": "Wideo kodegi: {{codec}}.",
+        "audioCodecGood": "Ses kodegi: {{codec}}.",
+        "resolutionHigh": "Şekiliň bu ölçegi ({{resolution}}) enjamy köpräk ýükläp biler.",
+        "resolutionLow": "Kiçi obýektleri ygtybarly anyklamak üçin şekiliň bu ölçegi ({{resolution}}) ýeterlik bolman biler.",
+        "resolutionUnknown": "Bu akymyň şekil ölçegini kesgitläp bolmady. Anyklama üçin ölçegi sazlamalarda ýa-da konfigurasiýada özüňiz görkeziň.",
+        "noAudioWarning": "Bu akymda ses tapylmady, ýazgylar sessiz bolar.",
+        "audioCodecRecordError": "Ýazgylarda ses bolmagy üçin AAC ses kodegi gerek.",
+        "audioCodecRequired": "Ses anyklamak üçin sesli akym gerek.",
+        "restreamingWarning": "Ýazgy akymy üçin kamera birikmelerini azaltmak prosessoryň ýüküni biraz artdyryp biler.",
+        "brands": {
+          "reolink-rtsp": "Reolink RTSP maslahat berilmeýär. Kameranyň sazlamalarynda HTTP-ni açyň we kamera goşmagy täzeden başlaň.",
+          "reolink-http": "Reolink HTTP akymlary üçin FFmpeg gowy işleýär. Bu akym üçin «Akymyň laýyklyk tertibi» sazlamasyny açyň."
+        },
+        "dahua": {
+          "substreamWarning": "Goşmaça akym 1 diňe pes ölçegde işleýär. Dahua / Amcrest / EmpireTech kameralarynyň köpüsinde kameranyň öz sazlamalarynda açylýan başga goşmaça akymlar bar. Olary barlap ulanmagy maslahat berýäris."
+        },
+        "hikvision": {
+          "substreamWarning": "Goşmaça akym 1 diňe pes ölçegde işleýär. Hikvision kameralarynyň köpüsinde kameranyň öz sazlamalarynda açylýan başga goşmaça akymlar bar. Olary barlap ulanmagy maslahat berýäris."
+        }
+      }
+    }
+  },
+  "cameraManagement": {
+    "title": "Kameralary dolandyrmak",
+    "description": "Kameralary goşuň, üýtgediň we pozuň, olary işlediň ýa-da öçüriň, profiller we kamera görnüşi üçin aýratyn sazlamalary belläň. Akymlary, anyklamagy, hereketi we beýleki sazlamalary «Kamera konfigurasiýasy» bölüminde sazlaň.",
+    "addCamera": "Kamera goşmak",
+    "deleteCamera": "Kamerany pozmak",
+    "deleteCameraDialog": {
+      "title": "Kamerany pozmak",
+      "description": "Kamera pozulsa, onuň ähli ýazgylary, obýektleri we sazlamalary hemişelik pozulýar. Bu kamera degişli go2rtc akymlaryny özüňiz pozmaly bolmagyňyz mümkin.",
+      "selectPlaceholder": "Kamera saýlaň…",
+      "confirmTitle": "Hakykatdan hem pozmalymy?",
+      "confirmWarning": "<strong>{{cameraName}}</strong> pozulandan soň, ony yzyna gaýtaryp bolmaýar.",
+      "deleteExports": "Bu kameranyň eksportlaryny hem pozmak",
+      "confirmButton": "Hemişelik pozmak",
+      "success": "Kamera pozuldy: {{cameraName}}",
+      "error": "Kamerany pozup bolmady: {{cameraName}}"
+    },
+    "editCamera": "Kamerany üýtgetmek:",
+    "selectCamera": "Kamera saýlaň",
+    "backToSettings": "Kamera sazlamalaryna dolanmak",
+    "streams": {
+      "title": "Kameranyň ýagdaýy we maglumatlary",
+      "label": "Kameranyň ýagdaýy",
+      "description": "Her kameranyň iş ýagdaýyny belläň.<br /><br /><strong>Açyk</strong>: kamera adatça işleýär.<br /><strong>Öçük</strong>: kamera wagtlaýyn durýar. Frigate täzeden işledilenden soň ýene açylýar.<br /><strong>Doly öçürilen</strong>: kamera doly durýar we bu konfigurasiýada ýatda saklanýar. Doly öçürilen kamerany gaýtadan açmak üçin täzeden işletmek gerek.<br /><br /><em>Bellik: doly öçürmek go2rtc gaýtadan ýaýlymlaryna täsir etmeýär.</em><br /><br />Kameralaryň göni ýaýlym sahypasyndaky we sanawlardaky tertibini üýtgetmek üçin tutawajyndan süýräň.",
+      "disabledSubheading": "Konfigurasiýada doly öçürilen",
+      "status": {
+        "on": "Açyk",
+        "off": "Öçük",
+        "disabled": "Doly öçürilen"
+      },
+      "enableSuccess": "Kamera açyldy: {{cameraName}}. Güýje girmegi üçin Frigate-i täzeden işlediň.",
+      "disableSuccess": "Kamera doly öçürildi we bu konfigurasiýada ýatda saklandy: {{cameraName}}.",
+      "reorderHandle": "Tertibini üýtgetmek üçin süýräň",
+      "saving": "Ýatda saklanýar…",
+      "saved": "Ýatda saklandy",
+      "details": {
+        "edit": "Kamera baradaky maglumaty üýtgetmek",
+        "title": "Kamera baradaky maglumaty üýtgetmek",
+        "description": "Kameranyň interfeýsde görünýän adyny, daşky salgysyny we haýsy sahypalarda görünjekdigini üýtgediň.",
+        "friendlyNameLabel": "Görünýän ady",
+        "friendlyNameHelp": "Kameranyň interfeýsde görünýän ady. Kameranyň ID-sini ulanmak üçin boş goýuň.",
+        "webuiUrlLabel": "Kameranyň web sahypasynyň salgysy",
+        "webuiUrlHelp": "Barlag görnüşinden kameranyň öz web sahypasyny açmak üçin salgy. Salgy gerek bolmasa, boş goýuň.",
+        "webuiUrlInvalid": "Dogry salgy giriziň (mysal üçin, https://example.com).",
+        "dashboardLabel": "Göni ýaýlym sahypasynda görkezmek",
+        "dashboardHelp": "Bu kamerany «Ähli kameralar» sahypasynda görkezmek. Beýleki ýerlerde, şol sanda kamera toparlarynda, kamera öňküsi ýaly elýeterli.",
+        "reviewLabel": "Wakalarda görkezmek",
+        "reviewHelp": "Bu kamerany «Wakalar» sahypasynda, şol sanda kamera süzgüjinde, hereketde we taryhda görkezmek."
+      }
+    },
+    "cameraConfig": {
+      "add": "Kamera goşmak",
+      "edit": "Kamerany üýtgetmek",
+      "description": "Kameranyň sazlamalaryny, şol sanda akymlaryny we rollaryny belläň.",
+      "name": "Kameranyň ady",
+      "nameRequired": "Kameranyň adyny giriziň",
+      "nameLength": "Kameranyň ady 64 belgiden gysga bolmaly.",
+      "namePlaceholder": "mysal üçin, front_door ýa-da Yzky howly",
+      "enabled": "Açyk",
+      "ffmpeg": {
+        "inputs": "Giriş akymlary",
+        "path": "Akymyň salgysy",
+        "pathRequired": "Akymyň salgysyny giriziň",
+        "pathPlaceholder": "rtsp://...",
+        "roles": "Rollar",
+        "rolesRequired": "Azyndan bir rol saýlaň",
+        "rolesUnique": "Her roly (audio, detect, record) diňe bir akyma berip bolýar",
+        "addInput": "Giriş akymyny goşmak",
+        "removeInput": "Giriş akymyny aýyrmak",
+        "inputsRequired": "Azyndan bir giriş akymy gerek"
+      },
+      "go2rtcStreams": "go2rtc akymlary",
+      "streamUrls": "Akymlaryň URL salgylary",
+      "addUrl": "URL goşmak",
+      "addGo2rtcStream": "go2rtc akymyny goşmak",
+      "toast": {
+        "success": "Kamera ýatda saklandy: {{cameraName}}"
+      }
+    },
+    "profiles": {
+      "title": "Profilde kameralaryň ýagdaýy",
+      "selectLabel": "Profil saýlaň",
+      "description": "Profil işjeňleşende haýsy kameralaryň açylýandygyny ýa-da öçýändigini belläň. «Üýtgetmezlik» saýlanan kameralar öňki ýagdaýynda galýar.",
+      "inherit": "Üýtgetmezlik",
+      "on": "Açyk",
+      "off": "Öçük"
+    },
+    "cameraType": {
+      "title": "Kameranyň görnüşi",
+      "label": "Kameranyň görnüşi",
+      "description": "Her kameranyň görnüşini belläň. Ulag belgisi üçin kameralar uzakdaky ulaglaryň belgisini okamak üçin güýçli optiki ýakynlaşdyrmasy bar ýörite kameralardyr. Kamera diňe ulag belgisine gönükdirilmedik bolsa, adaty görnüşi saýlaň.",
+      "normal": "Adaty",
+      "dedicatedLpr": "Ulag belgisi üçin",
+      "saveSuccess": "Kameranyň görnüşi üýtgedildi: {{cameraName}}. Üýtgeşmeleriň güýje girmegi üçin Frigate-i täzeden işlediň."
+    },
+    "clone": {
+      "sectionTitle": "Sazlamalary göçürmek",
+      "sectionDescription": "Bir kameranyň sazlamalaryny başga ýa-da täze kamera göçüriň.",
+      "button": "Sazlamalary göçürmek",
+      "title": "Kameranyň sazlamalaryny göçürmek",
+      "description": "Kameranyň sazlamalaryny bir ýa-da birnäçe kamera ýa-da täze kamera göçüriň. Ady, görünýän ady, web sahypasynyň salgysy we tertibi göçürilmeýär.",
+      "source": {
+        "label": "Asyl kamera",
+        "placeholder": "Asyl kamerany saýlaň",
+        "required": "Asyl kamerany saýlaň"
+      },
+      "target": {
+        "legend": "Nirä göçürmeli",
+        "newRadio": "Täze kamera",
+        "newNameLabel": "Kameranyň ady",
+        "newNamePlaceholder": "mysal üçin, back_door ýa-da Yzky gapy",
+        "newNameRequired": "Kameranyň adyny giriziň",
+        "newNameInvalid": "Kameranyň ady nädogry",
+        "newNameCollision": "Beýle atly kamera eýýäm bar",
+        "newStreamsForced": "Täze kamera üçin akymlar hemişe göçürilýär.",
+        "existingCamerasRadio": "Bar bolan kameralar",
+        "allCameras": "Ähli kameralar",
+        "existingPlaceholder": "Azyndan bir kamera saýlaň",
+        "existingDisabled": "Göçürer ýaly başga kamera ýok"
+      },
+      "categories": {
+        "legend": "Göçürilýän sazlamalar",
+        "description": "Asyl kameradan haýsy sazlamalary göçürmelidigini saýlaň.",
+        "selectAll": "Ählisini saýlamak",
+        "selectNone": "Saýlawy aýyrmak",
+        "resetDefaults": "Başdaky saýlaw",
+        "general": "Umumy",
+        "spatial": "Ýere bagly sazlamalar",
+        "streams": "Akymlar",
+        "spatialWarningTitle": "Şekil ölçegleri gabat gelmeýär",
+        "spatialWarning": "{{srcCamera}} kamerasynyň anyklama ölçegi ({{srcWidth}}×{{srcHeight}}) şu kameralaryňkydan tapawutlanýar: {{cameras}}. Zolaklar we maskalar olarda süýşüp biler. Şonuň üçin bu sazlamalar saýlanmadyk; şol durşuna göçürmek üçin saýlaň.",
+        "restartHint": "Täzeden işletmek gerek",
+        "items": {
+          "record": "Ýazgy",
+          "snapshots": "Suratlar",
+          "review": "Wakalar",
+          "motion": "Hereket anyklama",
+          "objects": "Obýektler",
+          "audio": "Ses anyklama",
+          "audio_transcription": "Sesi tekste öwürmek",
+          "notifications": "Bildirişler",
+          "birdseye": "Birdseye",
+          "mqtt": "MQTT",
+          "timestamp_style": "Sene we wagtyň görnüşi",
+          "onvif": "ONVIF",
+          "lpr": "Ulag belgisini tanamak",
+          "face_recognition": "Ýüz tanamak",
+          "semantic_search": "Many boýunça gözleg",
+          "genai": "Emeli aň",
+          "type": "Kameranyň görnüşi (adaty / ulag belgisi üçin)",
+          "profiles": "Profiller",
+          "detect": "Anyklama ölçegleri",
+          "zones": "Zolaklar",
+          "motion_mask": "Hereket maskalary",
+          "object_masks": "Obýekt maskalary",
+          "ffmpeg_live": "Akymlaryň salgylary we rollary"
+        }
+      },
+      "footer": {
+        "changeCount_one": "{{count}} üýtgeşme ulanylar",
+        "changeCount_other": "{{count}} üýtgeşme ulanylar",
+        "restartNeeded": "Käbir üýtgeşmeler üçin täzeden işletmek gerek bolar.",
+        "liveOnly": "Ähli üýtgeşmeler täzeden işletmezden güýje girer.",
+        "submit": "Göçürmek",
+        "submitting": "Göçürilýär…"
+      },
+      "toast": {
+        "success": "Sazlamalar göçürildi: {{cameraName}}",
+        "successWithRestart": "Sazlamalar göçürildi: {{cameraName}}. Üýtgeşmeleriň hemmesiniň güýje girmegi üçin Frigate-i täzeden işlediň.",
+        "successMulti_one": "Sazlamalar göçürildi: {{count}} kamera",
+        "successMulti_other": "Sazlamalar göçürildi: {{count}} kamera",
+        "successMultiWithRestart_one": "Sazlamalar göçürildi: {{count}} kamera. Üýtgeşmeleriň hemmesiniň güýje girmegi üçin Frigate-i täzeden işlediň.",
+        "successMultiWithRestart_other": "Sazlamalar göçürildi: {{count}} kamera. Üýtgeşmeleriň hemmesiniň güýje girmegi üçin Frigate-i täzeden işlediň.",
+        "partialFailure": "Ulanylan bölüm: {{successCount}}. «{{failedSection}}» bölüminde ýalňyşlyk: {{errorMessage}}",
+        "partialFailureMulti": "Göçürilen kamera: {{successCount}}. Göçürilmedik: {{failed}}: {{errorMessage}}",
+        "newCameraPartialFailure": "{{cameraName}} kamerasy döredildi, ýöne käbir sazlamalar göçürilmedi: {{errorMessage}}",
+        "sourceMissing": "Asyl kamera indi ýok",
+        "submitError": "Kameranyň sazlamalaryny göçürip bolmady: {{errorMessage}}"
+      }
+    }
+  },
+  "cameraReview": {
+    "title": "Kamera wakalarynyň sazlamalary",
+    "object_descriptions": {
+      "title": "Obýektleriň emeli aň beýany",
+      "desc": "Bu kamerada obýektleriň emeli aň beýanyny Frigate täzeden işledilýänçä wagtlaýyn açmak ýa-da öçürmek. Öçürilse, obýektler üçin beýan soralmaýar."
+    },
+    "review_descriptions": {
+      "title": "Wakalaryň emeli aň beýany",
+      "desc": "Bu kamerada wakalaryň emeli aň beýanyny Frigate täzeden işledilýänçä wagtlaýyn açmak ýa-da öçürmek. Öçürilse, wakalar üçin beýan soralmaýar."
+    },
+    "review": {
+      "title": "Wakalar",
+      "desc": "Bu kamerada duýduryşlary we anyklamalary Frigate täzeden işledilýänçä wagtlaýyn açmak ýa-da öçürmek. Öçürilse, täze waka döremeýär. ",
+      "alerts": "Duýduryşlar ",
+      "detections": "Anyklamalar "
+    },
+    "reviewClassification": {
+      "title": "Wakalaryň bölünişi",
+      "desc": "Frigate wakalary duýduryşlara we anyklamalara bölýär. Adatça ähli <em>person</em> we <em>car</em> obýektleri duýduryş hasaplanýar. Hökmany zolaklary belläp, bölünişi takyklaşdyryp bilersiňiz.",
+      "noDefinedZones": "Bu kamerada zolak bellenmedik.",
+      "objectAlertsTips": "{{cameraName}}: {{alertsLabels}} obýektleriniň hemmesi duýduryş bolup görkeziler.",
+      "zoneObjectAlertsTips": "{{cameraName}}: {{zone}} zolagynda anyklanan {{alertsLabels}} obýektleriniň hemmesi duýduryş bolup görkeziler.",
+      "objectDetectionsTips": "{{cameraName}}: beýleki {{detectionsLabels}} obýektleriniň hemmesi haýsy zolakda bolsa-da, anyklama bolup görkeziler.",
+      "zoneObjectDetectionsTips": {
+        "text": "{{cameraName}}: {{zone}} zolagyndaky beýleki {{detectionsLabels}} obýektleriniň hemmesi anyklama bolup görkeziler.",
+        "notSelectDetections": "{{cameraName}}: {{zone}} zolagynda anyklanan, duýduryş bolmadyk {{detectionsLabels}} obýektleriniň hemmesi haýsy zolakda bolsa-da, anyklama bolup görkeziler.",
+        "regardlessOfZoneObjectDetectionsTips": "{{cameraName}}: beýleki {{detectionsLabels}} obýektleriniň hemmesi haýsy zolakda bolsa-da, anyklama bolup görkeziler."
+      },
+      "unsavedChanges": "Wakalaryň bölünişinde ýatda saklanmadyk üýtgeşmeler bar: {{camera}}",
+      "selectAlertsZones": "Duýduryşlar üçin zolaklary saýlaň",
+      "selectDetectionsZones": "Anyklamalar üçin zolaklary saýlaň",
+      "limitDetections": "Anyklamalary belli zolaklar bilen çäklendirmek",
+      "toast": {
+        "success": "Wakalaryň bölünişi ýatda saklandy. Üýtgeşmeleriň güýje girmegi üçin Frigate-i täzeden işlediň."
+      }
+    }
+  },
+  "masksAndZones": {
+    "filter": {
+      "all": "Ähli maskalar we zolaklar"
+    },
+    "restart_required": "Täzeden işletmek gerek (maskalar ýa-da zolaklar üýtgedi)",
+    "disabledInConfig": "Konfigurasiýa faýlynda öçürilen",
+    "addDisabledProfile": "Ilki esasy konfigurasiýa goşuň, soň profilde üýtgediň",
+    "profileBase": "(esasy)",
+    "profileOverride": "(profilde üýtgedilen)",
+    "toast": {
+      "success": {
+        "copyCoordinates": "Koordinatalar göçürildi: {{polyName}}."
+      },
+      "error": {
+        "copyCoordinatesFailed": "Koordinatalary göçürip bolmady."
+      }
+    },
+    "motionMaskLabel": "Hereket maskasy {{number}}",
+    "objectMaskLabel": "Obýekt maskasy {{number}}",
+    "form": {
+      "id": {
+        "error": {
+          "mustNotBeEmpty": "ID boş bolmaly däl.",
+          "alreadyExists": "Bu kamerada beýle ID-li maska eýýäm bar."
+        }
+      },
+      "name": {
+        "error": {
+          "mustNotBeEmpty": "Ady boş bolmaly däl."
+        }
+      },
+      "zoneName": {
+        "error": {
+          "mustBeAtLeastTwoCharacters": "Zolagyň ady azyndan 2 belgiden ybarat bolmaly.",
+          "mustNotBeSameWithCamera": "Zolagyň ady kameranyň ady bilen deň bolmaly däl.",
+          "alreadyExists": "Bu kamerada beýle atly zolak eýýäm bar.",
+          "mustNotContainPeriod": "Zolagyň adynda nokat bolmaly däl.",
+          "hasIllegalCharacter": "Zolagyň adynda rugsat berilmeýän belgi bar.",
+          "mustHaveAtLeastOneLetter": "Zolagyň adynda azyndan bir harp bolmaly."
+        }
+      },
+      "distance": {
+        "error": {
+          "text": "Aralyk azyndan 0.1 bolmaly.",
+          "mustBeFilled": "Tizligi çaklamak üçin ähli aralyklary dolduryň."
+        }
+      },
+      "inertia": {
+        "error": {
+          "mustBeAboveZero": "Inersiýa 0-dan uly bolmaly."
+        }
+      },
+      "loiteringTime": {
+        "error": {
+          "mustBeGreaterOrEqualZero": "Zolakda bolmaly wagty 0 ýa-da ondan uly bolmaly."
+        }
+      },
+      "speed": {
+        "error": {
+          "mustBeGreaterOrEqualTo": "Tizlik çägi azyndan 0.1 bolmaly."
+        }
+      },
+      "polygonDrawing": {
+        "type": {
+          "zone": "zolak",
+          "motion_mask": "hereket maskasy",
+          "object_mask": "obýekt maskasy"
+        },
+        "removeLastPoint": "Soňky nokady aýyrmak",
+        "reset": {
+          "label": "Ähli nokatlary arassalamak"
+        },
+        "snapPoints": {
+          "true": "Nokatlary ýelmeşdirmek",
+          "false": "Nokatlary ýelmeşdirmezlik"
+        },
+        "delete": {
+          "title": "Pozmagy tassyklaň",
+          "desc": "Pozmak isleýärsiňizmi? <em>{{name}}</em> ({{type}})",
+          "success": "Pozuldy: {{name}}."
+        },
+        "revertOverride": {
+          "title": "Esasy konfigurasiýa dolanmak",
+          "desc": "<em>{{name}}</em> ({{type}}) üçin profildäki üýtgeşme aýrylyp, esasy konfigurasiýa dikeldiler."
+        },
+        "error": {
+          "mustBeFinished": "Ýatda saklamazdan öň çyzgyny tamamlaň."
+        }
+      }
+    },
+    "zones": {
+      "label": "Zolaklar",
+      "documentTitle": "Zolagy üýtgetmek - Frigate",
+      "desc": {
+        "title": "Zolaklar kadryň belli bir ýerini bellemäge we obýektiň şol ýerdedigini ýa-da däldigini bilmäge mümkinçilik berýär.",
+        "documentation": "Gollanma"
+      },
+      "add": "Zolak goşmak",
+      "edit": "Zolagy üýtgetmek",
+      "point_one": "{{count}} nokat",
+      "point_other": "{{count}} nokat",
+      "clickDrawPolygon": "Suratda köpburçluk çyzmak üçin basyň.",
+      "name": {
+        "title": "Ady",
+        "inputPlaceHolder": "Ady giriziň…",
+        "tips": "Ady azyndan 2 belgiden ybarat bolmaly, içinde azyndan bir harp bolmaly we kameranyň ýa-da şu kameradaky başga zolagyň ady bilen deň bolmaly däl."
+      },
+      "enabled": {
+        "title": "Açyk",
+        "description": "Zolagyň konfigurasiýa faýlynda açykdygyny görkezýär. Öçük zolagy MQTT arkaly açyp bolmaýar, ol iş wagtynda hasaba alynmaýar."
+      },
+      "inertia": {
+        "title": "Inersiýa",
+        "desc": "Obýekt zolakda hasaplanar ýaly, onuň şol ýerde näçe kadr bolmalydygy. <em>Başdaky baha: 3</em>"
+      },
+      "loiteringTime": {
+        "title": "Zolakda bolmaly wagty",
+        "desc": "Zolagyň işjeňleşmegi üçin obýektiň onda azyndan näçe sekunt bolmalydygy. <em>Başdaky baha: 0</em>"
+      },
+      "objects": {
+        "title": "Obýektler",
+        "desc": "Bu zolaga degişli obýektleriň sanawy."
+      },
+      "allObjects": "Ähli obýektler",
+      "speedEstimation": {
+        "title": "Tizligi çaklamak",
+        "desc": "Bu zolakdaky obýektleriň tizligini çaklamak. Zolagyň takyk 4 nokady bolmaly.",
+        "lineADistance": "A çyzygynyň uzynlygy ({{unit}})",
+        "lineBDistance": "B çyzygynyň uzynlygy ({{unit}})",
+        "lineCDistance": "C çyzygynyň uzynlygy ({{unit}})",
+        "lineDDistance": "D çyzygynyň uzynlygy ({{unit}})"
+      },
+      "speedThreshold": {
+        "title": "Tizlik çägi ({{unit}})",
+        "desc": "Obýektiň bu zolakda hasaplanmagy üçin iň pes tizligi.",
+        "toast": {
+          "error": {
+            "pointLengthError": "Bu zolakda tizligi çaklamak öçürildi. Tizlik çaklanýan zolagyň takyk 4 nokady bolmaly.",
+            "loiteringTimeError": "Zolakda bolmaly wagty 0-dan uly zolaklarda tizligi çaklamagy ulanmaň."
+          }
+        }
+      },
+      "toast": {
+        "success": "Zolak ({{zoneName}}) ýatda saklandy."
+      }
+    },
+    "motionMasks": {
+      "label": "Hereket maskasy",
+      "documentTitle": "Hereket maskasyny üýtgetmek - Frigate",
+      "desc": {
+        "title": "Hereket maskalary gereksiz hereketiň anyklamagy işletmeginiň öňüni alýar. Gaty köp ýeri ýapsaňyz, obýektleri yzarlamak kynlaşar.",
+        "documentation": "Gollanma"
+      },
+      "add": "Täze hereket maskasy",
+      "edit": "Hereket maskasyny üýtgetmek",
+      "defaultName": "Hereket maskasy {{number}}",
+      "context": {
+        "title": "Hereket maskalary gereksiz hereketiň (mysal üçin, agaç şahalarynyň ýa-da kameranyň ekranyndaky wagtyň) anyklamagy işletmeginiň öňüni alýar. Olary <em>örän az</em> ulanyň: gaty köp ýeri ýapsaňyz, obýektleri yzarlamak kynlaşar."
+      },
+      "point_one": "{{count}} nokat",
+      "point_other": "{{count}} nokat",
+      "clickDrawPolygon": "Suratda köpburçluk çyzmak üçin basyň.",
+      "name": {
+        "title": "Ady",
+        "description": "Bu hereket maskasynyň görünýän ady (hökmany däl).",
+        "placeholder": "Ady giriziň…"
+      },
+      "polygonAreaTooLarge": {
+        "title": "Hereket maskasy kadryň {{polygonArea}}% bölegini ýapýar. Uly hereket maskalary maslahat berilmeýär.",
+        "tips": "Hereket maskalary obýektleriň anyklanmagynyň öňüni almaýar. Munuň üçin hökmany zolak ulanyň."
+      },
+      "toast": {
+        "success": {
+          "title": "Ýatda saklandy: {{polygonName}}.",
+          "noName": "Hereket maskasy ýatda saklandy."
+        }
+      }
+    },
+    "objectMasks": {
+      "label": "Obýekt maskalary",
+      "documentTitle": "Obýekt maskasyny üýtgetmek - Frigate",
+      "desc": {
+        "title": "Obýekt maskalary belli bir ýerde belli bir görnüşdäki obýektleriň ýalňyş anyklanmagynyň öňüni alýar.",
+        "documentation": "Gollanma"
+      },
+      "add": "Obýekt maskasyny goşmak",
+      "edit": "Obýekt maskasyny üýtgetmek",
+      "context": "Obýekt maskalary belli bir ýerde belli bir görnüşdäki obýektleriň ýalňyş anyklanmagynyň öňüni alýar.",
+      "point_one": "{{count}} nokat",
+      "point_other": "{{count}} nokat",
+      "clickDrawPolygon": "Suratda köpburçluk çyzmak üçin basyň.",
+      "name": {
+        "title": "Ady",
+        "description": "Bu obýekt maskasynyň görünýän ady (hökmany däl).",
+        "placeholder": "Ady giriziň…"
+      },
+      "objects": {
+        "title": "Obýektler",
+        "desc": "Bu maskanyň degişli obýekt görnüşi.",
+        "allObjectTypes": "Ähli obýekt görnüşleri"
+      },
+      "toast": {
+        "success": {
+          "title": "Ýatda saklandy: {{polygonName}}.",
+          "noName": "Obýekt maskasy ýatda saklandy."
+        }
+      }
+    },
+    "masks": {
+      "enabled": {
+        "title": "Açyk",
+        "description": "Maskanyň konfigurasiýa faýlynda açykdygyny görkezýär. Öçük maskany MQTT arkaly açyp bolmaýar, ol iş wagtynda hasaba alynmaýar."
+      }
+    }
+  },
+  "motionDetectionTuner": {
+    "title": "Hereket anyklamagyň sazlaýjysy",
+    "unsavedChanges": "Hereket sazlaýjysynda ýatda saklanmadyk üýtgeşmeler bar ({{camera}})",
+    "desc": {
+      "title": "Frigate ilki kadrda hereketi barlaýar, soň hereket bolan ýerde obýekt gözleýär.",
+      "documentation": "Hereket sazlamak boýunça gollanmany okamak"
+    },
+    "Threshold": {
+      "title": "Duýgurlyk çägi",
+      "desc": "Pikseliň ýagtylygy näçe üýtgese, hereket hasaplanjakdygyny kesgitleýär. <em>Başdaky baha: 30</em>"
+    },
+    "contourArea": {
+      "title": "Üýtgeşmäniň meýdany",
+      "desc": "Üýtgän pikselleriň haýsy toparynyň hereket hasaplanjakdygyny kesgitleýär. <em>Başdaky baha: 10</em>"
+    },
+    "improveContrast": {
+      "title": "Kontrasty gowulandyrmak",
+      "desc": "Garaňky ýerler üçin kontrasty gowulandyrmak. <em>Başdaky baha: açyk</em>"
+    },
+    "toast": {
+      "success": "Hereket sazlamalary ýatda saklandy."
+    }
+  },
+  "debug": {
+    "title": "Barlag",
+    "detectorDesc": "Frigate kameranyň wideosynda obýektleri anyklamak üçin şu detektorlary ulanýar: {{detectors}}.",
+    "desc": "Barlag görnüşi obýektleri we olaryň görkezijilerini göni görkezýär. Obýektleriň sanawy anyklananlary biraz gijä galyp görkezýär.",
+    "openCameraWebUI": "Web sahypasyny açmak: {{camera}}",
+    "debugging": "Barlag",
+    "objectList": "Obýektleriň sanawy",
+    "noObjects": "Obýekt ýok",
+    "audio": {
+      "title": "Ses",
+      "noAudioDetections": "Ses anyklanmady",
+      "score": "takyklyk",
+      "currentRMS": "Häzirki RMS",
+      "currentdbFS": "Häzirki dbFS"
+    },
+    "boundingBoxes": {
+      "title": "Obýektleriň çarçuwasy",
+      "desc": "Yzarlanýan obýektleriň daşynda çarçuwa görkezmek",
+      "colors": {
+        "label": "Çarçuwalaryň reňkleri",
+        "info": "<li>Işe girizilende her bellige aýratyn reňk berilýär</li><li>Goýy gök inçe çyzyk obýektiň häzir anyklanmaýandygyny aňladýar</li><li>Çal inçe çyzyk obýektiň gozganman durandygyny aňladýar</li><li>Galyň çyzyk obýektiň awtomatik yzarlanýandygyny aňladýar (açyk bolsa)</li>"
+      }
+    },
+    "timestamp": {
+      "title": "Sene we wagt",
+      "desc": "Suratyň üstünde sene we wagt görkezmek"
+    },
+    "zones": {
+      "title": "Zolaklar",
+      "desc": "Bellenen zolaklaryň çägini görkezmek"
+    },
+    "mask": {
+      "title": "Hereket maskalary",
+      "desc": "Hereket maskalaryny görkezmek"
+    },
+    "motion": {
+      "title": "Hereketiň çarçuwasy",
+      "desc": "Hereket anyklanan ýerlerde çarçuwa görkezmek",
+      "tips": "<p><strong>Hereketiň çarçuwasy</strong></p><br><p>Kadryň häzir hereket anyklanýan ýerlerinde gyzyl çarçuwa görkezilýär</p>"
+    },
+    "regions": {
+      "title": "Seljerilýän ýerler",
+      "desc": "Obýekt detektoryna iberilýän ýeriň çarçuwasyny görkezmek",
+      "tips": "<p><strong>Seljerilýän ýerleriň çarçuwasy</strong></p><br><p>Kadryň obýekt detektoryna iberilýän ýerlerinde açyk ýaşyl çarçuwa görkezilýär.</p>"
+    },
+    "paths": {
+      "title": "Hereket ýollary",
+      "desc": "Obýektiň ýolundaky möhüm nokatlary görkezmek",
+      "tips": "<p><strong>Hereket ýollary</strong></p><br><p>Çyzyklar we tegelekler obýektiň geçen möhüm nokatlaryny görkezýär.</p>"
+    },
+    "objectShapeFilterDrawing": {
+      "title": "Obýekt ölçegini çyzmak",
+      "desc": "Meýdany we gatnaşygy görmek üçin suratda gönüburçluk çyzyň",
+      "tips": "Kameranyň suratynda gönüburçluk çyzyp, onuň meýdanyny we gatnaşygyny görmek üçin açyň. Bu bahalary konfigurasiýada obýekt süzgüçleri üçin ulanyp bilersiňiz.",
+      "score": "Takyklyk",
+      "ratio": "Gatnaşygy",
+      "area": "Meýdany"
+    }
+  },
+  "timestampPosition": {
+    "tl": "Ýokarky çep",
+    "tr": "Ýokarky sag",
+    "bl": "Aşaky çep",
+    "br": "Aşaky sag"
+  },
+  "users": {
+    "title": "Ulanyjylar",
+    "management": {
+      "title": "Ulanyjylary dolandyrmak",
+      "desc": "Şu Frigate ulgamynyň ulanyjy hasaplaryny dolandyryň.",
+      "authDisabled": "Içki giriş barlagy öçük. Bu hasaplar diňe ol açylandan soň ulgama girmek üçin ulanylýar."
+    },
+    "addUser": "Ulanyjy goşmak",
+    "updatePassword": "Paroly çalyşmak",
+    "toast": {
+      "success": {
+        "createUser": "Ulanyjy döredildi: {{user}}",
+        "deleteUser": "Ulanyjy pozuldy: {{user}}",
+        "updatePassword": "Parol çalşyldy.",
+        "roleUpdated": "Rol üýtgedildi: {{user}}"
+      },
+      "error": {
+        "setPasswordFailed": "Paroly ýatda saklap bolmady: {{errorMessage}}",
+        "createUserFailed": "Ulanyjyny döredip bolmady: {{errorMessage}}",
+        "deleteUserFailed": "Ulanyjyny pozup bolmady: {{errorMessage}}",
+        "roleUpdateFailed": "Roly üýtgedip bolmady: {{errorMessage}}"
+      }
+    },
+    "table": {
+      "username": "Ulanyjy ady",
+      "actions": "Hereketler",
+      "role": "Rol",
+      "noUsers": "Ulanyjy tapylmady.",
+      "changeRole": "Ulanyjynyň roluny üýtgetmek",
+      "password": "Paroly çalyşmak",
+      "deleteUser": "Ulanyjyny pozmak"
+    },
+    "dialog": {
+      "form": {
+        "user": {
+          "title": "Ulanyjy ady",
+          "desc": "Diňe harp, san, nokat we aşaky çyzyk ulanyp bolýar.",
+          "placeholder": "Ulanyjy adyny giriziň"
+        },
+        "password": {
+          "title": "Parol",
+          "placeholder": "Paroly giriziň",
+          "show": "Paroly görkezmek",
+          "hide": "Paroly gizlemek",
+          "confirm": {
+            "title": "Paroly tassyklaň",
+            "placeholder": "Paroly gaýtadan giriziň"
+          },
+          "requirements": {
+            "title": "Parola bildirilýän talaplar:",
+            "length": "Azyndan 12 belgi"
+          },
+          "match": "Parollar gabat gelýär",
+          "notMatch": "Parollar gabat gelmeýär"
+        },
+        "newPassword": {
+          "title": "Täze parol",
+          "placeholder": "Täze paroly giriziň",
+          "confirm": {
+            "placeholder": "Täze paroly gaýtadan giriziň"
+          }
+        },
+        "currentPassword": {
+          "title": "Häzirki parol",
+          "placeholder": "Häzirki parolyňyzy giriziň"
+        },
+        "usernameIsRequired": "Ulanyjy adyny giriziň",
+        "passwordIsRequired": "Paroly giriziň"
+      },
+      "createUser": {
+        "title": "Täze ulanyjy döretmek",
+        "desc": "Täze ulanyjy hasabyny goşuň we onuň nirä girip biljekdigini kesgitleýän roly saýlaň.",
+        "usernameOnlyInclude": "Ulanyjy adynda diňe harp, san, . ýa-da _ bolup biler",
+        "usernameOnlyDots": "Ulanyjy ady diňe nokatlardan ybarat bolmaly däl",
+        "confirmPassword": "Parolyňyzy tassyklaň"
+      },
+      "deleteUser": {
+        "title": "Ulanyjyny pozmak",
+        "desc": "Muny yzyna gaýtaryp bolmaýar. Ulanyjy hasaby we oňa degişli ähli maglumat hemişelik pozular.",
+        "warn": "<strong>{{username}}</strong> atly ulanyjyny pozmak isleýärsiňizmi?"
+      },
+      "passwordSetting": {
+        "cannotBeEmpty": "Parol boş bolmaly däl",
+        "doNotMatch": "Parollar gabat gelmeýär",
+        "currentPasswordRequired": "Häzirki paroly giriziň",
+        "incorrectCurrentPassword": "Häzirki parol nädogry",
+        "passwordVerificationFailed": "Paroly barlap bolmady",
+        "updatePassword": "Paroly çalyşmak: {{username}}",
+        "setPassword": "Parol goýmak",
+        "desc": "Bu hasaby goramak üçin güýçli parol dörediň.",
+        "multiDeviceWarning": "Giren beýleki enjamlaryňyzda şu wagtyň içinde täzeden girmeli bolarsyňyz: {{refresh_time}}.",
+        "multiDeviceAdmin": "JWT açaryny çalşyp, ähli ulanyjylary derrew täzeden girmäge mejbur edip hem bilersiňiz."
+      },
+      "changeRole": {
+        "title": "Ulanyjynyň roluny üýtgetmek",
+        "select": "Rol saýlaň",
+        "desc": "<strong>{{username}}</strong> atly ulanyjynyň hukuklaryny üýtgediň",
+        "roleInfo": {
+          "intro": "Bu ulanyja laýyk roly saýlaň:",
+          "admin": "Administrator",
+          "adminDesc": "Ähli mümkinçiliklere doly rugsat.",
+          "viewer": "Gözegçi",
+          "viewerDesc": "Diňe göni ýaýlym, wakalar, gözleg we eksport.",
+          "customDesc": "Diňe belli kameralara rugsat berýän aýratyn rol."
+        }
+      }
+    }
+  },
+  "roles": {
+    "management": {
+      "title": "Gözegçi rollaryny dolandyrmak",
+      "desc": "Aýratyn gözegçi rollaryny we olaryň haýsy kameralary görüp bilýändigini dolandyryň."
+    },
+    "addRole": "Rol goşmak",
+    "table": {
+      "role": "Rol",
+      "cameras": "Kameralar",
+      "actions": "Hereketler",
+      "noRoles": "Aýratyn rol tapylmady.",
+      "editCameras": "Kameralary üýtgetmek",
+      "deleteRole": "Roly pozmak",
+      "cameraCount_one": "{{count}} kamera",
+      "cameraCount_other": "{{count}} kamera"
+    },
+    "toast": {
+      "success": {
+        "createRole": "Rol döredildi: {{role}}",
+        "updateCameras": "Roluň kameralary täzelendi: {{role}}",
+        "deleteRole": "Rol pozuldy: {{role}}",
+        "userRolesUpdated_one": "Bu roldaky {{count}} ulanyja «Gözegçi» roly berildi, ol ähli kameralary görüp bilýär.",
+        "userRolesUpdated_other": "Bu roldaky {{count}} ulanyja «Gözegçi» roly berildi, ol ähli kameralary görüp bilýär."
+      },
+      "error": {
+        "createRoleFailed": "Rol döredip bolmady: {{errorMessage}}",
+        "updateCamerasFailed": "Kameralary täzeläp bolmady: {{errorMessage}}",
+        "deleteRoleFailed": "Roly pozup bolmady: {{errorMessage}}",
+        "userUpdateFailed": "Ulanyjylaryň roluny üýtgedip bolmady: {{errorMessage}}"
+      }
+    },
+    "dialog": {
+      "createRole": {
+        "title": "Täze rol döretmek",
+        "desc": "Täze rol goşuň we onuň haýsy kameralary görüp biljekdigini saýlaň."
+      },
+      "editCameras": {
+        "title": "Roluň kameralaryny üýtgetmek",
+        "desc": "<strong>{{role}}</strong> rolunyň haýsy kameralary görüp biljekdigini üýtgediň."
+      },
+      "deleteRole": {
+        "title": "Roly pozmak",
+        "desc": "Muny yzyna gaýtaryp bolmaýar. Rol hemişelik pozular we bu roldaky ulanyjylara «Gözegçi» roly berler. Olar ähli kameralary görüp biler.",
+        "warn": "<strong>{{role}}</strong> roluny pozmak isleýärsiňizmi?",
+        "deleting": "Pozulýar…"
+      },
+      "form": {
+        "role": {
+          "title": "Roluň ady",
+          "placeholder": "Roluň adyny giriziň",
+          "desc": "Diňe harp, san, nokat we aşaky çyzyk ulanyp bolýar.",
+          "roleIsRequired": "Roluň adyny giriziň",
+          "roleOnlyInclude": "Roluň adynda diňe harp, san, . ýa-da _ bolup biler",
+          "roleExists": "Beýle atly rol eýýäm bar."
+        },
+        "cameras": {
+          "title": "Kameralar",
+          "desc": "Bu roluň görüp biljek kameralaryny saýlaň. Azyndan bir kamera gerek.",
+          "required": "Azyndan bir kamera saýlaň."
+        }
+      }
+    }
+  },
+  "notification": {
+    "title": "Bildirişler",
+    "notificationSettings": {
+      "title": "Bildiriş sazlamalary",
+      "desc": "Frigate brauzerde açyk ýa-da PWA hökmünde gurlan bolsa, enjamyňyza bildiriş iberip biler."
+    },
+    "notificationUnavailable": {
+      "desc": "Bildirişler üçin goragly baglanyşyk (https://…) gerek. Bu brauzeriň talabydyr. Bildiriş almak üçin Frigate-e goragly salgydan giriň.",
+      "descPwa": "iOS-da bildirişler diňe Frigate esasy ekrana goşulandan soň işleýär. «Paýlaşmak» menýusyny açyň, «Esasy ekrana goşmak» saýlaň, soň Frigate-i täze nyşandan açyp, bu enjamy bildirişler üçin hasaba aldyryň."
+    },
+    "globalSettings": {
+      "title": "Umumy sazlamalar",
+      "desc": "Hasaba alnan ähli enjamlarda belli kameralaryň bildirişlerini wagtlaýyn duruzyň."
+    },
+    "email": {
+      "title": "E-poçta",
+      "placeholder": "mysal üçin, example@email.com",
+      "desc": "Hereket edýän e-poçta salgysy gerek. Bildiriş hyzmatynda näsazlyk bolsa, size şol salga habar berler."
+    },
+    "cameras": {
+      "title": "Kameralar",
+      "noCameras": "Elýeterli kamera ýok",
+      "desc": "Haýsy kameralar üçin bildiriş aljakdygyňyzy saýlaň."
+    },
+    "deviceSpecific": "Şu enjamyň sazlamalary",
+    "registerDevice": "Bu enjamy hasaba almak",
+    "unregisterDevice": "Bu enjamy hasapdan aýyrmak",
+    "sendTestNotification": "Synag bildirişini ibermek",
+    "unsavedRegistrations": "Bildirişler üçin enjamlaryň hasaba alnyşy ýatda saklanmadyk",
+    "unsavedChanges": "Bildirişlerde ýatda saklanmadyk üýtgeşmeler bar",
+    "active": "Bildirişler işleýär",
+    "suspended": "Bildirişler wagtlaýyn duruzylan: {{time}}",
+    "suspendTime": {
+      "suspend": "Wagtlaýyn duruzmak",
+      "5minutes": "5 minut duruzmak",
+      "10minutes": "10 minut duruzmak",
+      "30minutes": "30 minut duruzmak",
+      "1hour": "1 sagat duruzmak",
+      "12hours": "12 sagat duruzmak",
+      "24hours": "24 sagat duruzmak",
+      "custom": "Belli wagta çenli duruzmak…",
+      "untilRestart": "Täzeden işledilýänçä duruzmak"
+    },
+    "customSuspension": {
+      "title": "Başga möhlet",
+      "description": "Bu kameranyň bildirişlerini saýlanan wagta çenli duruzyň.",
+      "untilLabel": "Haçana çenli",
+      "invalidTime": "Geljekki wagty saýlaň."
+    },
+    "cancelSuspension": "Bildirişleri dowam etdirmek",
+    "toast": {
+      "success": {
+        "registered": "Enjam bildirişler üçin hasaba alyndy. Bildirişler (şol sanda synag bildirişi) iberilip başlar ýaly Frigate-i täzeden işletmek gerek.",
+        "settingSaved": "Bildiriş sazlamalary ýatda saklandy."
+      },
+      "error": {
+        "registerFailed": "Enjamy bildirişler üçin hasaba alyp bolmady."
+      }
+    }
+  },
+  "frigatePlus": {
+    "title": "Frigate+ sazlamalary",
+    "description": "Frigate+ tölegli abuna hyzmatydyr. Ol goşmaça mümkinçilikleri, şol sanda öz maglumatyňyzda öwredilen anyklama modellerini berýär. Frigate+ modeliniň sazlamalaryny şu ýerde dolandyryp bilersiňiz.",
+    "cardTitles": {
+      "api": "API",
+      "currentModel": "Häzirki model",
+      "otherModels": "Beýleki modeller",
+      "configuration": "Konfigurasiýa"
+    },
+    "apiKey": {
+      "title": "Frigate+ API açary",
+      "formatValid": "Frigate+ API açary tapyldy, görnüşi dogry",
+      "formatInvalid": "Frigate+ API açary tapylmady ýa-da görnüşi nädogry",
+      "validate": "Frigate+ arkaly barlamak",
+      "validating": "Barlanýar…",
+      "serverValid": "Frigate+ bu API açaryny kabul etdi",
+      "serverInvalid": "Frigate+ bu API açaryny ret etdi",
+      "serverUnreachable": "API açaryny barlamak üçin Frigate+ bilen baglanyşyp bolmady",
+      "desc": "Frigate+ API açary Frigate+ hyzmatyny birikdirmäge mümkinçilik berýär.",
+      "plusLink": "Frigate+ barada giňişleýin"
+    },
+    "snapshotConfig": {
+      "title": "Suratlaryň sazlamalary",
+      "desc": "Frigate+ hyzmatyna ibermek üçin konfigurasiýada suratlar açyk bolmaly.",
+      "cleanCopyWarning": "Käbir kameralarda suratlar öçük",
+      "table": {
+        "camera": "Kamera",
+        "snapshots": "Suratlar"
+      }
+    },
+    "modelInfo": {
+      "title": "Model barada",
+      "modelType": "Modeliň görnüşi",
+      "trainDate": "Öwredilen senesi",
+      "baseModel": "Esasy model",
+      "plusModelType": {
+        "baseModel": "Esasy model",
+        "userModel": "Öz maglumatyňyzda öwredilen"
+      },
+      "supportedDetectors": "Goldanýan detektorlar",
+      "cameras": "Kameralar",
+      "loading": "Model barada maglumat ýüklenýär…",
+      "error": "Model barada maglumat alyp bolmady",
+      "noModelLoaded": "Häzir Frigate+ modeli ýüklenmedik.",
+      "availableModels": "Elýeterli Frigate+ modelleri",
+      "loadingAvailableModels": "Elýeterli modeller ýüklenýär…",
+      "selectModel": "Model saýlaň",
+      "noModelsAvailable": "Elýeterli model ýok",
+      "showIncompatible": "Laýyk gelmeýän modelleri görkezmek",
+      "filter": {
+        "ariaLabel": "Modelleri görnüşi boýunça süzmek",
+        "baseModels": "Esasy modeller",
+        "fineTunedModels": "Öz maglumatyňyzda öwredilen modeller"
+      },
+      "modelSelect": "Şu ýerde Frigate+ hyzmatyndaky modelleriňizden birini saýlap bilersiňiz. Diňe häzirki detektoryňyza laýyk gelýän modelleri saýlap bolýar."
+    },
+    "changeInDetectorsAndModel": "Modeli çalyşmak",
+    "unsavedChanges": "Frigate+ sazlamalarynda ýatda saklanmadyk üýtgeşmeler bar",
+    "restart_required": "Täzeden işletmek gerek (Frigate+ modeli üýtgedi)",
+    "toast": {
+      "success": "Frigate+ sazlamalary ýatda saklandy. Üýtgeşmeleriň güýje girmegi üçin Frigate-i täzeden işlediň.",
+      "error": "Konfigurasiýanyň üýtgeşmeleri ýatda saklanmady: {{errorMessage}}"
+    }
+  },
+  "triggers": {
+    "documentTitle": "Triggerler",
+    "semanticSearch": {
+      "desc": "Triggerleri ulanmak üçin many boýunça gözleg açyk bolmaly."
+    },
+    "management": {
+      "title": "Triggerler",
+      "desc": "Triggerleri dolandyryň, kamera: {{camera}}. «Kiçi surat» görnüşi saýlanan obýektiň suratyna meňzeş surat ýüze çykanda, «Beýan» görnüşi bolsa ýazan tekstiňize meňzeş beýan ýüze çykanda işleýär."
+    },
+    "addTrigger": "Trigger goşmak",
+    "table": {
+      "name": "Ady",
+      "type": "Görnüşi",
+      "content": "Mazmuny",
+      "threshold": "Çägi",
+      "actions": "Hereketler",
+      "noTriggers": "Bu kamera üçin trigger goşulmadyk.",
+      "edit": "Üýtgetmek",
+      "deleteTrigger": "Triggeri pozmak",
+      "lastTriggered": "Soňky gezek işlän wagty"
+    },
+    "type": {
+      "thumbnail": "Kiçi surat",
+      "description": "Beýan"
+    },
+    "actions": {
+      "notification": "Bildiriş ibermek",
+      "sub_label": "Goşmaça bellik goşmak",
+      "attribute": "Alamat goşmak"
+    },
+    "dialog": {
+      "createTrigger": {
+        "title": "Trigger döretmek",
+        "desc": "Täze trigger döretmek, kamera: {{camera}}"
+      },
+      "editTrigger": {
+        "title": "Triggeri üýtgetmek",
+        "desc": "Triggeriň sazlamalaryny üýtgetmek, kamera: {{camera}}"
+      },
+      "deleteTrigger": {
+        "title": "Triggeri pozmak",
+        "desc": "<strong>{{triggerName}}</strong> atly triggeri pozmak isleýärsiňizmi? Muny yzyna gaýtaryp bolmaýar."
+      },
+      "form": {
+        "name": {
+          "title": "Ady",
+          "placeholder": "Triggere at goýuň",
+          "description": "Bu triggeri tanar ýaly gaýtalanmaýan at ýa-da beýan giriziň",
+          "error": {
+            "minLength": "Azyndan 2 belgi giriziň.",
+            "invalidCharacters": "Diňe harp, san, aşaky çyzyk we defis ulanyp bolýar.",
+            "alreadyExists": "Bu kamerada beýle atly trigger eýýäm bar."
+          }
+        },
+        "enabled": {
+          "description": "Bu triggeri açmak ýa-da öçürmek"
+        },
+        "type": {
+          "title": "Görnüşi",
+          "placeholder": "Triggeriň görnüşini saýlaň",
+          "description": "Meňzeş beýanly obýekt anyklananda işleýär",
+          "thumbnail": "Meňzeş suratly obýekt anyklananda işleýär"
+        },
+        "content": {
+          "title": "Mazmuny",
+          "imagePlaceholder": "Kiçi surat saýlaň",
+          "textPlaceholder": "Tekst giriziň",
+          "imageDesc": "Diňe soňky 100 kiçi surat görkezilýär. Gerekli surat ýok bolsa, öňki obýektleri «Gözleg» sahypasynda tapyp, triggeri şol ýerdäki menýudan goşuň.",
+          "textDesc": "Beýany şu tekste meňzeş obýekt anyklananda trigger işlär. Teksti giriziň.",
+          "error": {
+            "required": "Mazmuny giriziň."
+          }
+        },
+        "threshold": {
+          "title": "Çägi",
+          "desc": "Bu trigger üçin meňzeşlik çägini belläň. Çäk näçe ýokary bolsa, triggeriň işlemegi üçin şonça köp meňzeşlik gerek.",
+          "error": {
+            "min": "Çäk 0-dan kiçi bolmaly däl",
+            "max": "Çäk 1-den uly bolmaly däl"
+          }
+        },
+        "actions": {
+          "title": "Hereketler",
+          "desc": "Frigate ähli triggerler üçin MQTT habaryny iberýär. Goşmaça bellik triggeriň adyny obýektiň belligine goşýar. Alamatlar obýektiň maglumatynda aýratyn saklanýar we gözlegde ulanylýar.",
+          "error": {
+            "min": "Azyndan bir hereket saýlaň."
+          }
+        }
+      }
+    },
+    "wizard": {
+      "title": "Trigger döretmek",
+      "step1": {
+        "description": "Triggeriň esasy sazlamalaryny belläň."
+      },
+      "step2": {
+        "description": "Triggeri işletjek mazmuny belläň."
+      },
+      "step3": {
+        "description": "Bu triggeriň çägini we hereketlerini belläň."
+      },
+      "steps": {
+        "nameAndType": "Ady we görnüşi",
+        "configureData": "Maglumat",
+        "thresholdAndActions": "Çägi we hereketler"
+      }
+    },
+    "toast": {
+      "success": {
+        "createTrigger": "Trigger döredildi: {{name}}.",
+        "updateTrigger": "Trigger täzelendi: {{name}}.",
+        "deleteTrigger": "Trigger pozuldy: {{name}}."
+      },
+      "error": {
+        "createTriggerFailed": "Triggeri döredip bolmady: {{errorMessage}}",
+        "updateTriggerFailed": "Triggeri täzeläp bolmady: {{errorMessage}}",
+        "deleteTriggerFailed": "Triggeri pozup bolmady: {{errorMessage}}"
+      }
+    }
+  },
+  "maintenance": {
+    "title": "Tehniki hyzmat",
+    "sync": {
+      "title": "Faýllary deňlemek",
+      "desc": "Frigate köne faýllary saklanyş möhletine görä wagtal-wagtal özi arassalaýar. Iş wagtynda az sanly eýesiz faýlyň galmagy adaty ýagdaý. Bu ýerde maglumat binýadynda indi ýok faýllary diskden pozup bilersiňiz.",
+      "started": "Faýllary deňlemek başlandy.",
+      "alreadyRunning": "Deňlemek eýýäm dowam edýär",
+      "error": "Deňlemegi başlap bolmady",
+      "currentStatus": "Ýagdaýy",
+      "jobId": "Işiň ID-si",
+      "startTime": "Başlanan wagty",
+      "endTime": "Gutaran wagty",
+      "statusLabel": "Ýagdaýy",
+      "results": "Netijeler",
+      "errorLabel": "Ýalňyşlyk",
+      "mediaTypes": "Faýllaryň görnüşleri",
+      "allMedia": "Ähli faýllar",
+      "dryRun": "Synag üçin",
+      "dryRunEnabled": "Faýl pozulmaz",
+      "dryRunDisabled": "Faýllar pozular",
+      "force": "Mejbury",
+      "forceDesc": "Howpsuzlyk çägini hasaba almazdan, faýllaryň 50%-den köpüsi pozulmaly bolsa-da, deňlemegi tamamlamak.",
+      "verbose": "Jikme-jik",
+      "verboseDesc": "Barlamak üçin eýesiz faýllaryň doly sanawyny diske ýazmak.",
+      "running": "Deňlenýär…",
+      "start": "Deňlemegi başlamak",
+      "inProgress": "Deňlemek dowam edýär. Bu sahypa wagtlaýyn ýapyk.",
+      "status": {
+        "queued": "Nobatda",
+        "running": "Işleýär",
+        "completed": "Tamamlandy",
+        "failed": "Şowsuz",
+        "notRunning": "Işlemeýär"
+      },
+      "resultsFields": {
+        "filesChecked": "Barlanan faýl",
+        "orphansFound": "Tapylan eýesiz faýl",
+        "orphansDeleted": "Pozulan eýesiz faýl",
+        "spaceToReclaim": "Boşadyp boljak ýer",
+        "spaceReclaimed": "Boşadylan ýer",
+        "aborted": "Ýatyryldy. Pozulmaly faýllaryň sany howpsuzlyk çäginden geçýär.",
+        "error": "Ýalňyşlyk",
+        "totals": "Jemi"
+      },
+      "event_snapshots": "Obýektleriň suratlary",
+      "event_thumbnails": "Obýektleriň kiçi suratlary",
+      "review_thumbnails": "Wakalaryň kiçi suratlary",
+      "previews": "Gysga wideolar",
+      "exports": "Eksportlar",
+      "recordings": "Ýazgylar"
+    },
+    "regionGrid": {
+      "title": "Anyklama setkasy",
+      "desc": "Anyklama setkasy her kameranyň görýän ýerinde dürli ölçegdäki obýektleriň adatça nirede bolýandygyny öwrenýär. Frigate anyklanýan ýerleriň ölçegini şoňa görä saýlaýar. Setka obýektleriň maglumatyndan wagtyň geçmegi bilen özi düzülýär.",
+      "clear": "Anyklama setkasyny arassalamak",
+      "clearConfirmTitle": "Anyklama setkasyny arassalamak",
+      "clearConfirmDesc": "Diňe anyklama modeliniň ölçegini ýa-da kameranyň ýerini ýakynda üýtgeden bolsaňyz we obýektleri yzarlamakda kynçylyk bar bolsa, setkany arassalaň. Setka wagtyň geçmegi bilen täzeden düzüler. Üýtgeşmeleriň güýje girmegi üçin Frigate-i täzeden işletmek gerek.",
+      "clearSuccess": "Anyklama setkasy arassalandy",
+      "clearError": "Anyklama setkasyny arassalap bolmady",
+      "restartRequired": "Setkanyň üýtgeşmesi güýje girer ýaly täzeden işletmek gerek"
+    }
+  },
+  "configForm": {
+    "global": {
+      "title": "Umumy sazlamalar",
+      "description": "Kameranyň öz sazlamasy bolmasa, bu sazlamalar ähli kameralara degişli."
+    },
+    "camera": {
+      "title": "Kamera sazlamalary",
+      "description": "Bu sazlamalar diňe şu kamera degişli we umumy sazlamalaryň ýerine ulanylýar.",
+      "noCameras": "Elýeterli kamera ýok"
+    },
+    "advancedSettingsCount_one": "Goşmaça sazlamalar ({{count}})",
+    "advancedSettingsCount_other": "Goşmaça sazlamalar ({{count}})",
+    "advancedCount_one": "Goşmaça ({{count}})",
+    "advancedCount_other": "Goşmaça ({{count}})",
+    "showAdvanced": "Goşmaça sazlamalary görkezmek",
+    "tabs": {
+      "sharedDefaults": "Umumy bahalar",
+      "system": "Ulgam",
+      "integrations": "Birikdirmeler"
+    },
+    "additionalProperties": {
+      "keyLabel": "Açar",
+      "valueLabel": "Baha",
+      "keyPlaceholder": "Täze açar",
+      "remove": "Aýyrmak",
+      "providerNameLabel": "Prowaýderiň ady",
+      "providerNamePlaceholder": "mysal üçin, openai",
+      "variableNameLabel": "Üýtgeýjiniň ady",
+      "variableNamePlaceholder": "mysal üçin, MY_VARIABLE",
+      "loggerNameLabel": "Žurnalyň ady",
+      "loggerNamePlaceholder": "mysal üçin, frigate.record",
+      "keyPatternError": "Diňe harp, san, defis we aşaky çyzyk ulanyň (boşluksyz)"
+    },
+    "knownPlates": {
+      "assignedTo": "Eýesi: {{name}}",
+      "detected": "Anyklanan belgiler",
+      "namePlaceholder": "mysal üçin, Müdiriň ulagy",
+      "noneDetected": "Heniz ulag belgisi anyklanmady",
+      "platePlaceholder": "Ulag belgisi ýa-da regex",
+      "search": "Belgini gözläň ýa-da giriziň",
+      "useCustom": "Ulanmak: «{{value}}»"
+    },
+    "liveStreams": {
+      "streamNameLabel": "Akymyň ady",
+      "streamNamePlaceholder": "mysal üçin, Esasy HD akym",
+      "go2rtcStreamLabel": "go2rtc akymy",
+      "go2rtcStreamPlaceholder": "go2rtc akymyny saýlaň",
+      "go2rtcStreamSearch": "Akymyň adyny gözläň ýa-da giriziň…",
+      "noGo2rtcStreams": "go2rtc akymy goşulmadyk",
+      "availableStreams": "Elýeterli akymlar",
+      "useCustom": "Ulanmak: \"{{value}}\"",
+      "addStream": "Akym goşmak",
+      "reorderHandle": "Tertibini üýtgetmek üçin süýräň",
+      "transcodedBadge": "Öwrülen",
+      "autoOrder": "Awtomatik tertip",
+      "autoOrderTips": "Her akymyň tizligini ölçäp, iň ýokarysyny birinji goýmak",
+      "measuring": "Ölçelýär…",
+      "rate": "{{kbps}} kbit/s",
+      "rateSet": "{{kbps}} kbit/s (bellenen)",
+      "rateFailed": "Ölçäp bolmady"
+    },
+    "liveTranscode": {
+      "title": "Öwrülen akymlar",
+      "description": "Kimdir biri görýän wagty go2rtc esasy akymdan pes hilli goşmaça akymlary taýýarlaýar.",
+      "unavailable": "Öwrülen akymlar üçin go2rtc akymy gerek. Ilki go2rtc akymlary bölüminde akym goşuň.",
+      "enable": "Öwrülen akymlary açmak",
+      "source": "Asyl akym",
+      "height": "Beýikligi",
+      "heightOption": "{{height}}p",
+      "bitrate": "Tizligi (kbit/s)",
+      "addQuality": "Hil goşmak",
+      "removeQuality": "Hili aýyrmak"
+    },
+    "timezone": {
+      "defaultOption": "Brauzeriň sagat guşaklygyny ulanmak"
+    },
+    "roleMap": {
+      "empty": "Rol gabatlygy ýok",
+      "roleLabel": "Rol",
+      "groupsLabel": "Toparlar",
+      "addMapping": "Rol gabatlygyny goşmak",
+      "remove": "Aýyrmak"
+    },
+    "ffmpegArgs": {
+      "preset": "Taýýar sazlama",
+      "manual": "Öz parametrleriňiz",
+      "inherit": "Kameranyň sazlamasyndan almak",
+      "default": "Adaty",
+      "auto": "Awtomatik",
+      "autoDescription": "Frigate Nvidia ýa-da VAAPI enjamyny özi tapýar. Ýatda saklanandan soň bu ýerde tapylan sazlama görkezilýär, tapylmasa, «Öçük» ýazylýar. Beýleki enjamlar üçin taýýar sazlamany özüňiz saýlaň.",
+      "disabled": "Öçük",
+      "sameAsFfmpeg": "FFmpeg-iň enjam tizleşdirmesi ýaly",
+      "sameAsRecord": "Ýazgynyň çykyş parametrleri ýaly",
+      "useGlobalSetting": "Umumy sazlamadan almak",
+      "selectPreset": "Taýýar sazlamany saýlaň",
+      "manualPlaceholder": "FFmpeg parametrlerini giriziň",
+      "presetLabels": {
+        "preset-http-jpeg-generic": "HTTP JPEG (umumy)",
+        "preset-http-mjpeg-generic": "HTTP MJPEG (umumy)",
+        "preset-http-reolink": "HTTP, Reolink kameralary",
+        "preset-rtmp-generic": "RTMP (umumy)",
+        "preset-rtsp-generic": "RTSP (umumy)",
+        "preset-rtsp-restream": "RTSP, go2rtc gaýtadan ýaýlymy",
+        "preset-rtsp-restream-low-latency": "RTSP, go2rtc gaýtadan ýaýlymy (az gijikme)",
+        "preset-record-generic": "Ýazgy (umumy, sessiz)",
+        "preset-record-generic-audio-copy": "Ýazgy (umumy, ses üýtgedilmeýär)",
+        "preset-record-generic-audio-aac": "Ýazgy (umumy, ses AAC görnüşine öwrülýär)",
+        "preset-record-mjpeg": "Ýazgy, MJPEG kameralary",
+        "preset-record-jpeg": "Ýazgy, JPEG kameralary",
+        "preset-record-ubiquiti": "Ýazgy, Ubiquiti kameralary"
+      }
+    },
+    "cameraInputs": {
+      "itemTitle": "Akym {{index}}",
+      "sourceMode": {
+        "restream": "Gaýtadan ýaýlym (go2rtc)",
+        "manual": "Akymyň salgysyny özüm girizmek",
+        "go2rtcStreamLabel": "go2rtc akymy",
+        "go2rtcStreamPlaceholder": "go2rtc akymyny saýlaň",
+        "noGo2rtcStreams": "Sazlanan go2rtc akymy ýok",
+        "go2rtcStreamSearch": "Akym gözläň…",
+        "availableStreams": "Elýeterli akymlar",
+        "noMatchingStreams": "Gabat gelýän akym ýok"
+      }
+    },
+    "restartRequiredField": "Täzeden işletmek gerek",
+    "restartRequiredFooter": "Konfigurasiýa üýtgedi, täzeden işletmek gerek",
+    "sections": {
+      "detect": "Anyklama",
+      "record": "Ýazgy",
+      "snapshots": "Suratlar",
+      "motion": "Hereket",
+      "objects": "Obýektler",
+      "review": "Wakalar",
+      "audio": "Ses",
+      "notifications": "Bildirişler",
+      "live": "Göni ýaýlym",
+      "timestamp_style": "Sene we wagt",
+      "mqtt": "MQTT",
+      "database": "Maglumat binýady",
+      "telemetry": "Telemetriýa",
+      "auth": "Giriş we parollar",
+      "tls": "TLS",
+      "proxy": "Proksi",
+      "go2rtc": "go2rtc",
+      "ffmpeg": "FFmpeg",
+      "detectors": "Detektorlar",
+      "model": "Model",
+      "semantic_search": "Many boýunça gözleg",
+      "genai": "GenAI",
+      "face_recognition": "Ýüz tanamak",
+      "lpr": "Ulag belgisini tanamak",
+      "birdseye": "Birdseye",
+      "masksAndZones": "Maskalar / Zolaklar"
+    },
+    "detect": {
+      "title": "Anyklama sazlamalary"
+    },
+    "record": {
+      "title": "Ýazgy sazlamalary"
+    },
+    "snapshots": {
+      "title": "Surat sazlamalary"
+    },
+    "motion": {
+      "title": "Hereket sazlamalary"
+    },
+    "objects": {
+      "title": "Obýekt sazlamalary"
+    },
+    "audioLabels": {
+      "summary": "{{count}} ses belligi saýlandy",
+      "empty": "Ses belligi ýok"
+    },
+    "objectLabels": {
+      "summary": "{{count}} obýekt görnüşi saýlandy",
+      "empty": "Obýekt belligi ýok"
+    },
+    "reviewLabels": {
+      "summary": "{{count}} bellik saýlandy",
+      "empty": "Bellik ýok"
+    },
+    "filters": {
+      "objectFieldLabel": "{{label}}: {{field}}"
+    },
+    "zoneNames": {
+      "summary": "{{count}} saýlandy",
+      "empty": "Zolak ýok"
+    },
+    "birdseyeModes": {
+      "summary": "{{count}} saýlandy",
+      "options": {
+        "continuous": "Hemişe",
+        "motion": "Hereket",
+        "all_objects": "Ähli obýektler",
+        "alerts": "Duýduryşlar",
+        "detections": "Anyklamalar"
+      }
+    },
+    "inputRoles": {
+      "summary": "{{count}} rol saýlandy",
+      "empty": "Rol ýok",
+      "roleInUse": "Eýýäm başga akyma berlen",
+      "recordSubConflict": "Bir akyma record we record_sub rollarynyň ikisini birden berip bolmaýar",
+      "options": {
+        "detect": "Anyklama",
+        "record": "Ýazgy",
+        "record_sub": "Ýazgy (goşmaça akym)",
+        "audio": "Ses"
+      }
+    },
+    "genaiRoles": {
+      "options": {
+        "embeddings": "Embedding",
+        "descriptions": "Beýanlar",
+        "chat": "Söhbet",
+        "transcribe": "Sesi tekste öwürmek"
+      }
+    },
+    "semanticSearchModel": {
+      "placeholder": "Model saýlaň…",
+      "builtIn": "Içki modeller",
+      "genaiProviders": "GenAI prowaýderleri"
+    },
+    "semanticSearchModelSize": {
+      "notApplicable": "GenAI prowaýderleri üçin ulanylmaýar"
+    },
+    "review": {
+      "title": "Waka sazlamalary"
+    },
+    "audio": {
+      "title": "Ses sazlamalary"
+    },
+    "notifications": {
+      "title": "Bildiriş sazlamalary"
+    },
+    "live": {
+      "title": "Göni ýaýlym sazlamalary"
+    },
+    "timestamp_style": {
+      "title": "Sene we wagt sazlamalary"
+    },
+    "searchPlaceholder": "Gözläň…",
+    "addCustomLabel": "Öz belligiňizi goşuň…",
+    "genaiModel": {
+      "placeholder": "Model saýlaň ýa-da giriziň…",
+      "search": "Model gözläň ýa-da giriziň…",
+      "noModels": "Model ýok",
+      "available": "Elýeterli modeller",
+      "useCustom": "Ulanmak: «{{value}}»",
+      "refresh": "Modelleri täzelemek",
+      "probeFailed": "Modelleri alyp bolmady",
+      "fetchedModels": "Modelleriň sanawy alyndy"
+    },
+    "ptzPresets": {
+      "placeholder": "Taýýar ýagdaýy saýlaň ýa-da giriziň…",
+      "search": "Taýýar ýagdaýy gözläň ýa-da giriziň…",
+      "noPresets": "Taýýar ýagdaý ýok",
+      "available": "Kameranyň taýýar ýagdaýlary",
+      "useCustom": "Ulanmak: «{{value}}»"
+    },
+    "defaultRole": {
+      "admin": "Administrator",
+      "viewer": "Gözegçi",
+      "none": "Ýok (giriş gadagan)"
+    },
+    "audioTranscriptionModel": {
+      "placeholder": "Model saýlaň…",
+      "builtIn": "Içki modeller",
+      "genaiProviders": "GenAI prowaýderleri"
+    },
+    "audioTranscriptionModelSize": {
+      "notApplicable": "GenAI prowaýderleri üçin ulanylmaýar"
+    }
+  },
+  "globalConfig": {
+    "title": "Umumy konfigurasiýa",
+    "description": "Ähli kameralara degişli umumy sazlamalary belläň. Kameranyň öz sazlamasy bolsa, şol ulanylýar.",
+    "toast": {
+      "success": "Umumy sazlamalar ýatda saklandy",
+      "error": "Umumy sazlamalary ýatda saklap bolmady",
+      "validationError": "Barlagdan geçmedi"
+    }
+  },
+  "cameraConfig": {
+    "title": "Kamera konfigurasiýasy",
+    "description": "Aýry-aýry kameralary sazlaň. Bu sazlamalar umumy sazlamalaryň ýerine ulanylýar.",
+    "overriddenBadge": "Aýratyn sazlanan",
+    "resetToGlobal": "Umumy sazlamany ulanmak",
+    "toast": {
+      "success": "Kamera sazlamalary ýatda saklandy",
+      "error": "Kamera sazlamalaryny ýatda saklap bolmady"
+    }
+  },
+  "toast": {
+    "success": "Sazlamalar ýatda saklandy",
+    "applied": "Sazlamalar ulanyldy",
+    "go2rtcSyncFailed": "Ýatda saklandy, ýöne go2rtc täzelenmedi. Güýje girmegi üçin Frigate-i täzeden işlediň.",
+    "successRestartRequired": "Sazlamalar ýatda saklandy. Üýtgeşmeleriň güýje girmegi üçin Frigate-i täzeden işlediň.",
+    "error": "Sazlamalary ýatda saklap bolmady",
+    "validationError": "Barlagdan geçmedi: {{message}}",
+    "resetSuccess": "Umumy sazlamalar dikeldildi",
+    "resetError": "Sazlamalary başdaky ýagdaýyna getirip bolmady",
+    "saveAllSuccess_one": "{{count}} bölüm ýatda saklandy.",
+    "saveAllSuccess_other": "{{count}} bölümiň hemmesi ýatda saklandy.",
+    "saveAllSuccessRestartRequired_one": "{{count}} bölüm ýatda saklandy. Üýtgeşmeleriň güýje girmegi üçin Frigate-i täzeden işlediň.",
+    "saveAllSuccessRestartRequired_other": "{{count}} bölümiň hemmesi ýatda saklandy. Üýtgeşmeleriň güýje girmegi üçin Frigate-i täzeden işlediň.",
+    "saveAllPartial_one": "Ýatda saklanan bölüm: {{successCount}} / {{totalCount}}. Şowsuz: {{failCount}}.",
+    "saveAllPartial_other": "Ýatda saklanan bölüm: {{successCount}} / {{totalCount}}. Şowsuz: {{failCount}}.",
+    "saveAllFailure": "Bölümleri ýatda saklap bolmady."
+  },
+  "profiles": {
+    "title": "Profiller",
+    "activeProfile": "Işjeň profil",
+    "noActiveProfile": "Işjeň profil ýok",
+    "active": "Işjeň",
+    "activated": "«{{profile}}» profili işjeňleşdirildi",
+    "activateFailed": "Profili işjeňleşdirip bolmady",
+    "deactivated": "Profil öçürildi",
+    "noProfiles": "Profil ýok.",
+    "noOverrides": "Aýratyn sazlama ýok",
+    "cameraCount_one": "{{count}} kamera",
+    "cameraCount_other": "{{count}} kamera",
+    "columnCamera": "Kamera",
+    "columnOverrides": "Profiliň aýratyn sazlamalary",
+    "baseConfig": "Esasy konfigurasiýa",
+    "addProfile": "Profil goşmak",
+    "newProfile": "Täze profil",
+    "profileNamePlaceholder": "mysal üçin, Goragda, Öýde ýok, Gije",
+    "friendlyNameLabel": "Profiliň ady",
+    "profileIdLabel": "Profiliň ID-si",
+    "profileIdDescription": "Konfigurasiýada we awtomatlaşdyrmada ulanylýan içki at",
+    "nameInvalid": "Diňe kiçi harp, san we aşaky çyzyk ulanyp bolýar",
+    "nameDuplicate": "Beýle atly profil eýýäm bar",
+    "error": {
+      "mustBeAtLeastTwoCharacters": "Azyndan 2 belgi bolmaly",
+      "mustNotContainPeriod": "Nokat bolmaly däl",
+      "alreadyExists": "Beýle ID-li profil eýýäm bar"
+    },
+    "renameProfile": "Profiliň adyny üýtgetmek",
+    "renameSuccess": "Profiliň täze ady: «{{profile}}»",
+    "deleteProfile": "Profili pozmak",
+    "deleteProfileConfirm": "«{{profile}}» profilini ähli kameralardan pozmak isleýärsiňizmi? Muny yzyna gaýtaryp bolmaýar.",
+    "deleteSuccess": "«{{profile}}» profili pozuldy",
+    "createSuccess": "«{{profile}}» profili döredildi",
+    "removeOverride": "Profiliň aýratyn sazlamasyny aýyrmak",
+    "deleteSection": "Bölümiň aýratyn sazlamalaryny pozmak",
+    "deleteSectionConfirm": "«{{section}}» bölüminiň aýratyn sazlamalaryny aýyrmak isleýärsiňizmi? Profil: {{profile}}, kamera: {{camera}}",
+    "deleteSectionSuccess": "«{{section}}» bölüminiň aýratyn sazlamalary aýryldy, profil: {{profile}}",
+    "enableSwitch": "Profilleri açmak",
+    "enabledDescription": "Profiller açyk. Aşakda täze profil dörediň, kamera konfigurasiýasynyň gerekli bölüminde üýtgeşme girizip, ýatda saklaň.",
+    "disabledDescription": "Profiller kamera sazlamalarynyň atly toplumlarydyr (mysal üçin, goragda, öýde ýok, gije). Olary islän wagtyňyz işjeňleşdirip bilersiňiz."
+  },
+  "unsavedChanges": "Ýatda saklanmadyk üýtgeşmeler bar",
+  "confirmReset": "Başdaky ýagdaýa getirmegi tassyklaň",
+  "resetToDefaultDescription": "Bu bölümdäki ähli sazlamalar başdaky bahalaryna gaýtarylar. Muny yzyna gaýtaryp bolmaýar.",
+  "resetToGlobalDescription": "Bu bölümdäki sazlamalar umumy bahalara gaýtarylar. Muny yzyna gaýtaryp bolmaýar.",
+  "go2rtcStreams": {
+    "title": "go2rtc akymlary",
+    "description": "Kamera akymlaryny paýlaýan go2rtc sazlamalaryny dolandyryň. Her akymyň ady we bir ýa-da birnäçe salgysy bolýar.",
+    "addStream": "Akym goşmak",
+    "addStreamDesc": "Täze akymyň adyny giriziň. Kameranyň konfigurasiýasynda akym şu at bilen görkezilýär.",
+    "addUrl": "Salgy goşmak",
+    "sourceNumber": "Çeşme {{index}}",
+    "streamName": "Akymyň ady",
+    "streamNamePlaceholder": "mysal üçin, front_door",
+    "streamUrlPlaceholder": "mysal üçin, rtsp://user:pass@192.168.1.100/stream",
+    "deleteStream": "Akymy pozmak",
+    "deleteStreamConfirm": "\"{{streamName}}\" akymyny pozmak isleýärsiňizmi? Bu akymy ulanýan kameralar işlemän biler.",
+    "noStreams": "go2rtc akymy goşulmadyk. Başlamak üçin akym goşuň.",
+    "validation": {
+      "nameRequired": "Akymyň adyny giriziň",
+      "nameDuplicate": "Beýle atly akym eýýäm bar",
+      "nameInvalid": "Akymyň adynda diňe harp, san, aşaky çyzyk we defis bolup biler",
+      "urlRequired": "Azyndan bir salgy gerek"
+    },
+    "renameStream": "Akymyň adyny üýtgetmek",
+    "renameStreamDesc": "Bu akyma täze at giriziň. Ady üýtgese, akymy öňki ady bilen ulanýan kameralar ýa-da beýleki akymlar işlemän biler.",
+    "newStreamName": "Akymyň täze ady",
+    "ffmpeg": {
+      "useFfmpegModule": "Laýyklyk tertibini ulanmak (ffmpeg)",
+      "video": "Wideo",
+      "audio": "Ses",
+      "hardware": "Enjam tizleşdirmesi",
+      "videoCopy": "Üýtgetmezden geçirmek",
+      "videoH264": "H.264 görnüşine öwürmek",
+      "videoH265": "H.265 görnüşine öwürmek",
+      "videoExclude": "Aýyrmak",
+      "audioCopy": "Üýtgetmezden geçirmek",
+      "audioAac": "AAC görnüşine öwürmek",
+      "audioOpus": "Opus görnüşine öwürmek",
+      "audioPcmu": "PCM μ-law görnüşine öwürmek",
+      "audioPcma": "PCM A-law görnüşine öwürmek",
+      "audioPcm": "PCM görnüşine öwürmek",
+      "audioMp3": "MP3 görnüşine öwürmek",
+      "audioExclude": "Aýyrmak",
+      "hardwareNone": "Enjam tizleşdirmesiz",
+      "hardwareAuto": "Awtomatik (maslahat berilýär)",
+      "addVideoCodec": "Wideo kodegini goşmak",
+      "addAudioCodec": "Ses kodegini goşmak",
+      "removeCodec": "Kodegi aýyrmak"
+    }
+  },
+  "birdseye": {
+    "cameraOrder": {
+      "label": "Kameralaryň tertibi",
+      "description": "Birdseye görnüşindäki tertibini bellemek üçin kameralary süýräň.",
+      "reorderHandle": "Tertibini üýtgetmek üçin süýräň",
+      "saving": "Ýatda saklanýar…",
+      "saved": "Ýatda saklandy"
+    }
+  },
+  "notificationTtl": {
+    "immediate": "Derrew",
+    "reliable": "Ygtybarly"
+  },
+  "retainMode": {
+    "all": "Ählisi",
+    "motion": "Hereket",
+    "active_objects": "Hereketdäki obýektler"
+  },
+  "previewQuality": {
+    "very_high": "Örän ýokary",
+    "high": "Ýokary",
+    "medium": "Orta",
+    "low": "Pes",
+    "very_low": "Örän pes"
+  },
+  "ui": {
+    "timeFormat": {
+      "browser": "Brauzer boýunça",
+      "12hour": "12 sagatlyk",
+      "24hour": "24 sagatlyk"
+    },
+    "unitSystem": {
+      "metric": "Metrik",
+      "imperial": "Iňlis ölçegleri"
+    }
+  },
+  "review": {
+    "imageSource": {
+      "recordings": "Ýazgylar",
+      "previews": "Gysga wideolar"
+    },
+    "frameMode": {
+      "frames": "Kadrlar",
+      "annotated_frames": "Bellikli kadrlar"
+    }
+  },
+  "logger": {
+    "logLevel": {
+      "debug": "Barlag",
+      "info": "Maglumat",
+      "warning": "Üns beriň",
+      "error": "Ýalňyşlyk",
+      "critical": "Howply"
+    }
+  },
+  "onvif": {
+    "profileAuto": "Awtomatik",
+    "profileLoading": "Profiller ýüklenýär…",
+    "autotracking": {
+      "zooming": {
+        "disabled": "Öçük"
+      }
+    }
+  },
+  "modelSize": {
+    "small": "Kiçi",
+    "large": "Uly"
+  },
+  "configMessages": {
+    "review": {
+      "recordDisabled": "Ýazgy öçük, wakalar döremez.",
+      "recordRuntimeDisabled": "Ýazgy konfigurasiýada açyk, ýöne häzir bu kamerada öçürilen, şonuň üçin wakalar döremez. Ony kameranyň göni ýaýlym sahypasynda ýene açyň ýa-da işjeň profiliň öçürýändigini barlaň.",
+      "detectDisabled": "Obýekt anyklama öçük. Duýduryşlar we anyklamalar diňe obýekt anyklananda döreýär.",
+      "detectRuntimeDisabled": "Obýekt anyklama konfigurasiýada açyk, ýöne häzir bu kamerada öçürilen. Duýduryşlar we anyklamalar diňe obýekt anyklananda döreýär. Ony kameranyň göni ýaýlym sahypasynda ýene açyň ýa-da işjeň profiliň öçürýändigini barlaň.",
+      "allNonAlertDetections": "Duýduryş bolmadyk ähli hereketler anyklama hasaplanar.",
+      "genaiImageSourceRecordingsRecordDisabled": "Suratyň çeşmesi hökmünde «recordings» saýlanan, ýöne ýazgy öçük. Frigate gysga wideolaryň kadrlaryny ulanar.",
+      "genaiImageSourceRecordingsRecordRuntimeDisabled": "Suratyň çeşmesi hökmünde «recordings» saýlanan, ýöne ýazgy konfigurasiýada açyk bolsa-da, häzir bu kamerada öçürilen. Frigate gysga wideolaryň kadrlaryny ulanar."
+    },
+    "live": {
+      "noGo2rtcStream": "Bu kameranyň göni ýaýlymy ýönekeý pleýerde görkezilýär: kadr az we ses ýok. Bökdençsiz wideo we ses üçin bu kamera go2rtc akymyny goşuň."
+    },
+    "audio": {
+      "noAudioRole": "Hiç bir akyma «audio» roly berilmedik. Ses anyklamagyň işlemegi üçin bu roly bir akyma bermeli."
+    },
+    "audioTranscription": {
+      "audioDetectionDisabled": "Bu kamerada ses anyklama öçük. Sesi tekste öwürmek üçin ses anyklama açyk bolmaly.",
+      "audioDetectionRuntimeDisabled": "Ses anyklama konfigurasiýada açyk, ýöne häzir bu kamerada öçürilen, şonuň üçin ses tekste öwrülmez. Ony kameranyň göni ýaýlym sahypasynda ýene açyň ýa-da işjeň profiliň öçürýändigini barlaň.",
+      "genaiProviderSelected": "GenAI prowaýderi saýlanan, şonuň üçin enjam we modeliň ölçegi hasaba alynmaýar."
+    },
+    "detect": {
+      "fpsGreaterThanFive": "Anyklama üçin sekuntda 5-den köp kadr maslahat berilmeýär. Uly baha ulgamy haýalladyp biler we peýda bermez.",
+      "resolutionNotProbed": "Frigate bu kameranyň «detect» akymynyň ölçegini kesgitläp bilmedi, şonuň üçin 1280x720 ulanylýar. Bu ölçeg kamera gabat gelmän biler. Akymyň hakyky inini we beýikligini giriziň.",
+      "disabled": "Obýekt anyklama öçük. Suratlar, wakalar we akylly funksiýalar (ýüz tanamak, ulag belgisini tanamak, emeli aň) işlemez.",
+      "runtimeDisabled": "Obýekt anyklama konfigurasiýada açyk, ýöne häzir bu kamerada öçürilen. Ol kameranyň göni ýaýlym sahypasynda ýene açylýança ýa-da işjeň profil ony öçürmegi bes edýänçä suratlar, wakalar we akylly funksiýalar (ýüz tanamak, ulag belgisini tanamak, emeli aň) işlemez.",
+      "sceneWithoutModel": "Bu sahna üçin anyklama modeli goşulmadyk, şonuň üçin kamera «Adaty» modeli ulanýar. Kameranyň öz modeli bolar ýaly bu sahna üçin model goşuň.",
+      "resolutionShouldBeMultipleOfFour": "Gowy netije üçin anyklama şekiliniň ini we beýikligi 4-e bölünmeli. Beýleki jübüt sanlarda şekil biraz bozulyp biler.",
+      "aspectRatioMismatch": "Girizen iniňiz we beýikligiňiz häzirki anyklama ölçeginiň gatnaşygyna gabat gelmeýär. Şekil süýnüp ýa-da bozulyp biler.",
+      "maxFramesSet": "Kadr çägi bellenilse, gozganman duran obýektler adaty tertipde yzarlanmaýar. Bu örän seýrek gerek bolýar, seresaplylyk bilen ulanyň.",
+      "squareResolution": "Inedördül anyklama ölçegi adaty däl. Ini we beýikligi anyklama modeliniň ölçegine däl-de, kameranyň şekiliniň gatnaşygyna (mysal üçin, 16:9) gabat gelmeli. Gatnaşyk nädogry bolsa, şekil süýner we anyklamagyň takyklygy peseler.",
+      "resolutionHigh": "Bu anyklama ölçegi maslahat berilýäninden uly. Ol ulgamy köp ýükläp biler, ýöne anyklamagyň takyklygyny artdyrmaz. Kameralaryň köpüsi üçin 1080p ýa-da ondan kiçi ölçeg maslahat berilýär.",
+      "globalResolutionMultipleCameras": "Birnäçe kamera bar, ýöne anyklama ölçegi hemmesi üçin umumy bellenen. Kameralaryň ölçegi we gatnaşygy birmeňzeş bolmasa, ini we beýikligi her kamera üçin aýratyn belläň."
+    },
+    "model": {
+      "optimizedFor320": "Frigate 320x320 ölçegli model bilen iň gowy işleýär, köp ýagdaýda şony saýlamaly. 640x640 ölçegli model haýalrak we diňe käbir ýagdaýlarda peýdaly.",
+      "inputDimensionsNotDetectResolution": "Modeliň ini we beýikligi kameranyň anyklama ölçegi däl-de, anyklama modeliniň giriş ölçegidir. Olar ulanýan modeliňiziň ölçegine gabat gelmeli, köplenç 320x320 ýa-da 640x640."
+    },
+    "ffmpeg": {
+      "hwaccelManualNotRecommended": "Enjam tizleşdirmesiniň parametrlerini özüňiz ýazmak maslahat berilmeýär. Aýratyn sebäp ýok bolsa, enjamyňyza laýyk taýýar sazlamany saýlaň.",
+      "inputsMissingGo2rtcStream": "Aşakdaky akymlaryň biri indi ýok go2rtc akymyny görkezýär. Bar bolan akymy saýlaň ýa-da kameranyň salgysyny özüňiz giriziň, ýogsam kamera birikmez."
+    },
+    "objects": {
+      "genaiNoDescriptionsProvider": "Beýan döretmek üçin «descriptions» roly berlen GenAI prowaýderi gerek."
+    },
+    "faceRecognition": {
+      "globalDisabled": "Bu kamerada ýüz tanamagyň işlemegi üçin ilki akylly funksiýalarda ýüz tanamagy açmaly.",
+      "personNotTracked": "Ýüz tanamak üçin «person» obýekti yzarlanmaly. Bu kameranyň «Obýektler» bölüminde «person» açyň.",
+      "modelSizeLarge": "«large» modeliň çalt işlemegi üçin wideokarta ýa-da NPU gerek. Diňe prosessorly ulgamda «small» ulanyň."
+    },
+    "lpr": {
+      "globalDisabled": "Bu kamerada ulag belgisini tanamagyň işlemegi üçin ilki akylly funksiýalarda ulag belgisini tanamagy açmaly.",
+      "vehicleNotTracked": "Ulag belgisini tanamak üçin ulag yzarlanmaly. Bu kameranyň «Obýektler» bölüminde «car» ýa-da başga ulag görnüşini açyň.",
+      "modelSizeLarge": "«large» model birnäçe setirli ulag belgileri üçin niýetlenen. «small» model çaltrak işleýär. Ýurduňyzda birnäçe setirli belgiler ulanylmaýan bolsa, «small» saýlaň."
+    },
+    "record": {
+      "noRecordRole": "«record» roly berlen akym ýok. Ýazgy işlemez.",
+      "noRecordSubRole": "Hiç bir akyma «record_sub» roly berilmedik. Goşmaça akymyň ýazgysy işlemez.",
+      "profileBaseDisabled": "Bu kameranyň esasy konfigurasiýasynda ýazgy öçük, şonuň üçin ony profilde açmak täsir etmeýär. Ýazgyny esasy konfigurasiýada açyň we gerek bolanda profilde öçüriň."
+    },
+    "notifications": {
+      "profileBaseDisabled": "Hiç bir kameranyň esasy konfigurasiýasynda bildirişler açyk däl, şonuň üçin olary profilde açmak täsir etmeýär. Azyndan bir kameranyň esasy konfigurasiýasynda bildirişleri açyň.",
+      "ttlDelay": "Bildiriş 30 sekunda çenli gijä galyp biler we waka tamamlanandan soň-da göni ýaýlymy açyp biler."
+    },
+    "birdseye": {
+      "objectTrackingDetectDisabled": "Birdseye yzarlanýan obýektleri görkezýär, ýöne bu kamerada obýekt anyklama öçük. Kamera Birdseye görnüşinde görünmez.",
+      "objectTrackingDetectRuntimeDisabled": "Birdseye yzarlanýan obýektleri görkezýär, ýöne obýekt anyklama konfigurasiýada açyk bolsa-da, häzir bu kamerada öçürilen. Ol kameranyň göni ýaýlym sahypasynda ýene açylýança ýa-da işjeň profil ony öçürmegi bes edýänçä kamera Birdseye görnüşinde görünmez."
+    },
+    "snapshots": {
+      "detectDisabled": "Obýekt anyklama öçük. Suratlar yzarlanýan obýektlerden alynýar, şonuň üçin olar döredilmez.",
+      "detectRuntimeDisabled": "Obýekt anyklama konfigurasiýada açyk, ýöne häzir bu kamerada öçürilen, şonuň üçin suratlar döredilmez. Ony kameranyň göni ýaýlym sahypasynda ýene açyň ýa-da işjeň profiliň öçürýändigini barlaň."
+    },
+    "semanticSearch": {
+      "jinav2SmallModelSize": "Jina V2 modeliniň «small» ölçegi operatiw ýady we prosessory köp ýükleýär. «large» modeli aýratyn wideokarta bilen ulanmak maslahat berilýär."
+    },
+    "onvif": {
+      "autotrackingNoZones": "Awtomatik yzarlamak üçin azyndan bir zolak gerek. «Maskalar / Zolaklar» bölüminde bu kamera üçin zolak dörediň, soň ony aşakda hökmany zolak hökmünde saýlaň."
+    }
+  },
+  "detectionModels": {
+    "title": "Anyklama modelleri",
+    "description": "Obýekt anyklama modellerini we olaryň işlejek enjamlaryny sazlaň. Käbir kameralara başgaça öwredilen model (mysal üçin, ýylylyk kameralary üçin) gerek bolsa, sahna üçin aýratyn model goşuň. Haýsy modeliň ulanyljakdygy kameranyň anyklama sazlamalaryndaky sahna bagly.",
+    "addModel": "Model goşmak",
+    "cameras_one": "{{count}} kamera",
+    "cameras_other": "{{count}} kamera",
+    "scene": {
+      "label": "Sahna",
+      "description": "Bu modeli ulanýan kameralar üçin at. Kameranyň anyklama sazlamalarynda şol bir sahna görkezilse, şu model ulanylýar; sahna görkezilmedik kameralar «Adaty» modeli ulanýar. Sahnalar dürli modeller üçindir, bir modeli birnäçe enjama bölmek üçin däl: şol bir model faýlyny ulanýan modeller birleşdirilýär."
+    },
+    "scenes": {
+      "default": "Adaty"
+    },
+    "hardware": {
+      "label": "Enjam",
+      "placeholder": "Enjam saýlaň",
+      "loading": "Anyklama enjamlary gözlenýär…",
+      "none": "Enjam saýlanmadyk",
+      "claimedBy": "ulanýan: {{scene}}",
+      "detectorCount": "Detektorlar",
+      "countRecommended_one": "{{count}} kamera üçin maslahat berilýär",
+      "countRecommended_other": "{{count}} kamera üçin maslahat berilýär",
+      "unrecognized": "Bu model şu ulgamda tapylmadyk enjam üçin sazlanan: {{devices}}",
+      "description": "Bu modeliň anyklama geçirýän enjamy.",
+      "detectorCountDescription": "Bu enjamda näçe anyklama prosesi işlemeli. Detektor köp bolsa, köp kamera ýetişýär, ýöne enjamyň ýady köpräk ulanylýar.",
+      "unitsDescription": "Her enjam öz anyklama prosesini işledýär. Coral ýaly paýlaşyp bolmaýan enjamy diňe bir model ulanyp bilýär."
+    },
+    "tabs": {
+      "custom": "Öz modeliňiz"
+    },
+    "plusModel": {
+      "noModelSelected": "Frigate+ modelini saýlaň"
+    }
+  }
+}

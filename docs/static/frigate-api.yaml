@@ -94,7 +94,7 @@ paths:
       description: |-
         **Access:** Any authenticated user.
 
-        Returns the current authenticated user's profile including username, role, allowed cameras, whether the user can access every enabled camera, and whether the user may read the action log. This endpoint requires authentication and returns information about the user's permissions.
+        Returns the current authenticated user's profile including username, role, allowed cameras, and whether the user can access every enabled camera. This endpoint requires authentication and returns information about the user's permissions.
       operationId: profile_profile_get
       responses:
         '200':
@@ -378,13 +378,12 @@ paths:
           schema:
             type: string
             title: Stream Name
-        - name: src
-          in: query
-          required: false
-          schema:
-            type: string
-            default: ''
-            title: Src
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Go2rtcStreamBody'
       responses:
         '200':
           description: Successful Response
@@ -468,8 +467,15 @@ paths:
     get:
       tags:
         - Camera
-      summary: Ffprobe
-      operationId: ffprobe_ffprobe_get
+      summary: Ffprobe Camera
+      description: |-
+        **Access:** Admin role required.
+
+        Probe the streams of a configured camera, given as camera:<name>.
+
+        An address can hold a password and a query string ends up in access logs,
+        so probing an address takes the POST route.
+      operationId: ffprobe_camera_ffprobe_get
       parameters:
         - name: paths
           in: query
@@ -500,7 +506,36 @@ paths:
       security:
         - frigateAdminAuth: []
       x-required-role: admin
-      description: '**Access:** Admin role required.'
+    post:
+      tags:
+        - Camera
+      summary: Ffprobe
+      description: |-
+        **Access:** Admin role required.
+
+        Probe stream addresses, or the streams of a camera, with ffprobe.
+      operationId: ffprobe_ffprobe_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FfprobeBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
   /keyframe_analysis:
     get:
       tags:
@@ -537,7 +572,7 @@ paths:
         - frigateAdminAuth: []
       x-required-role: admin
   /ffprobe/snapshot:
-    get:
+    post:
       tags:
         - Camera
       summary: Ffprobe Snapshot
@@ -545,22 +580,13 @@ paths:
         **Access:** Admin role required.
 
         Get a snapshot from a stream URL using ffmpeg.
-      operationId: ffprobe_snapshot_ffprobe_snapshot_get
-      parameters:
-        - name: url
-          in: query
-          required: false
-          schema:
-            type: string
-            default: ''
-            title: Url
-        - name: timeout
-          in: query
-          required: false
-          schema:
-            type: integer
-            default: 10
-            title: Timeout
+      operationId: ffprobe_snapshot_ffprobe_snapshot_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FfprobeSnapshotBody'
       responses:
         '200':
           description: Successful Response
@@ -577,7 +603,7 @@ paths:
         - frigateAdminAuth: []
       x-required-role: admin
   /reolink/detect:
-    get:
+    post:
       tags:
         - Camera
       summary: Reolink Detect
@@ -588,29 +614,13 @@ paths:
 
         Queries the Reolink camera API to determine the camera's resolution
         and recommends either http-flv (for 5MP and below) or rtsp (for higher resolutions).
-      operationId: reolink_detect_reolink_detect_get
-      parameters:
-        - name: host
-          in: query
-          required: false
-          schema:
-            type: string
-            default: ''
-            title: Host
-        - name: username
-          in: query
-          required: false
-          schema:
-            type: string
-            default: ''
-            title: Username
-        - name: password
-          in: query
-          required: false
-          schema:
-            type: string
-            default: ''
-            title: Password
+      operationId: reolink_detect_reolink_detect_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReolinkDetectBody'
       responses:
         '200':
           description: Successful Response
@@ -627,57 +637,21 @@ paths:
         - frigateAdminAuth: []
       x-required-role: admin
   /onvif/probe:
-    get:
+    post:
       tags:
         - Camera
       summary: Probe ONVIF device
       description: |-
         **Access:** Admin role required.
 
-        Probe an ONVIF device to determine capabilities and optionally test available stream URIs. Query params: host (required), port (default 80), username, password, test (boolean), auth_type (basic or digest, default basic).
-      operationId: onvif_probe_onvif_probe_get
-      parameters:
-        - name: host
-          in: query
-          required: false
-          schema:
-            type: string
-            title: Host
-        - name: port
-          in: query
-          required: false
-          schema:
-            type: integer
-            default: 80
-            title: Port
-        - name: username
-          in: query
-          required: false
-          schema:
-            type: string
-            default: ''
-            title: Username
-        - name: password
-          in: query
-          required: false
-          schema:
-            type: string
-            default: ''
-            title: Password
-        - name: test
-          in: query
-          required: false
-          schema:
-            type: boolean
-            default: false
-            title: Test
-        - name: auth_type
-          in: query
-          required: false
-          schema:
-            type: string
-            default: basic
-            title: Auth Type
+        Probe an ONVIF device to determine capabilities and optionally test available stream URIs. Body fields: host (required), port (default 80), username, password, test (boolean), auth_type (basic or digest, default basic).
+      operationId: onvif_probe_onvif_probe_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OnvifProbeBody'
       responses:
         '200':
           description: Successful Response
@@ -8981,6 +8955,33 @@ components:
                 "john_doe": ["face1.webp", "face2.jpg"],
                 "jane_smith": ["face3.png"]
             }
+    FfprobeBody:
+      properties:
+        paths:
+          type: string
+          title: Paths
+          description: Stream address, several separated by commas, or 
+            camera:<name>
+          default: ''
+        detailed:
+          type: boolean
+          title: Detailed
+          default: false
+      type: object
+      title: FfprobeBody
+    FfprobeSnapshotBody:
+      properties:
+        url:
+          type: string
+          title: Url
+          description: Stream address
+          default: ''
+        timeout:
+          type: integer
+          title: Timeout
+          default: 10
+      type: object
+      title: FfprobeSnapshotBody
     GenAIProbeBody:
       properties:
         provider:
@@ -9071,6 +9072,15 @@ components:
         - success
         - message
       title: GenericResponse
+    Go2rtcStreamBody:
+      properties:
+        src:
+          type: string
+          title: Src
+          description: Stream source
+          default: ''
+      type: object
+      title: Go2rtcStreamBody
     HTTPValidationError:
       properties:
         detail:
@@ -9365,6 +9375,38 @@ components:
       required:
         - id
       title: NoticeIdBody
+    OnvifProbeBody:
+      properties:
+        host:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Host
+          description: Device host or IP address
+        port:
+          type: integer
+          title: Port
+          default: 80
+        username:
+          type: string
+          title: Username
+          default: ''
+        password:
+          type: string
+          title: Password
+          default: ''
+        test:
+          type: boolean
+          title: Test
+          description: Run ffprobe on the found streams
+          default: false
+        auth_type:
+          type: string
+          title: Auth Type
+          description: basic or digest
+          default: basic
+      type: object
+      title: OnvifProbeBody
     PlaybackSourceEnum:
       type: string
       enum:
@@ -9418,6 +9460,22 @@ components:
       required:
         - new_name
       title: RenameFaceBody
+    ReolinkDetectBody:
+      properties:
+        host:
+          type: string
+          title: Host
+          default: ''
+        username:
+          type: string
+          title: Username
+          default: ''
+        password:
+          type: string
+          title: Password
+          default: ''
+      type: object
+      title: ReolinkDetectBody
     ReviewActivityMotionResponse:
       properties:
         start_time:

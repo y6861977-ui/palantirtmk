@@ -1,0 +1,102 @@
+{
+  "description": {
+    "addFace": "Ýüzler sanawyna täze adam goşmak üçin ilkinji suraty ýükläň.",
+    "placeholder": "Bu adamyň adyny giriziň",
+    "invalidName": "Ady nädogry. Atda diňe harp, san, boşluk, apostrof, aşaky çyzyk we defis bolup biler.",
+    "nameCannotContainHash": "Atda # belgisi bolmaly däl."
+  },
+  "details": {
+    "timestamp": "Sene we wagt",
+    "unknown": "Näbelli",
+    "scoreInfo": "Takyklyk ähli ýüzleriň takyklygynyň ortaça bahasydyr. Suratda ýüz näçe uly bolsa, onuň täsiri şonça köp."
+  },
+  "documentTitle": "Ýüzler - Frigate",
+  "uploadFaceImage": {
+    "title": "Ýüzüň suratyny ýüklemek",
+    "desc": "Ýüzi tapmak we şu sanawa goşmak üçin surat ýükläň: {{pageToggle}}"
+  },
+  "collections": "Sanawlar",
+  "createFaceLibrary": {
+    "new": "Täze ýüz goşmak",
+    "nextSteps": "Gowy netije almak üçin:<li>«Soňky tanalanlar» bölüminde her adam üçin surat saýlap, modeli öwrediň.</li><li>Göni öňünden düşürilen suratlary ulanyň; ýüz gapdaldan görünýän suratlary ulanmaň.</li></ul>"
+  },
+  "steps": {
+    "faceName": "Ady giriziň",
+    "uploadFace": "Ýüzüň suratyny ýüklemek",
+    "nextSteps": "Indiki ädimler",
+    "description": {
+      "uploadFace": "Şu adamyň ýüzi göni öňünden görünýän suratyny ýükläň: {{name}}. Diňe ýüzi galdyryp kesmek hökman däl."
+    }
+  },
+  "train": {
+    "title": "Soňky tanalanlar",
+    "titleShort": "Soňkular",
+    "aria": "Soňky tanalanlary saýlamak",
+    "empty": "Soňky wagtda tanalan ýüz ýok",
+    "emptyNoLibrary": {
+      "title": "Ýüz ýükläň",
+      "description": "Ýüz tanamagyň işlemegi üçin azyndan bir ýüz goşmaly."
+    }
+  },
+  "deleteFaceLibrary": {
+    "title": "Ady pozmak",
+    "desc": "Bu sanawy pozmak isleýärsiňizmi: {{name}}? Oňa degişli ähli ýüzler hemişelik pozular."
+  },
+  "deleteFaceAttempts": {
+    "title": "Ýüzleri pozmak",
+    "desc_one": "{{count}} ýüzi pozmak isleýärsiňizmi? Muny yzyna gaýtaryp bolmaýar.",
+    "desc_other": "{{count}} ýüzi pozmak isleýärsiňizmi? Muny yzyna gaýtaryp bolmaýar."
+  },
+  "renameFace": {
+    "title": "Ady üýtgetmek",
+    "desc": "Täze at giriziň. Häzirki ady: {{name}}"
+  },
+  "button": {
+    "deleteFaceAttempts": "Ýüzleri pozmak",
+    "addFace": "Ýüz goşmak",
+    "renameFace": "Ady üýtgetmek",
+    "deleteFace": "Ýüzi pozmak",
+    "uploadImage": "Surat ýüklemek",
+    "reprocessFace": "Ýüzi täzeden tanamak"
+  },
+  "imageEntry": {
+    "validation": {
+      "selectImage": "Surat faýlyny saýlaň.",
+      "heicConversionFailed": "Bu HEIC suratyny öwrüp bolmady. Ony JPEG görnüşinde ýatda saklap synanyşyň."
+    },
+    "converting": "Surat öwrülýär…",
+    "dropActive": "Suraty şu ýere taşlaň…",
+    "dropInstructions": "Suraty şu ýere süýräň ýa-da goýuň, ýa bolmasa saýlamak üçin basyň",
+    "maxSize": "Iň uly göwrümi: {{size}} MB"
+  },
+  "nofaces": "Ýüz ýok",
+  "trainFaceAs": "Ýüzi şu at bilen öwretmek:",
+  "trainFace": "Ýüzi öwretmek",
+  "reclassifyFaceAs": "Ýüzi şu ada geçirmek:",
+  "reclassifyFace": "Ýüzi başga ada geçirmek",
+  "toast": {
+    "success": {
+      "uploadedImage": "Surat ýüklendi.",
+      "addFaceLibrary": "{{name}} ýüzler sanawyna goşuldy!",
+      "deletedFace_one": "{{count}} ýüz pozuldy.",
+      "deletedFace_other": "{{count}} ýüz pozuldy.",
+      "deletedName_zero": "Boş sanaw pozuldy.",
+      "deletedName_one": "{{count}} ýüz pozuldy.",
+      "deletedName_other": "{{count}} ýüz pozuldy.",
+      "renamedFace": "Täze ady: {{name}}",
+      "trainedFace": "Ýüz öwredildi.",
+      "reclassifiedFace": "Ýüz başga ada geçirildi.",
+      "updatedFaceScore": "Ýüzüň takyklygy täzelendi: {{name}} ({{score}})."
+    },
+    "error": {
+      "uploadingImageFailed": "Suraty ýükläp bolmady: {{errorMessage}}",
+      "addFaceLibraryFailed": "Ýüze at goýup bolmady: {{errorMessage}}",
+      "deleteFaceFailed": "Pozup bolmady: {{errorMessage}}",
+      "deleteNameFailed": "Ady pozup bolmady: {{errorMessage}}",
+      "renameFaceFailed": "Ady üýtgedip bolmady: {{errorMessage}}",
+      "trainFailed": "Öwredip bolmady: {{errorMessage}}",
+      "reclassifyFailed": "Ýüzi başga ada geçirip bolmady: {{errorMessage}}",
+      "updateFaceScoreFailed": "Ýüzüň takyklygyny täzeläp bolmady: {{errorMessage}}"
+    }
+  }
+}

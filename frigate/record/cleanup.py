@@ -21,6 +21,7 @@ from frigate.const import (
     STREAM_TYPE_MAIN,
     STREAM_TYPE_SUB,
 )
+from frigate.db.rows import iterate_and_close
 from frigate.models import Previews, Recordings, ReviewSegment, UserReviewStatus
 from frigate.util.builtin import clear_and_unlink
 from frigate.util.media import remove_empty_directories
@@ -159,7 +160,7 @@ class RecordingCleanup(threading.Thread):
         # Get the timestamp for cutoff of retained days
 
         # Get recordings to check for expiration
-        recordings = (
+        recordings = iterate_and_close(
             Recordings.select(
                 Recordings.id,
                 Recordings.start_time,
@@ -187,7 +188,6 @@ class RecordingCleanup(threading.Thread):
             )
             .order_by(Recordings.start_time)
             .namedtuples()
-            .iterator()
         )
 
         maybe_empty_dirs = set()
@@ -284,7 +284,7 @@ class RecordingCleanup(threading.Thread):
         """
         maybe_empty_dirs: set[Path] = set()
 
-        previews = (
+        previews = iterate_and_close(
             Previews.select(
                 Previews.id,
                 Previews.start_time,
@@ -298,7 +298,6 @@ class RecordingCleanup(threading.Thread):
             )
             .order_by(Previews.start_time)
             .namedtuples()
-            .iterator()
         )
 
         # expire previews
@@ -381,7 +380,7 @@ class RecordingCleanup(threading.Thread):
             if camera in self.config.cameras:
                 continue
 
-            no_camera_recordings = (
+            no_camera_recordings = iterate_and_close(
                 Recordings.select(
                     Recordings.id,
                     Recordings.path,
@@ -391,7 +390,6 @@ class RecordingCleanup(threading.Thread):
                     Recordings.end_time < expire_before,
                 )
                 .namedtuples()
-                .iterator()
             )
 
             for recording in no_camera_recordings:

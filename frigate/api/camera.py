@@ -19,6 +19,7 @@ from ruamel.yaml import YAML
 from zeep.exceptions import Fault, TransportError
 from zeep.transports import AsyncTransport
 
+from frigate.action_log.api import set_finish_details
 from frigate.api.auth import (
     _get_stream_owner_cameras,
     allow_any_authenticated,
@@ -27,7 +28,14 @@ from frigate.api.auth import (
     require_role,
 )
 from frigate.api.config_util import swap_runtime_config
-from frigate.api.defs.request.app_body import CameraSetBody
+from frigate.api.defs.request.app_body import (
+    CameraSetBody,
+    FfprobeBody,
+    FfprobeSnapshotBody,
+    Go2rtcStreamBody,
+    OnvifProbeBody,
+    ReolinkDetectBody,
+)
 from frigate.api.defs.tags import Tags
 from frigate.config import FrigateConfig
 from frigate.config.camera.updater import (
@@ -172,8 +180,10 @@ def go2rtc_camera_stream(request: Request, stream_name: str):
 @router.put(
     "/go2rtc/streams/{stream_name}", dependencies=[Depends(require_role(["admin"]))]
 )
-def go2rtc_add_stream(request: Request, stream_name: str, src: str = ""):
+def go2rtc_add_stream(request: Request, stream_name: str, body: Go2rtcStreamBody):
     """Add or update a go2rtc stream configuration."""
+    src = body.src
+
     if src and is_restricted_go2rtc_api_source(src):
         logger.warning(
             "Rejected go2rtc stream '%s' with restricted source",
@@ -303,8 +313,29 @@ async def go2rtc_stream_bitrate(request: Request, stream_name: str):
 
 
 @router.get("/ffprobe", dependencies=[Depends(require_role(["admin"]))])
-def ffprobe(request: Request, paths: str = "", detailed: bool = False):
-    path_param = paths
+def ffprobe_camera(request: Request, paths: str = "", detailed: bool = False):
+    """Probe the streams of a configured camera, given as camera:<name>.
+
+    An address can hold a password and a query string ends up in access logs,
+    so probing an address takes the POST route.
+    """
+    if paths and not paths.startswith("camera:"):
+        return JSONResponse(
+            content={
+                "success": False,
+                "message": "Send stream addresses in the body of a POST request",
+            },
+            status_code=400,
+        )
+
+    return ffprobe(request, FfprobeBody(paths=paths, detailed=detailed))
+
+
+@router.post("/ffprobe", dependencies=[Depends(require_role(["admin"]))])
+def ffprobe(request: Request, body: FfprobeBody):
+    """Probe stream addresses, or the streams of a camera, with ffprobe."""
+    path_param = body.paths
+    detailed = body.detailed
 
     if not path_param:
         return JSONResponse(
@@ -478,10 +509,10 @@ async def keyframe_analysis(request: Request, camera: str = ""):
     return JSONResponse(content=result)
 
 
-@router.get("/ffprobe/snapshot", dependencies=[Depends(require_role(["admin"]))])
-def ffprobe_snapshot(request: Request, url: str = "", timeout: int = 10):
+@router.post("/ffprobe/snapshot", dependencies=[Depends(require_role(["admin"]))])
+def ffprobe_snapshot(request: Request, body: FfprobeSnapshotBody):
     """Get a snapshot from a stream URL using ffmpeg."""
-    if not url:
+    if not body.url:
         return JSONResponse(
             content={"success": False, "message": "URL parameter is required"},
             status_code=400,
@@ -490,7 +521,7 @@ def ffprobe_snapshot(request: Request, url: str = "", timeout: int = 10):
     config: FrigateConfig = request.app.frigate_config
 
     image_data, error = run_ffmpeg_snapshot(
-        config.ffmpeg, url, "mjpeg", timeout=timeout
+        config.ffmpeg, body.url, "mjpeg", timeout=body.timeout
     )
 
     if image_data:
@@ -512,14 +543,18 @@ def ffprobe_snapshot(request: Request, url: str = "", timeout: int = 10):
         )
 
 
-@router.get("/reolink/detect", dependencies=[Depends(require_role(["admin"]))])
-def reolink_detect(host: str = "", username: str = "", password: str = ""):
+@router.post("/reolink/detect", dependencies=[Depends(require_role(["admin"]))])
+def reolink_detect(body: ReolinkDetectBody):
     """
     Detect Reolink camera capabilities and recommend optimal protocol.
 
     Queries the Reolink camera API to determine the camera's resolution
     and recommends either http-flv (for 5MP and below) or rtsp (for higher resolutions).
     """
+    host = body.host
+    username = body.username
+    password = body.password
+
     if not host:
         return JSONResponse(
             content={"success": False, "message": "Host parameter is required"},
@@ -733,25 +768,17 @@ def _supports_continuous_pan_tilt(nodes) -> bool:
     return False
 
 
-@router.get(
+@router.post(
     "/onvif/probe",
     dependencies=[Depends(require_role(["admin"]))],
     summary="Probe ONVIF device",
     description=(
         "Probe an ONVIF device to determine capabilities and optionally test available stream URIs. "
-        "Query params: host (required), port (default 80), username, password, test (boolean), "
+        "Body fields: host (required), port (default 80), username, password, test (boolean), "
         "auth_type (basic or digest, default basic)."
     ),
 )
-async def onvif_probe(
-    request: Request,
-    host: str = Query(None),
-    port: int = Query(80),
-    username: str = Query(""),
-    password: str = Query(""),
-    test: bool = Query(False),
-    auth_type: str = Query("basic"),  # Add auth_type parameter
-):
+async def onvif_probe(request: Request, body: OnvifProbeBody):
     """
     Probe a single ONVIF device to determine capabilities.
 
@@ -762,7 +789,7 @@ async def onvif_probe(
     - Available presets
     - Autotracking support
 
-    Query Parameters:
+    Body fields:
         host: Device host/IP address (required)
         port: Device port (default 80)
         username: ONVIF username (optional)
@@ -773,6 +800,13 @@ async def onvif_probe(
     Returns:
         JSON with device capabilities information
     """
+    host = body.host
+    port = body.port
+    username = body.username
+    password = body.password
+    test = body.test
+    auth_type = body.auth_type
+
     if not host:
         return JSONResponse(
             content={"success": False, "message": "host parameter is required"},
@@ -1380,6 +1414,8 @@ async def delete_camera(
     counts, export_paths = await asyncio.to_thread(
         cleanup_camera_db, camera_name, delete_exports
     )
+
+    set_finish_details(request, {"deleted": counts})
 
     # Clean up media files in background thread
     await asyncio.to_thread(

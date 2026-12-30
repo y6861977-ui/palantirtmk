@@ -354,10 +354,11 @@ If you want a camera's historical data (review items, tracked objects, footage) 
 
 #### Runtime toggle persistence
 
-The Live view toggles for **camera on/off**, **detect**, **recordings**, **snapshots**, and **audio detection** (along with the equivalent MQTT `/set` topics) write the new state to `.runtime_state.json` next to your `config.yml`. The file is replayed on Frigate startup so your last-known toggle states survive a restart. Two interactions worth knowing:
+The Live view toggles for **camera on/off**, **detect**, **recordings**, **snapshots**, and **audio detection** (along with the equivalent MQTT `/set` topics) write the new state to `.runtime_state.json` next to your `config.yml`. The **motion** switch, which has an [MQTT topic](/integrations/mqtt#frigatecamera_namemotionset) but no Live view toggle, is stored the same way. The file is replayed on Frigate startup so your last-known toggle states survive a restart. While motion is switched off this way, the **Enable motion detection** field in **Settings → Camera configuration → Motion detection** is marked **Overridden (Live)**. To switch it back on, use the MQTT topic or turn detect on. Interactions worth knowing:
 
 - **Settings UI saves win.** When you save a field through **Settings → Global configuration**, the matching entry is cleared from `.runtime_state.json` so the new value in your config file is the durable source.
 - **Switching profiles clears all runtime overrides.** Activating or deactivating a [profile](/configuration/profiles) is treated as a deliberate state change, so the file is wiped to avoid stale overrides replaying on top of the new profile.
+- **Object detection requires motion detection.** Motion cannot be turned off while detect is on, and turning detect on also turns motion on. This applies to stored states too: if detect is enabled in the configuration file after motion was turned off by hand, motion is turned back on.
 
 If you hand-edit `config.yml` while runtime overrides exist, the overrides will still replay on restart. Delete `.runtime_state.json` to reset to the YAML-defined defaults.
 

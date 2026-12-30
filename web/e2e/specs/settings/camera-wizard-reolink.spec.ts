@@ -12,6 +12,7 @@ import type { Page } from "@playwright/test";
 
 const FLV_PATH = "channel0_main.bcs";
 const RTSP_PATH = "Preview_01_main";
+const PASSWORD = "invented-pw";
 const RTSP_WARNING = "Reolink RTSP is not recommended";
 const HTTP_WARNING = "Reolink HTTP streams should use FFmpeg";
 
@@ -52,8 +53,8 @@ async function gotoStep3(
     route.fulfill({ json: { success: protocol !== null, protocol } }),
   );
   await page.route("**/api/ffprobe**", (route) => {
-    const paths = new URL(route.request().url()).searchParams.get("paths");
-    const isFlv = !!paths?.includes(FLV_PATH);
+    const { paths } = route.request().postDataJSON();
+    const isFlv = paths.includes(FLV_PATH);
     probed.push(isFlv ? FLV_PATH : RTSP_PATH);
     return route.fulfill({
       json: isFlv && !flvProbes ? FFPROBE_FAILED : FFPROBE_OK,
@@ -70,7 +71,7 @@ async function gotoStep3(
   await dialog.getByPlaceholder(/front_door/i).fill("reolink_test_camera");
   await dialog.getByPlaceholder("192.168.1.100").fill("192.168.1.100");
   await dialog.getByPlaceholder("Optional").first().fill("admin");
-  await dialog.getByPlaceholder("Optional").last().fill("pw");
+  await dialog.getByPlaceholder("Optional").last().fill(PASSWORD);
   await dialog.getByText("Manual selection").click();
   await dialog.getByRole("combobox").click();
   await page.getByRole("option", { name: "Reolink" }).click();
@@ -99,6 +100,37 @@ test.describe("Camera wizard Reolink stream selection @medium @mobile", () => {
     ).toBeVisible();
   });
 
+  test("the password stays out of every request address", async ({
+    frigateApp,
+  }) => {
+    const { page } = frigateApp;
+    const urls: string[] = [];
+    const withPassword = new Set<string>();
+    page.on("request", (request) => {
+      urls.push(decodeURIComponent(request.url()));
+      if (request.postData()?.includes(PASSWORD)) {
+        withPassword.add(new URL(request.url()).pathname);
+      }
+    });
+
+    const { dialog } = await gotoStep3(page, {
+      protocol: "rtsp",
+      flvProbes: true,
+    });
+    await dialog.getByRole("button", { name: /^Next$/i }).click();
+    await expect(
+      dialog.getByRole("button", { name: /Save New Camera/i }),
+    ).toBeVisible();
+    await expect
+      .poll(() => [...withPassword].some((p) => p.includes("go2rtc/streams")))
+      .toBe(true);
+
+    expect(withPassword).toContain("/api/reolink/detect");
+    expect(withPassword).toContain("/api/ffprobe");
+    expect(withPassword).toContain("/api/ffprobe/snapshot");
+    expect(urls.filter((url) => url.includes(PASSWORD))).toEqual([]);
+  });
+
   test("above 5MP keeps http-flv when it probes", async ({ frigateApp }) => {
     const { dialog, probed } = await gotoStep3(frigateApp.page, {
       protocol: "rtsp",
@@ -110,7 +142,7 @@ test.describe("Camera wizard Reolink stream selection @medium @mobile", () => {
 
     const registered: string[] = [];
     await frigateApp.page.route("**/api/go2rtc/streams/**", (route) => {
-      const src = new URL(route.request().url()).searchParams.get("src");
+      const src = route.request().postDataJSON()?.src;
       if (src) registered.push(src);
       return route.fulfill({ json: {} });
     });

@@ -1,0 +1,381 @@
+{
+  "time": {
+    "untilForTime": "Möhleti: {{time}}",
+    "untilForRestart": "Frigate täzeden işledilýänçä.",
+    "untilRestart": "Täzeden işledilýänçä",
+    "never": "Hiç haçan",
+    "ago": "{{timeAgo}} öň",
+    "justNow": "Ýaňy-ýakynda",
+    "today": "Şu gün",
+    "yesterday": "Düýn",
+    "last7": "Soňky 7 gün",
+    "last14": "Soňky 14 gün",
+    "last30": "Soňky 30 gün",
+    "thisWeek": "Şu hepde",
+    "lastWeek": "Geçen hepde",
+    "thisMonth": "Şu aý",
+    "lastMonth": "Geçen aý",
+    "5minutes": "5 minut",
+    "10minutes": "10 minut",
+    "30minutes": "30 minut",
+    "1hour": "1 sagat",
+    "12hours": "12 sagat",
+    "24hours": "24 sagat",
+    "custom": "Başga wagt…",
+    "pm": "pm",
+    "am": "am",
+    "yr": "{{time}} ý.",
+    "year_one": "{{time}} ýyl",
+    "year_other": "{{time}} ýyl",
+    "mo": "{{time}} aý",
+    "month_one": "{{time}} aý",
+    "month_other": "{{time}} aý",
+    "d": "{{time}} gün",
+    "day_one": "{{time}} gün",
+    "day_other": "{{time}} gün",
+    "h": "{{time}} sag.",
+    "hour_one": "{{time}} sagat",
+    "hour_other": "{{time}} sagat",
+    "m": "{{time}} min",
+    "minute_one": "{{time}} minut",
+    "minute_other": "{{time}} minut",
+    "s": "{{time}} sek",
+    "second_one": "{{time}} sekunt",
+    "second_other": "{{time}} sekunt",
+    "formattedTimestamp": {
+      "12hour": "d MMM, h:mm:ss aaa",
+      "24hour": "d MMM, HH:mm:ss"
+    },
+    "formattedTimestamp2": {
+      "12hour": "dd.MM h:mm:ss aaa",
+      "24hour": "d MMM HH:mm:ss"
+    },
+    "formattedTimestampHourMinute": {
+      "12hour": "h:mm aaa",
+      "24hour": "HH:mm"
+    },
+    "formattedTimestampHourMinuteSecond": {
+      "12hour": "h:mm:ss aaa",
+      "24hour": "HH:mm:ss"
+    },
+    "formattedTimestampMonthDayHourMinute": {
+      "12hour": "d MMM, h:mm aaa",
+      "24hour": "d MMM, HH:mm"
+    },
+    "formattedTimestampMonthDayYear": {
+      "12hour": "d MMM yyyy",
+      "24hour": "d MMM yyyy"
+    },
+    "formattedTimestampMonthDayYearHourMinute": {
+      "12hour": "d MMM yyyy, h:mm aaa",
+      "24hour": "d MMM yyyy, HH:mm"
+    },
+    "formattedTimestampMonthDay": "d MMM",
+    "formattedTimestampFilename": {
+      "12hour": "dd-MM-yy-h-mm-ss-a",
+      "24hour": "dd-MM-yy-HH-mm-ss"
+    },
+    "inProgress": "Dowam edýär",
+    "invalidStartTime": "Başlangyç wagty nädogry",
+    "invalidEndTime": "Gutarýan wagty nädogry"
+  },
+  "unit": {
+    "speed": {
+      "mph": "mil/sag",
+      "kph": "km/sag"
+    },
+    "length": {
+      "feet": "fut",
+      "meters": "metr"
+    },
+    "data": {
+      "kbps": "kB/s",
+      "mbps": "MB/s",
+      "gbps": "GB/s",
+      "kbph": "kB/sagat",
+      "mbph": "MB/sagat",
+      "gbph": "GB/sagat"
+    }
+  },
+  "label": {
+    "back": "Yza dolanmak",
+    "hide": "Gizlemek: {{item}}",
+    "show": "Görkezmek: {{item}}",
+    "ID": "ID",
+    "none": "Ýok",
+    "all": "Ählisi",
+    "other": "Başga",
+    "notAvailable": "Maglumat ýok"
+  },
+  "list": {
+    "two": "{{0}} we {{1}}",
+    "many": "{{items}} we {{last}}",
+    "separatorWithSpace": ", "
+  },
+  "field": {
+    "optional": "Hökmany däl",
+    "internalID": "Frigate-iň konfigurasiýada we maglumat binýadynda ulanýan içki ID-si"
+  },
+  "button": {
+    "add": "Goşmak",
+    "apply": "Ulanmak",
+    "applying": "Ulanylýar…",
+    "reset": "Başa gaýtarmak",
+    "undo": "Yzyna almak",
+    "done": "Taýýar",
+    "enabled": "Açyk",
+    "enable": "Işletmek",
+    "disabled": "Öçük",
+    "disable": "Öçürmek",
+    "save": "Ýatda saklamak",
+    "saving": "Ýatda saklanýar…",
+    "cancel": "Ýatyrmak",
+    "close": "Ýapmak",
+    "expand": "Giňeltmek",
+    "collapse": "Ýygnamak",
+    "clear": "Arassalamak",
+    "copy": "Göçürmek",
+    "copiedToClipboard": "Alyş-çalyş buferine göçürildi",
+    "back": "Yza",
+    "history": "Taryh",
+    "fullscreen": "Doly ekran",
+    "exitFullscreen": "Doly ekrandan çykmak",
+    "pictureInPicture": "Aýratyn penjirede wideo",
+    "twoWayTalk": "Ikitaraplaýyn ses",
+    "cameraAudio": "Kameranyň sesi",
+    "on": "AÇYK",
+    "off": "ÖÇÜK",
+    "edit": "Üýtgetmek",
+    "copyCoordinates": "Koordinatalary göçürmek",
+    "delete": "Pozmak",
+    "yes": "Hawa",
+    "no": "Ýok",
+    "download": "Ýükläp almak",
+    "info": "Maglumat",
+    "suspended": "Wagtlaýyn duruzylan",
+    "unsuspended": "Dowam etdirmek",
+    "play": "Oýnatmak",
+    "unselect": "Saýlawy aýyrmak",
+    "export": "Eksport",
+    "deleteNow": "Häzir pozmak",
+    "next": "Indiki",
+    "continue": "Dowam etmek",
+    "modified": "Üýtgedilen",
+    "overridden": "Aýratyn sazlanan",
+    "resetToGlobal": "Umumy sazlamany ulanmak",
+    "resetToDefault": "Başdaky sazlamany dikeltmek",
+    "saveAll": "Ählisini ýatda saklamak",
+    "savingAll": "Ählisi ýatda saklanýar…",
+    "undoAll": "Ählisini yzyna almak",
+    "retry": "Gaýtadan synanyşmak",
+    "reload": "Täzelemek"
+  },
+  "menu": {
+    "system": "Ulgam",
+    "systemMetrics": "Ulgamyň ýagdaýy",
+    "configuration": "Konfigurasiýa",
+    "systemLogs": "Žurnallar",
+    "profiles": "Profiller",
+    "settings": "Sazlamalar",
+    "configurationEditor": "Konfigurasiýa redaktory",
+    "languages": "Dil",
+    "language": {
+      "en": "English (iňlis dili)",
+      "es": "Español (ispan dili)",
+      "zhCN": "简体中文 (ýönekeýleşdirilen hytaý dili)",
+      "zhHant": "繁體中文 (adaty hytaý dili)",
+      "hi": "हिन्दी (hindi dili)",
+      "fr": "Français (fransuz dili)",
+      "ar": "العربية (arap dili)",
+      "pt": "Português (portugal dili)",
+      "ptBR": "Português brasileiro (Braziliýanyň portugal dili)",
+      "ru": "Русский (rus dili)",
+      "de": "Deutsch (nemes dili)",
+      "ja": "日本語 (ýapon dili)",
+      "tr": "Türkçe (türk dili)",
+      "it": "Italiano (italýan dili)",
+      "nl": "Nederlands (niderland dili)",
+      "sv": "Svenska (şwed dili)",
+      "cs": "Čeština (çeh dili)",
+      "nb": "Norsk Bokmål (norwegiýa bukmol dili)",
+      "ko": "한국어 (koreý dili)",
+      "vi": "Tiếng Việt (wýetnam dili)",
+      "fa": "فارسی (pars dili)",
+      "pl": "Polski (polýak dili)",
+      "uk": "Українська (ukrain dili)",
+      "be": "Беларуская (belarus dili)",
+      "he": "עברית (ýewreý dili)",
+      "el": "Ελληνικά (grek dili)",
+      "ro": "Română (rumyn dili)",
+      "hu": "Magyar (wenger dili)",
+      "fi": "Suomi (fin dili)",
+      "da": "Dansk (daniýa dili)",
+      "sk": "Slovenčina (slowak dili)",
+      "yue": "粵語 (kanton dili)",
+      "th": "ไทย (taý dili)",
+      "ca": "Català (katalan dili)",
+      "hr": "Hrvatski (horwat dili)",
+      "bs": "Bosanski (bosniýa dili)",
+      "sr": "Српски (serb dili)",
+      "srLatn": "Srpski (serb dili, latyn elipbiýi)",
+      "sl": "Slovenščina (slowen dili)",
+      "lt": "Lietuvių (litwa dili)",
+      "bg": "Български (bolgar dili)",
+      "gl": "Galego (galisiý dili)",
+      "id": "Bahasa Indonesia (indonez dili)",
+      "ur": "اردو (urdu)",
+      "withSystem": {
+        "label": "Dili ulgam sazlamalaryndan almak"
+      },
+      "tk": "Türkmençe"
+    },
+    "appearance": "Daşky görnüş",
+    "darkMode": {
+      "label": "Garaňky görnüş",
+      "light": "Açyk",
+      "dark": "Garaňky",
+      "withSystem": {
+        "label": "Açyk ýa-da garaňky görnüşi ulgam sazlamalaryndan almak"
+      }
+    },
+    "withSystem": "Ulgam boýunça",
+    "theme": {
+      "label": "Reňkler",
+      "blue": "Gök",
+      "green": "Ýaşyl",
+      "nord": "Nord",
+      "red": "Gyzyl",
+      "highcontrast": "Ýokary kontrast",
+      "default": "Adaty"
+    },
+    "help": "Kömek",
+    "documentation": {
+      "title": "Gollanma",
+      "label": "Frigate gollanmasy"
+    },
+    "restart": "Frigate-i täzeden işletmek",
+    "live": {
+      "title": "Göni ýaýlym",
+      "allCameras": "Ähli kameralar",
+      "cameras": {
+        "title": "Kameralar",
+        "count_one": "{{count}} kamera",
+        "count_other": "{{count}} kamera"
+      }
+    },
+    "review": "Wakalar",
+    "explore": "Gözleg",
+    "export": "Eksport",
+    "actions": "Hereketler",
+    "uiPlayground": "UI Playground",
+    "features": "Mümkinçilikler",
+    "faceLibrary": "Ýüzler",
+    "classification": "Klassifikasiýa",
+    "chat": "Söhbet",
+    "user": {
+      "title": "Ulanyjy",
+      "account": "Hasap",
+      "current": "Häzirki ulanyjy: {{user}}",
+      "anonymous": "anonim",
+      "logout": "Çykmak",
+      "setPassword": "Parol goýmak"
+    },
+    "nav": {
+      "label": "Esasy menýu",
+      "cameras": "Kameralar",
+      "archive": "Arhiw",
+      "search": "Gözleg",
+      "downloads": "Ýüklenenler",
+      "more": "Ýene",
+      "moreTooltip": "Dil, daşky görnüş, ulgam",
+      "problems": "Näsazlyklar"
+    }
+  },
+  "toast": {
+    "copyUrlToClipboard": "Salgy alyş-çalyş buferine göçürildi.",
+    "save": {
+      "title": "Ýatda saklamak",
+      "error": {
+        "title": "Konfigurasiýanyň üýtgeşmeleri ýatda saklanmady: {{errorMessage}}",
+        "noMessage": "Konfigurasiýanyň üýtgeşmeleri ýatda saklanmady"
+      },
+      "success": "Konfigurasiýanyň üýtgeşmeleri ýatda saklandy."
+    }
+  },
+  "role": {
+    "title": "Rol",
+    "admin": "Administrator",
+    "viewer": "Gözegçi",
+    "desc": "Administratorlar Frigate-iň ähli mümkinçiliklerini ulanyp bilýär. Gözegçiler diňe kameralary, wakalary we öňki ýazgylary görüp bilýär."
+  },
+  "pagination": {
+    "label": "sahypalar",
+    "previous": {
+      "title": "Öňki",
+      "label": "Öňki sahypa geçmek"
+    },
+    "next": {
+      "title": "Indiki",
+      "label": "Indiki sahypa geçmek"
+    },
+    "more": "Ýene sahypalar"
+  },
+  "accessDenied": {
+    "documentTitle": "Giriş gadagan - Frigate",
+    "title": "Giriş gadagan",
+    "desc": "Bu sahypany görmäge rugsadyňyz ýok."
+  },
+  "notFound": {
+    "documentTitle": "Tapylmady - Frigate",
+    "title": "404",
+    "desc": "Sahypa tapylmady"
+  },
+  "error": {
+    "title": "Bu sahypa işlemegini bes etdi",
+    "desc": "Sahypada garaşylmadyk ýalňyşlyk ýüze çykdy. Köplenç sahypany täzelemek ýeterlik bolýar. Ýalňyşlyk gaýtalansa, jikme-jik maglumaty göçürip, GitHub-daky çekişmä goşuň.",
+    "staleTitle": "Sahypany täzelemek gerek",
+    "staleDesc": "Interfeýsiň bir bölegi ýüklenmedi. Köplenç bu ýagdaý sahypa açyk wagty Frigate täzelenende bolýar. Täze wersiýany açmak üçin sahypany täzeläň.",
+    "partial": "Interfeýsiň bir bölegi işlemegini bes etdi.",
+    "copyDetails": "Jikme-jik maglumaty göçürmek",
+    "copyFailed": "Jikme-jik maglumaty göçürip bolmady"
+  },
+  "plusRateLimited": {
+    "retryIn": "Frigate+ soraglaryň sanyny çäklendirýär. Gaýtadan synanyşmaga çenli galan wagt: {{duration}}.",
+    "retryLater": "Frigate+ soraglaryň sanyny çäklendirýär. Birazdan gaýtadan synanyşyň."
+  },
+  "selectItem": "Saýlamak: {{item}}",
+  "readTheDocumentation": "Gollanmany okamak",
+  "information": {
+    "pixels": "{{area}} px"
+  },
+  "no_items": "Hiç zat ýok",
+  "validation_errors": "Barlag ýalňyşlyklary",
+  "credentialField": {
+    "savedPlaceholder": "Ýatda saklanan. Üýtgetmejek bolsaňyz, boş goýuň"
+  },
+  "commandMenu": {
+    "title": "Buýruklar menýusy",
+    "description": "Sahypalary, kameralary, sazlamalary we hereketleri gözlemek",
+    "placeholder": "Sahypa, kamera, sazlama ýa-da hereket gözläň",
+    "empty": "Hiç zat tapylmady",
+    "hint": "Açmak üçin {{key}} ýa-da /, işletmek üçin Enter",
+    "section": {
+      "recent": "Soňkular",
+      "pages": "Sahypalar",
+      "cameras": "Kameralar",
+      "cameraGroups": "Kamera toparlary",
+      "settings": "Sazlamalar",
+      "actions": "Hereketler"
+    },
+    "camera": {
+      "live": "Göni ýaýlym",
+      "review": "Wakalar"
+    },
+    "action": {
+      "toggleTheme": "Açyk ýa-da garaňky görnüşe geçmek"
+    }
+  },
+  "product": {
+    "name": "Wideogözegçilik"
+  }
+}
