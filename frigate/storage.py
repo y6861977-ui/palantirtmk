@@ -2,13 +2,14 @@
 
 import logging
 import shutil
+import sqlite3
 import threading
 from collections.abc import Iterable
 from multiprocessing.synchronize import Event as MpEvent
 from pathlib import Path
 from typing import Any, cast
 
-from peewee import SQL, Case, fn
+from peewee import SQL, Case, PeeweeException, fn
 
 from frigate import notices
 from frigate.config import FrigateConfig
@@ -32,6 +33,10 @@ bandwidth_equation = Recordings.segment_size / (
 
 MAX_CALCULATED_BANDWIDTH = 10000  # 10Gb/hr
 BANDWIDTH_SAMPLE_TARGET = 50
+
+
+# database failures that must never end the maintainer thread
+DATABASE_ERRORS = (PeeweeException, sqlite3.Error)
 
 
 class StorageMaintainer(threading.Thread):
@@ -302,38 +307,59 @@ class StorageMaintainer(threading.Thread):
         deleted_segments_size = 0
         hourly_bandwidth = self.expected_hourly_bandwidth()
 
-        recordings = (
-            Recordings.select(
-                Recordings.id,
-                Recordings.camera,
-                Recordings.start_time,
-                Recordings.end_time,
-                Recordings.segment_size,
-                Recordings.path,
-            )
-            .order_by(Recordings.start_time.asc())
-            .namedtuples()
-            .iterator()
-        )
-
         deleted_recordings = []
-        for recording in recordings:
-            # check if 1 hour of storage has been reclaimed
-            if deleted_segments_size > hourly_bandwidth:
+
+        # the rows are consumed in keyset pages: leaving the loop early must
+        # not leave a query open, or the next cleanup keeps seeing that
+        # snapshot and deletes nothing new while the disk fills up
+        last_start = None
+        last_id = None
+        while deleted_segments_size <= hourly_bandwidth:
+            query = (
+                Recordings.select(
+                    Recordings.id,
+                    Recordings.camera,
+                    Recordings.start_time,
+                    Recordings.end_time,
+                    Recordings.segment_size,
+                    Recordings.path,
+                )
+                .order_by(Recordings.start_time, Recordings.id)
+                .limit(1000)
+            )
+            if last_start is not None:
+                query = query.where(
+                    (Recordings.start_time > last_start)
+                    | (
+                        (Recordings.start_time == last_start)
+                        & (Recordings.id > last_id)
+                    )
+                )
+            recordings = list(query.namedtuples())
+            if not recordings:
                 break
 
-            try:
-                clear_and_unlink(Path(recording.path), missing_ok=False)
-                deleted_recordings.append(recording)
-                deleted_segments_size += recording.segment_size
-            except FileNotFoundError:
-                # this file was not found so we must assume no space was cleaned up
-                pass
-            except OSError as e:
-                # a read-only or failing disk must not kill the maintainer
-                # thread; without it nothing would ever be cleaned up again
-                logger.error(f"Unable to delete recording {recording.path}: {e}")
-                break
+            for recording in recordings:
+                # check if 1 hour of storage has been reclaimed
+                if deleted_segments_size > hourly_bandwidth:
+                    break
+
+                last_start, last_id = recording.start_time, recording.id
+                try:
+                    clear_and_unlink(Path(recording.path), missing_ok=False)
+                    deleted_recordings.append(recording)
+                    deleted_segments_size += recording.segment_size
+                except FileNotFoundError:
+                    # this file was not found so we must assume no space was cleaned up
+                    pass
+                except OSError as e:
+                    # a read-only or failing disk must not kill the maintainer
+                    # thread; without it nothing would ever be cleaned up again
+                    logger.error(f"Unable to delete recording {recording.path}: {e}")
+                    break
+            else:
+                continue
+            break
 
         if deleted_segments_size < hourly_bandwidth:
             logger.error(
@@ -383,18 +409,27 @@ class StorageMaintainer(threading.Thread):
 
             # Update has_clip to False for overlapping events
             if events_to_update:
-                for i in range(0, len(events_to_update), max_deletes):
-                    batch = events_to_update[i : i + max_deletes]
-                    Event.update(has_clip=False).where(Event.id << batch).execute()
-                logger.debug(
-                    f"Updated has_clip to False for {len(events_to_update)} events"
-                )
+                try:
+                    for i in range(0, len(events_to_update), max_deletes):
+                        batch = events_to_update[i : i + max_deletes]
+                        Event.update(has_clip=False).where(Event.id << batch).execute()
+                    logger.debug(
+                        f"Updated has_clip to False for {len(events_to_update)} events"
+                    )
+                except DATABASE_ERRORS as e:
+                    logger.error(f"Unable to update events of deleted recordings: {e}")
 
         deleted_recordings_list = [r.id for r in deleted_recordings]
-        for i in range(0, len(deleted_recordings_list), max_deletes):
-            Recordings.delete().where(
-                Recordings.id << deleted_recordings_list[i : i + max_deletes]
-            ).execute()
+        try:
+            for i in range(0, len(deleted_recordings_list), max_deletes):
+                Recordings.delete().where(
+                    Recordings.id << deleted_recordings_list[i : i + max_deletes]
+                ).execute()
+        except DATABASE_ERRORS as e:
+            # the files are gone; a database that refuses the delete must not
+            # kill the maintainer thread. the rows are revisited next cycle:
+            # their files are already missing, so they cost one pass each
+            logger.error(f"Unable to remove deleted recordings from the database: {e}")
 
     def run(self) -> None:
         """Check every 5 minutes if storage needs to be cleaned up."""

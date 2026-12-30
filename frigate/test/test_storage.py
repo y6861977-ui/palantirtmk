@@ -916,16 +916,23 @@ class TestStorageMaintainerDiskFailures(unittest.TestCase):
         After the first cleanup breaks early, a row added later must still be
         visible to the next cleanup (the query must not hold an old snapshot).
         """
+        import gc
+
         self._seed("first", 2)
         self._seed("second", 2)
         time_import = __import__("time")
 
-        # hourly bandwidth is 1 MB/h and segments are 2 MB, so both rows are
-        # deleted and the loop breaks with the query unfinished
-        self.storage.reduce_storage_consumption()
-        for _ in range(20):
+        # an interrupted query is only collected by the cyclic garbage
+        # collector, so without it the old cleanup keeps its stale snapshot
+        gc.disable()
+        self.addCleanup(gc.enable)
+
+        # hourly bandwidth is 1 MB/h and segments are 2 MB, so each cleanup
+        # breaks after its first deletion with the query unfinished
+        for _ in range(6):
             if not self._fresh_rows():
                 break
+            self.storage.reduce_storage_consumption()
             time_import.sleep(0.2)
         self.assertEqual(self._fresh_rows(), set())
 
