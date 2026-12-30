@@ -89,10 +89,31 @@ _KINDS = (
         link="/settings?page=systemModels",
         counts_repeats=False,
     ),
-    # a feature was switched off at startup because its model has a
-    # non-commercial or unclear licence and it is not expressly allowed
+    # features switched off at startup because their models have a
+    # non-commercial or unclear licence and are not expressly allowed
     NoticeKind(
-        "restricted_models_disabled",
+        "restricted_semantic_search_disabled",
+        NoticeSeverity.warning,
+        "system",
+        link="/settings",
+        counts_repeats=False,
+    ),
+    NoticeKind(
+        "restricted_face_recognition_disabled",
+        NoticeSeverity.warning,
+        "system",
+        link="/settings",
+        counts_repeats=False,
+    ),
+    NoticeKind(
+        "restricted_bird_disabled",
+        NoticeSeverity.warning,
+        "system",
+        link="/settings",
+        counts_repeats=False,
+    ),
+    NoticeKind(
+        "restricted_lpr_disabled",
         NoticeSeverity.warning,
         "system",
         link="/settings",

@@ -47,6 +47,7 @@ from frigate.config.camera.updater import (
     CameraConfigUpdateEnum,
     CameraConfigUpdateTopic,
 )
+from frigate.config.model_policy import restricted_change_refusal
 from frigate.const import REDACTED_CREDENTIAL_SENTINEL, REPLAY_CAMERA_PREFIX
 from frigate.ffmpeg_presets import FFMPEG_HWACCEL_VAAPI, _gpu_selector
 from frigate.genai import PROVIDERS, load_providers
@@ -685,6 +686,27 @@ def _restricted_go2rtc_response(
     )
 
 
+def _restricted_model_response(
+    old_raw_config: str, new_raw_config: str, updates: dict[str, Any] | None = None
+) -> JSONResponse | None:
+    """Reject a config change that switches on a model the licence policy forbids."""
+    # like FrigateConfig, which accepts tags that the safe loader refuses
+    yaml_parser = ruamel.yaml.YAML()
+    try:
+        old = yaml_parser.load(old_raw_config) or {}
+    except ruamel.yaml.YAMLError:
+        old = None
+
+    refusal = restricted_change_refusal(
+        old, yaml_parser.load(new_raw_config) or {}, updates
+    )
+    if refusal is None:
+        return None
+
+    logger.warning("Rejected config change: %s", refusal)
+    return JSONResponse(content={"success": False, "message": refusal}, status_code=400)
+
+
 @router.get("/config/last_good", dependencies=[Depends(require_role(["admin"]))])
 def config_last_good() -> JSONResponse:
     """The last config that validated, offered for restoring a corrupted file.
@@ -788,7 +810,9 @@ def config_save(save_option: str, body: Any = Body(media_type="text/plain")):
     except OSError:
         old_raw_config = ""
 
-    restricted_response = _restricted_go2rtc_response(old_raw_config, new_config)
+    restricted_response = _restricted_go2rtc_response(
+        old_raw_config, new_config
+    ) or _restricted_model_response(old_raw_config, new_config)
     if restricted_response is not None:
         return restricted_response
 
@@ -1263,7 +1287,7 @@ def config_set(request: Request, body: AppConfigSetBody):
                     )
                 restricted_response = _restricted_go2rtc_response(
                     old_raw_config, new_raw_config
-                )
+                ) or _restricted_model_response(old_raw_config, new_raw_config, updates)
                 if restricted_response is not None:
                     atomic_write_file(config_file, old_raw_config)
                     return restricted_response

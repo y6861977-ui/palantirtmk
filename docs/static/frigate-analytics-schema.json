@@ -1163,6 +1163,11 @@
         "detect_high_cpu",
         "recording_audio_dropout",
         "shm_too_low",
+        "models_missing",
+        "restricted_semantic_search_disabled",
+        "restricted_face_recognition_disabled",
+        "restricted_bird_disabled",
+        "restricted_lpr_disabled",
         "object_processing_behind",
         "failed_login"
       ],
