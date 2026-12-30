@@ -120,9 +120,9 @@ class NoticeRegistry:
                 # the same condition repeating stays quiet, but new params
                 # (e.g. a different failure reason) must reach the row
                 if existing.params != params:
-                    existing.params = params
-                    existing.last_seen = now
-                    existing.save()
+                    Notice.update(params=params, last_seen=now).where(
+                        Notice.id == row_id
+                    ).execute()
                     self._notify()
                 return
             elif definition.batch_repeats:

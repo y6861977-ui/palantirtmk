@@ -283,7 +283,7 @@ class StorageMaintainer(threading.Thread):
         )
 
     def _update_storage_notices(self, free_mb: float, hourly_bandwidth: float) -> None:
-        """Raise or resolve the disk space and retention fit warnings.
+        """Raise or resolve the retention fit warning.
 
         The first tick resolves rows a previous run left behind, so a fixed
         disk goes quiet without waiting for the condition to repeat.
@@ -297,32 +297,43 @@ class StorageMaintainer(threading.Thread):
             # no rate sample yet, so hours and days of headroom are unknown
             return
 
-        hours_free = free_mb / hourly_bandwidth
-
-        if hours_free < 1:
-            notices.raise_notice(
-                "storage_space_low",
-                params={
-                    "hours": round(max(hours_free, 0.1), 1),
-                    "free": round(free_mb),
-                },
-            )
-        else:
-            notices.resolve_notice("storage_space_low")
-
-        days_free = hours_free / 24
+        # the disk holds what is free plus the archive already on it: a disk
+        # that rotates a small full archive is large enough, an empty small
+        # disk is not
+        used_mb = (
+            Recordings.select(fn.SUM(Recordings.segment_size)).scalar() or 0
+        )
+        days_fit = (free_mb + used_mb) / hourly_bandwidth / 24
         days_configured = self.configured_retention_days()
 
-        if days_free < days_configured:
+        if days_fit < days_configured:
             notices.raise_notice(
                 "storage_retention_short",
                 params={
-                    "days": round(days_free, 1),
+                    "days": round(days_fit, 1),
                     "configured": days_configured,
                 },
             )
         else:
             notices.resolve_notice("storage_retention_short")
+
+    def _update_space_low_notice(self, free_mb: float, hourly_bandwidth: float) -> None:
+        """Raise the space warning only when cleanup cannot keep up.
+
+        A full archive always dips below one hour of free space before its
+        rotation, so the bare threshold would flap in normal use. The warning
+        means the cleanup ran and still could not free an hour of recordings.
+        """
+        if self.retention_unmet and hourly_bandwidth > 0:
+            notices.raise_notice(
+                "storage_space_low",
+                params={
+                    "hours": round(max(free_mb / hourly_bandwidth, 0.1), 1),
+                    "free": round(free_mb),
+                },
+            )
+        else:
+            notices.resolve_notice("storage_space_low")
 
     def reduce_storage_consumption(self) -> None:
         """Remove oldest hour of recordings."""
@@ -488,3 +499,5 @@ class StorageMaintainer(threading.Thread):
             self.reduce_storage_consumption()
         else:
             self.retention_unmet = False
+
+        self._update_space_low_notice(free_mb, hourly_bandwidth)

@@ -661,6 +661,24 @@ class TestStorageNotices(unittest.TestCase):
         except OSError:
             pass
 
+    def _seed_segment(self, name: str, size_mb: int) -> None:
+        path = os.path.join(self.test_dir, name)
+        with open(path, "wb") as f:
+            f.write(b"x" * 1024)
+        Recordings.create(
+            id=name,
+            camera="front_door",
+            path=path,
+            start_time=1,
+            end_time=2,
+            duration=1,
+            segment_size=size_mb,
+            motion=0,
+            objects=0,
+            dBFS=0,
+            audio_duration=0,
+        )
+
     def test_first_tick_clears_rows_a_previous_run_left(self):
         self.storage._update_storage_notices(100000, 100)
 
@@ -668,12 +686,49 @@ class TestStorageNotices(unittest.TestCase):
         self.resolve_kind.assert_any_call("storage_retention_short")
         self.raise_notice.assert_not_called()
 
-    def test_less_than_an_hour_free_raises_space_low(self):
-        self.storage._update_storage_notices(50, 100)
+    def test_cleanup_that_cannot_free_space_raises_space_low(self):
+        # the disk is below one hour and deletion frees nothing (read-only)
+        self.storage.camera_storage_stats = {
+            "front_door": {
+                "bandwidth_by_stream": {STREAM_TYPE_MAIN: 100.0},
+                "needs_refresh": False,
+            }
+        }
+        with patch(
+            "frigate.storage.shutil.disk_usage"
+        ) as usage, patch(
+            "frigate.storage.clear_and_unlink",
+            side_effect=OSError(30, "read-only"),
+        ):
+            usage.return_value.free = 50 * 2**20
+            usage.return_value.total = 100 * 2**30
+            self.storage._maintain_once()
 
         self.raise_notice.assert_any_call(
             "storage_space_low", params={"hours": 0.5, "free": 50}
         )
+
+    def test_rotation_of_a_full_archive_raises_no_space_low(self):
+        # the disk dips below one hour, but the cleanup frees an hour, as
+        # the normal rotation of a full archive does
+        self.storage.camera_storage_stats = {
+            "front_door": {
+                "bandwidth_by_stream": {STREAM_TYPE_MAIN: 1.0},
+                "needs_refresh": False,
+            }
+        }
+        self._seed_segment("old", 2)
+        with patch(
+            "frigate.storage.shutil.disk_usage"
+        ) as usage, patch("frigate.storage.RECORD_DIR", self.test_dir):
+            usage.return_value.free = 0.5 * 2**20
+            usage.return_value.total = 100 * 2**30
+            self.storage._maintain_once()
+
+        raised = [
+            c for c in self.raise_notice.call_args_list if c.args[0] == "storage_space_low"
+        ]
+        self.assertEqual(raised, [])
 
     def test_fewer_days_than_configured_raises_retention_short(self):
         # 100 MB/hr is 2400 MB/day, so 10000 MB fits about 4.2 days
@@ -685,12 +740,33 @@ class TestStorageNotices(unittest.TestCase):
 
     def test_plenty_of_space_resolves_both_notices(self):
         self.storage._update_storage_notices(50, 100)
+        self.storage._update_space_low_notice(50, 100)
         self.raise_notice.reset_mock()
         self.storage._update_storage_notices(100000, 100)
+        self.storage._update_space_low_notice(100000, 100)
 
         self.resolve_notice.assert_any_call("storage_space_low")
         self.resolve_notice.assert_any_call("storage_retention_short")
         self.raise_notice.assert_not_called()
+
+    def test_retention_fit_counts_the_archive_already_on_the_disk(self):
+        # without the archive already on it, 10000 MB at 100 MB/hr fits
+        # about 4.2 days and warns against the 7 configured days
+        self.storage._update_storage_notices(10000, 100)
+        self.raise_notice.assert_any_call(
+            "storage_retention_short", params={"days": 4.2, "configured": 7}
+        )
+
+        self.raise_notice.reset_mock()
+        # the same disk holding 3 days of recordings already fits 7.2 days
+        self._seed_segment("on-disk", 3 * 24 * 100)
+        self.storage._update_storage_notices(10000, 100)
+        raised = [
+            c
+            for c in self.raise_notice.call_args_list
+            if c.args[0] == "storage_retention_short"
+        ]
+        self.assertEqual(raised, [])
 
     def test_no_bandwidth_sample_raises_nothing(self):
         self.storage._update_storage_notices(1, 0)
@@ -747,8 +823,25 @@ class TestStorageNotices(unittest.TestCase):
         self.assertTrue(self.storage.retention_unmet)
 
     def test_repeat_uses_the_latest_values(self):
-        self.storage._update_storage_notices(10, 100)
-        self.storage._update_storage_notices(5, 100)
+        # the space-low warning now follows the cleanup result, so drive the
+        # whole maintenance cycle with a disk that cleanup cannot free
+        self.storage.camera_storage_stats = {
+            "front_door": {
+                "bandwidth_by_stream": {STREAM_TYPE_MAIN: 100.0},
+                "needs_refresh": False,
+            }
+        }
+        with patch(
+            "frigate.storage.shutil.disk_usage"
+        ) as usage, patch(
+            "frigate.storage.clear_and_unlink",
+            side_effect=OSError(30, "read-only"),
+        ):
+            usage.return_value.free = 10 * 2**20
+            usage.return_value.total = 100 * 2**30
+            self.storage._maintain_once()
+            usage.return_value.free = 5 * 2**20
+            self.storage._maintain_once()
 
         space_low = [
             c

@@ -1156,12 +1156,22 @@ class RecordingMaintainer(threading.Thread):
             camera if stream_type == STREAM_TYPE_MAIN else f"{camera}{SUB_CACHE_TAG}",
         )
 
-        os.makedirs(directory, exist_ok=True)
-        # own every level makedirs creates so the host user can prune recordings
-        level = directory
-        while level != RECORD_DIR:
-            chown_to_runtime(level)
-            level = os.path.dirname(level)
+        try:
+            os.makedirs(directory, exist_ok=True)
+            # own every level makedirs creates so the host user can prune recordings
+            level = directory
+            while level != RECORD_DIR:
+                chown_to_runtime(level)
+                level = os.path.dirname(level)
+        except OSError as e:
+            # a full or read-only disk often fails first on the folder of a
+            # new hour; report it like a failed move instead of raising
+            logger.error(f"Unable to create recording directory {directory}: {e}")
+            self._set_recording_error(
+                camera, self._classify_recording_error(e, None)
+            )
+            self.drop_segment(cache_path)
+            return None
 
         # file will be in utc due to path_time being in utc
         file_name = f"{path_time.strftime('%M.%S.mp4')}"

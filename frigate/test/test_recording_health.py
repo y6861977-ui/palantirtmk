@@ -171,6 +171,10 @@ class TestRecordingHealthStats(unittest.TestCase):
         health = recording_health(_metrics(99, 1.0))
         self.assertEqual(health["reason"], "other")
 
+    def test_recording_turned_off_is_reported_as_off(self):
+        health = recording_health(_metrics(), record_enabled=False)
+        self.assertEqual(health, {"status": "off"})
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -281,3 +285,131 @@ class TestSystemDiskReserve(unittest.TestCase):
         usage.free = 6 * 2**30
         with patch("frigate.record.maintainer.shutil.disk_usage", return_value=usage):
             self.assertFalse(maintainer._system_disk_below_reserve())
+
+class TestMoveSegmentFailures(unittest.TestCase):
+    """Failures before the move must surface as the per-camera state."""
+
+    def setUp(self):
+        import tempfile
+
+        self.maintainer = _build_maintainer()
+        self.maintainer.stop_event = None
+        self.dir = tempfile.mkdtemp()
+
+    def test_failing_folder_creation_reports_the_camera(self):
+        import asyncio
+        import errno
+        import os
+
+        import frigate.record.maintainer as maint_mod
+
+        cache = os.path.join(self.dir, "seg.ts")
+        open(cache, "wb").write(b"x")
+
+        async def run():
+            with patch.object(maint_mod, "RECORD_DIR", self.dir), patch.object(
+                maint_mod.os, "makedirs", side_effect=OSError(errno.ENOSPC, "full")
+            ):
+                return await self.maintainer.move_segment(
+                    camera="cam",
+                    stream_type="main",
+                    start_time=__import__("datetime").datetime(2026, 12, 30),
+                    end_time=__import__("datetime").datetime(2026, 12, 30),
+                    duration=1,
+                    cache_path=cache,
+                    segment_info=MagicMock(),
+                )
+
+        result = asyncio.run(run())
+        self.assertIsNone(result)
+        self.assertEqual(
+            self.maintainer.recording_errors.get("cam"), RecordingErrorReason.disk_full
+        )
+        self.assertFalse(os.path.exists(cache))
+
+    def test_cleanup_skips_an_undeletable_oldest_file(self):
+        """One undeletable file must not stop the cleanup (PR 36 behavior)."""
+        import logging
+        import os
+
+        from peewee import SqliteDatabase
+        from peewee_migrate import Router
+        from playhouse.sqliteq import SqliteQueueDatabase
+
+        from frigate.models import Event, Recordings
+        from frigate.storage import StorageMaintainer
+        from frigate.config import FrigateConfig
+        from frigate.test.const import TEST_DB, TEST_DB_CLEANUPS, TEST_DB_PRAGMAS
+
+        migrate_db = SqliteDatabase(TEST_DB, pragmas=TEST_DB_PRAGMAS)
+        del logging.getLogger("peewee_migrate").handlers[:]
+        Router(migrate_db).run()
+        migrate_db.close()
+        db = SqliteQueueDatabase(TEST_DB, pragmas=TEST_DB_PRAGMAS)
+        db.bind([Event, Recordings])
+        subscriber = patch("frigate.storage.CameraConfigUpdateSubscriber")
+        subscriber.start()
+        try:
+            config = FrigateConfig(
+                **{
+                    "mqtt": {"host": "mqtt"},
+                    "cameras": {
+                        "front_door": {
+                            "ffmpeg": {
+                                "inputs": [
+                                    {
+                                        "path": "rtsp://10.0.0.1:554/video",
+                                        "roles": ["record"],
+                                    }
+                                ]
+                            },
+                            "detect": {"height": 1080, "width": 1920, "fps": 5},
+                            "record": {"enabled": True, "continuous": {"days": 7}},
+                        }
+                    },
+                }
+            )
+            storage = StorageMaintainer(config, MagicMock())
+            storage.camera_storage_stats = {
+                "front_door": {
+                    "bandwidth_by_stream": {"main": 1.0},
+                    "needs_refresh": False,
+                }
+            }
+            oldest = os.path.join(self.dir, "oldest")
+            open(oldest, "wb").write(b"x")
+            Recordings.create(
+                id="oldest", camera="front_door", path=oldest, start_time=1,
+                end_time=2, duration=1, segment_size=1, motion=0, objects=0,
+                dBFS=0, audio_duration=0,
+            )
+            newer = os.path.join(self.dir, "newer")
+            open(newer, "wb").write(b"x")
+            Recordings.create(
+                id="newer", camera="front_door", path=newer, start_time=2,
+                end_time=3, duration=1, segment_size=2, motion=0, objects=0,
+                dBFS=0, audio_duration=0,
+            )
+
+            def unlink_only_oldest(path, missing_ok=False):
+                if str(path).endswith("oldest"):
+                    raise OSError(30, "read-only")
+
+            with patch(
+                "frigate.storage.clear_and_unlink", side_effect=unlink_only_oldest
+            ):
+                storage.reduce_storage_consumption()
+
+            # the cleanup skipped the oldest and deleted the next file anyway
+            self.assertTrue(os.path.exists(oldest))
+            self.assertFalse(os.path.exists(newer))
+        finally:
+            subscriber.stop()
+            db.close()
+            import os as _os
+
+            try:
+                for file in TEST_DB_CLEANUPS:
+                    _os.remove(file)
+            except OSError:
+                pass
