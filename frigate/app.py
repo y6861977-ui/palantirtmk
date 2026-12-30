@@ -91,6 +91,7 @@ from frigate.ptz.autotrack import PtzAutoTracker
 from frigate.ptz.onvif import OnvifController
 from frigate.record.cleanup import RecordingCleanup
 from frigate.record.export import migrate_exports
+from frigate.record.maintainer import RECORDING_STOP_LIMIT
 from frigate.record.record import RecordProcess
 from frigate.review.review import ReviewProcess
 from frigate.stats.emitter import StatsEmitter
@@ -831,6 +832,7 @@ class FrigateApp:
         stop_all_motion_search_jobs()
 
         self.stop_event.set()
+        stop_started = time.monotonic()
 
         # set an end_time on entries without an end_time before exiting
         Event.update(
@@ -870,6 +872,10 @@ class FrigateApp:
         self.output_processor.terminate()
         self.output_processor.join()
 
+        # it stores the last segments first, and it has its own time limit
+        self.recording_process.join(
+            timeout=max(0, RECORDING_STOP_LIMIT - (time.monotonic() - stop_started))
+        )
         self.recording_process.terminate()
         self.recording_process.join()
 

@@ -9,9 +9,19 @@ from frigate.const import PROCESS_PRIORITY_LOW
 from frigate.log import LogPipe
 
 
-def stop_ffmpeg(ffmpeg_process: sp.Popen[Any], logger: logging.Logger):
-    logger.info("Terminating the existing ffmpeg process...")
-    ffmpeg_process.terminate()
+def stop_ffmpeg(
+    ffmpeg_process: sp.Popen[Any], logger: logging.Logger, signalled: bool = False
+):
+    """Stop ffmpeg and wait for its end.
+
+    Args:
+        signalled: It has been told to stop already. A second signal would make
+            it drop the segment it is finishing
+    """
+    if not signalled:
+        logger.info("Terminating the existing ffmpeg process...")
+        ffmpeg_process.terminate()
+
     try:
         logger.info("Waiting for ffmpeg to exit gracefully...")
         ffmpeg_process.communicate(timeout=30)
