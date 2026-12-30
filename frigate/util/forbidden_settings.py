@@ -1,12 +1,14 @@
 """Settings the program ignores or refuses, so that nobody can change the log.
 
-Two kinds: whatever points at the action log, and an FFmpeg that did not come
-with the program. Saving one is refused. One that is already in the file, for
+Three kinds: whatever points at the action log, an FFmpeg that did not come with
+the program, and environment variables that make a program load other code or
+write a file. Saving one is refused. One that is already in the file, for
 example written with an editor, is left out at the start instead: recording has
 to go on. The file itself is never changed.
 """
 
 import logging
+import re
 from collections.abc import Iterator, Mapping
 from typing import Any
 
@@ -19,6 +21,29 @@ logger = logging.getLogger(__name__)
 # stands in for a source that cannot be left out: nothing answers there, and
 # everything else of the camera goes on
 NO_SOURCE = "rtsp://127.0.0.1:1/ignored"
+
+ENV_REFUSAL = (
+    "cannot be set here, because it can make a program load other code or write a file"
+)
+
+# frigate/util/env.py exports only a few names, so these have no effect anyway;
+# refusing them tells the administrator. The container can still set them.
+_FORBIDDEN_ENV_VARS = re.compile(
+    # the loader and the C library
+    r"LD_.*|DYLD_.*|GLIBC_TUNABLES|GCONV_PATH|LOCPATH|NLSPATH|MALLOC_TRACE"
+    # interpreters, shells, package installers, and where all of them look
+    r"|PYTHON.*|PIP_.*|PERL5?(LIB|OPT|DB)|PERL_.*|RUBY(LIB|OPT)|NODE_(OPTIONS|PATH)"
+    r"|ENV|BASH_.*|BASHOPTS|SHELLOPTS|IFS|PS4|PROMPT_COMMAND|PATH|HOME|XDG_.*"
+    # libraries that load plugins or write traces
+    r"|OPENSSL_(CONF|CONF_INCLUDE|ENGINES|MODULES)|SSLKEYLOGFILE"
+    r"|FFREPORT|FFMPEG_DATADIR|LIBVA_DRIVERS_PATH|LIBVA_TRACE.*|VDPAU_(DRIVER_PATH|TRACE.*)"
+    r"|(ONEVPL|MFX)_.*|OCL_ICD_.*|VK_.*|LIBGL_DRIVERS_PATH|GBM_BACKENDS_PATH"
+    r"|CUDA_INJECTION(32|64)_PATH|NVTX_INJECTION(32|64)_PATH|HSA_TOOLS_LIB"
+    r"|ROCP_TOOL_LIB(RARIES)?|OMP_TOOL_LIBRARIES|GST_.*|GIO_.*|OPENCV_.*PLUGIN.*"
+    r"|LIGHTER_ANE_EP|HAILORT_LOGGER_PATH"
+    # allows any command as a go2rtc source
+    r"|GO2RTC_ALLOW_ARBITRARY_EXEC"
+)
 
 _Path = tuple[str | int, ...]
 
@@ -47,8 +72,18 @@ def _is_source(path: _Path) -> bool:
     )
 
 
+def _is_forbidden_env_var(path: _Path) -> bool:
+    return (
+        len(path) == 2
+        and path[0] == "environment_vars"
+        and _FORBIDDEN_ENV_VARS.fullmatch(str(path[1]).strip()) is not None
+    )
+
+
 def _is_kept(path: _Path) -> bool:
     """Whether a forbidden setting gets another value instead of none."""
+    if _is_forbidden_env_var(path):
+        return False
     return (path[0] == "environment_vars" or _is_source(path)) and (
         not points_at_action_log(str(path[-1]))
     )
@@ -70,6 +105,8 @@ def _find(value: Any, path: _Path = ()) -> Iterator[tuple[_Path, str]]:
             for key, item in value.items():
                 if points_at_action_log(str(key)):
                     yield (*path, key), REFUSAL
+                elif _is_forbidden_env_var((*path, key)):
+                    yield (*path, key), ENV_REFUSAL
                 else:
                     yield from _find(item, (*path, key))
         case list() | tuple():
@@ -178,4 +215,4 @@ def ignore_forbidden_settings(
 
 def is_refusal(message: str) -> bool:
     """Whether a validation error comes from a forbidden setting."""
-    return REFUSAL in message or FFMPEG_REFUSAL in message
+    return any(text in message for text in (REFUSAL, FFMPEG_REFUSAL, ENV_REFUSAL))

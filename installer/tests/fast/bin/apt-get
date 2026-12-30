@@ -1,0 +1,3 @@
+#!/bin/bash
+echo "apt-get $*" >> /fake/apt
+case " $* " in *" install "*) install -m 755 /t/fast/docker /usr/bin/docker ;; esac

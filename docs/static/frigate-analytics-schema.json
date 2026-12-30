@@ -1166,6 +1166,10 @@
         "config_broken",
         "models_missing",
         "models_damaged",
+        "storage_space_low",
+        "storage_retention_short",
+        "storage_filled_by_others",
+        "recording_failed",
         "object_processing_behind",
         "failed_login"
       ],
