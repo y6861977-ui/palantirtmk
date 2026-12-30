@@ -45,9 +45,7 @@ class RevokedSessionsFile:
             try:
                 fd = self._open_file(os.O_CREAT)
                 try:
-                    ids = get_runtime_ids()
-                    if ids is not None:
-                        os.fchown(fd, *ids)
+                    self._secure(fd, size)
                     raw = os.pread(fd, size, 0)
                     if len(raw) < size:
                         # written, not only declared, so the space is ours
@@ -106,6 +104,22 @@ class RevokedSessionsFile:
         return os.open(
             self.path, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC | flags, 0o600
         )
+
+    def _secure(self, fd: int, size: int) -> None:
+        """Bring an existing file to its owner, mode, and size.
+
+        A failure must not cost the sign-outs in it.
+        """
+        ids = get_runtime_ids()
+        try:
+            # before the change of owner, which can take away the right to it
+            os.fchmod(fd, 0o600)
+            if ids is not None:
+                os.fchown(fd, *ids)
+            if os.fstat(fd).st_size > size:
+                os.ftruncate(fd, size)
+        except OSError as err:
+            logger.warning("Unable to secure %s: %s", self.path, err)
 
     @staticmethod
     def _write(fd: int, data: bytes, offset: int) -> None:

@@ -132,6 +132,30 @@ class TestStart(unittest.TestCase):
         # not without encryption instead
         self.assertFalse(result.mqtt.enabled)
 
+    def test_environment(self) -> None:
+        """Nothing that loads code or writes files, but all that hardware needs."""
+        forbidden = (
+            "LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH PYTHONPATH PYTHONSTARTUP "
+            "BASH_ENV ENV PATH HOME NODE_OPTIONS FFREPORT OPENSSL_CONF SSLKEYLOGFILE "
+            "LIBVA_DRIVERS_PATH LIBVA_TRACE CUDA_INJECTION64_PATH PIP_INDEX_URL "
+            "GO2RTC_ALLOW_ARBITRARY_EXEC"
+        ).split()
+        fine = {
+            "LIBVA_DRIVER_NAME": "i965",
+            "LIBVA_MESSAGING_LEVEL": "1",
+            "CUDA_VISIBLE_DEVICES": "0",
+            "HSA_OVERRIDE_GFX_VERSION": "9.0.0",
+            "FRIGATE_PATH": "x",
+            "HTTPS_PROXY": "http://10.0.0.1:3128",
+            "no_proxy": "localhost",
+            "TZ": "Asia/Ashgabat",
+        }
+        config = settings(environment_vars={**dict.fromkeys(forbidden, "x"), **fine})
+        with mock.patch("frigate.util.env.apply_config_env_vars") as apply:
+            result = self.start(config, *(f"environment_vars.{n}" for n in forbidden))
+        self.assertEqual(result.environment_vars, fine)
+        apply.assert_called_once_with(fine)
+
     def test_the_file_is_not_rewritten(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "config.yml")
@@ -211,6 +235,7 @@ class TestSaving(BaseTestHttp):
                     {"ffmpeg": {"path": OWN}},
                     {"cameras": {"gate": {"ffmpeg": {"path": "/usr"}}}},
                     {"ffmpeg": {"input_args": f"-i {LOG}"}},
+                    {"environment_vars": {"LD_PRELOAD": "/config/x.so"}},
                 ),
                 1,
             ):

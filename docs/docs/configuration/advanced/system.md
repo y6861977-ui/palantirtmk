@@ -72,7 +72,7 @@ Besides `FRIGATE_` names, only these are accepted, and a variable already set in
 - `USE_FP16`, `HF_HUB_OFFLINE`, and `TRANSFORMERS_OFFLINE`
 - `HF_ENDPOINT`, `GITHUB_ENDPOINT`, `GITHUB_RAW_ENDPOINT`, and `TF_KERAS_MOBILENET_V2_WEIGHTS_URL` (an `http://` or `https://` URL)
 
-Any other name is ignored with a warning and must be set in the container environment.
+Any other name is ignored with a warning and must be set in the container environment. Names that can make a program load other code or write a file, such as `LD_PRELOAD`, `PYTHONPATH`, `PATH`, or `FFREPORT`, are refused when you save them. If one is already in the file, it is ignored and a notice names it.
 
 Names prefixed with `FRIGATE_` set here take part in `{FRIGATE_VARIABLE_NAME}` substitution (see [below](#substitution-sources-and-precedence)), but `secrets.yaml` is the better home for them. Of these, only `FRIGATE_JWT_SECRET` is also set in the process environment.
 
