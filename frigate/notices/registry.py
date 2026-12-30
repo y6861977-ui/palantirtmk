@@ -28,6 +28,9 @@ class NoticeRegistry:
     Producers call the functions in frigate.notices, which reach this object
     directly in the main process and through the dispatcher everywhere else.
     It holds no rules for particular kinds; those live in NOTICE_KINDS.
+
+    A muted notice stays in the table when its condition ends, or the mute would
+    be forgotten and the next occurrence shown. A count of 0 marks such a row.
     """
 
     def __init__(self) -> None:
@@ -116,7 +119,21 @@ class NoticeRegistry:
 
                 if definition.keep_latest is not None:
                     self._prune(kind, definition.keep_latest)
+            elif existing.count == 0:
+                # muted, and its condition had ended: this is a new occurrence
+                self._held.pop(row_id, None)
+                Notice.update(
+                    params=params, first_seen=now, last_seen=now, count=1
+                ).where(Notice.id == row_id).execute()
+                self._bump_occurrences(kind, 1, now)
             elif not definition.counts_repeats:
+                # the same condition repeating stays quiet, but new params
+                # (e.g. a different failure reason) must reach the row
+                if existing.params != params:
+                    Notice.update(params=params, last_seen=now).where(
+                        Notice.id == row_id
+                    ).execute()
+                    self._notify()
                 return
             elif definition.batch_repeats:
                 held = self._held.setdefault(row_id, _HeldRepeats(kind, 0, now, params))
@@ -138,17 +155,32 @@ class NoticeRegistry:
             self._notify()
 
     def resolve(self, kind: str, scope: str | None = None) -> None:
-        """Delete a notice if present. Safe to call when it is absent."""
+        """Delete a notice if present, but remember that it was muted.
+
+        Safe to call when it is absent.
+        """
+        row_id = notice_id(kind, scope)
+
         with self._lock:
-            deleted = (
-                Notice.delete().where(Notice.id == notice_id(kind, scope)).execute()
+            changed = (
+                Notice.delete()
+                .where(Notice.id == row_id, Notice.muted_at.is_null())
+                .execute()
+            )
+            changed += (
+                Notice.update(count=0)
+                .where(Notice.id == row_id, Notice.count != 0)
+                .execute()
             )
 
-        if deleted:
+        if changed:
             self._notify()
 
     def resolve_kind(self, kind: str) -> None:
-        """Delete every notice of a kind."""
+        """Delete every notice of a kind, for scopes that never come back.
+
+        Muted ones go too: a release that is installed is not offered again.
+        """
         with self._lock:
             deleted = Notice.delete().where(Notice.kind == kind).execute()
 
@@ -189,8 +221,8 @@ class NoticeRegistry:
     def acknowledge(self, row_id: str) -> bool:
         """Hide a notice until it happens again.
 
-        Returns False for an unknown id or a kind that never repeats, such as
-        a check row or the update notice.
+        Returns False for an unknown id or a kind that never happens again, such
+        as a check row or the update notice.
         """
         with self._lock:
             existing = Notice.get_or_none(Notice.id == row_id)
@@ -200,7 +232,7 @@ class NoticeRegistry:
 
             definition = NOTICE_KINDS.get(existing.kind)
 
-            if definition is None or not definition.counts_repeats:
+            if definition is None or not definition.acknowledgeable:
                 return False
 
             if existing.acknowledged_at is not None or existing.muted_at is not None:
@@ -270,9 +302,13 @@ class NoticeRegistry:
                 Notice.delete_by_id(row_id)
                 return True
 
-            Notice.update(acknowledged_at=None, muted_at=None).where(
-                Notice.id == row_id
-            ).execute()
+            if existing.count == 0:
+                # nothing is wrong now, so there is nothing to show
+                Notice.delete_by_id(row_id)
+            else:
+                Notice.update(acknowledged_at=None, muted_at=None).where(
+                    Notice.id == row_id
+                ).execute()
 
         self._notify()
         return True
@@ -283,6 +319,7 @@ class NoticeRegistry:
             for check in self.muted_checks():
                 Notice.delete_by_id(check["id"])
 
+            ended = Notice.delete().where(Notice.count == 0).execute()
             shown = (
                 Notice.update(acknowledged_at=None, muted_at=None)
                 .where(
@@ -292,7 +329,7 @@ class NoticeRegistry:
                 .execute()
             )
 
-        if shown:
+        if shown or ended:
             self._notify()
 
     def muted_checks(self) -> list[dict[str, Any]]:
@@ -336,7 +373,7 @@ class NoticeRegistry:
                     "first_seen": row.first_seen,
                     "last_seen": row.last_seen,
                     "count": row.count,
-                    "acknowledgeable": definition.counts_repeats,
+                    "acknowledgeable": definition.acknowledgeable,
                     "acknowledged_at": row.acknowledged_at,
                     "muted_at": row.muted_at,
                 }
@@ -391,7 +428,7 @@ class NoticeRegistry:
             row = Notice.get_or_none(Notice.id == row_id)
 
             # resolved while its repeats waited
-            if row is None:
+            if row is None or row.count == 0:
                 continue
 
             self._write_repeats(

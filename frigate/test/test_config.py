@@ -2467,15 +2467,12 @@ class TestFfmpegPath(unittest.TestCase):
             },
         }
 
-    def test_custom_path_allowed(self):
+    def test_other_builds_are_refused(self):
         config = deep_merge(
             {"ffmpeg": {"path": "/usr/lib/jellyfin-ffmpeg"}}, self.minimal
         )
-        frigate_config = FrigateConfig(**config)
-        self.assertEqual(
-            frigate_config.cameras["back"].ffmpeg.ffmpeg_path,
-            "/usr/lib/jellyfin-ffmpeg/bin/ffmpeg",
-        )
+        with self.assertRaisesRegex(ValidationError, "comes with the program"):
+            FrigateConfig(**config)
 
     def test_unsafe_global_path_rejected(self):
         for path in (self.UNSAFE_PATH, "/opt/my ffmpeg", "/opt/'x'", "/opt/x\n"):

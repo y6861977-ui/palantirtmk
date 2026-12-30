@@ -108,7 +108,9 @@ class TestGroups(FakeClockTestCase):
 
     def begin(self, entry: NewActionLogEntry, key: str = "key") -> bool:
         span = whole_hours(entry.range_start, entry.range_end)
-        return self.groups.begin((key,), entry=entry, span=span)
+        first = self.groups.begin((key,), entry=entry, span=span)
+        self.groups.started(entry)
+        return first
 
     def test_a_range_belongs_to_a_group_that_covers_it(self) -> None:
         two_hours = view(BASE, BASE + 2 * HOUR_MS)
@@ -162,6 +164,35 @@ class TestGroups(FakeClockTestCase):
         self.groups.cancel(("key",), whole_hours(BASE, BASE + 1))
         self.assertEqual(self.groups.finishes_due, 0)
         self.assertTrue(self.begin(entry))
+
+    def test_no_finish_before_the_start_is_stored(self) -> None:
+        span = whole_hours(BASE, BASE + 1)
+        first, second = view(), view()
+        self.groups.begin(("key",), entry=first, span=span)
+        self.groups.close_all()
+        self.assertEqual(self.groups.take_ended(), [])
+        self.assertEqual(self.groups.finishes_due, 1)
+
+        # a new group with the same key is not mixed up with it
+        self.groups.begin(("key",), entry=second, span=span)
+        self.assertTrue(self.groups.started(first))
+        (group,) = self.groups.take_ended()
+        self.assertIs(group.entry, first)
+        self.assertFalse(self.groups.started(second))
+
+    def test_a_start_that_failed_after_the_end_gets_no_finish(self) -> None:
+        span = whole_hours(BASE, BASE + 1)
+        first, second = view(), view()
+        self.groups.begin(("key",), entry=first, span=span)
+        self.groups.close_all()
+        self.groups.begin(("key",), entry=second, span=span)
+        self.groups.cancel(("key",), span, first)
+        self.assertEqual(self.groups.take_ended(), [])
+        # the second one still runs
+        self.assertEqual((len(self.groups), self.groups.finishes_due), (1, 1))
+        self.groups.cancel(("key",), span, second)
+        self.assertEqual((len(self.groups), self.groups.finishes_due), (0, 0))
+        self.assertEqual(self.groups._waiting, {})
 
 
 class TestRecorder(unittest.TestCase):
@@ -254,12 +285,53 @@ class TestRecorder(unittest.TestCase):
         for number in range(250):
             self.recorder.record(view(camera=f"cam{number}"))
         self.recorder.close()
-        self.assertEqual(self.phases(), ["start"] * 250 + ["finish"] * 250)
+        # each start comes before its own finish; a busy computer may write the
+        # first finishes before the last starts
+        order = {
+            (entry.camera, entry.phase): i for i, entry in enumerate(self.log.entries)
+        }
+        self.assertEqual(len(self.log.entries), 500)
+        self.assertEqual(len(order), 500)
+        for number in range(250):
+            camera = f"cam{number}"
+            self.assertLess(order[camera, "start"], order[camera, "finish"])
         self.assertIsNone(self.recorder._thread)
 
         self.recorder.record(view())
         self.recorder.flush()
         self.assertEqual(self.phases()[-1], "start")
+
+    def test_a_view_that_comes_while_closing_keeps_its_order(self) -> None:
+        real = self.log.append_batch
+        calls = []
+
+        def append_batch(entries: list[NewActionLogEntry]) -> None:
+            real(entries)
+            calls.append(len(entries))
+            if len(calls) == 1:
+                # between the batch and the search for ended groups
+                self.recorder.record(view(camera="late"))
+                self.groups.close_all()
+
+        self.log.append_batch = append_batch
+        self.recorder.record(view(camera="early"))
+        self.recorder.close()
+        order = [(entry.camera, entry.phase) for entry in self.log.entries]
+        for camera in ("early", "late"):
+            self.assertLess(
+                order.index((camera, "start")), order.index((camera, "finish"))
+            )
+        self.assertEqual(len(order), 4)
+
+    def test_a_start_written_by_the_caller_while_closing(self) -> None:
+        entry = view()
+        self.groups.begin(("download",), entry=entry)
+        self.recorder.close()
+        self.assertEqual(self.log.entries, [])
+        self.log.append_batch([entry])
+        self.recorder.watch(entry)
+        self.assertTrue(self.recorder.flush())
+        self.assertEqual(self.phases(), ["start", "finish"])
 
     def test_close_does_not_wait_forever(self) -> None:
         self.log.answer.clear()

@@ -571,3 +571,19 @@ Two consequences follow from this being based on whole-disk free space:
 - Cleanup can run while a meaningful percentage of the disk is still free (for example, with high bitrates or many cameras), because the threshold is "less than ~1 hour of recording headroom," not "X% full."
 
 Frequent emergency cleanups usually mean your configured retention exceeds what the disk can hold. Reduce your retention days so the normal retention cleanup keeps up and the emergency path rarely triggers.
+
+## How does Frigate warn about storage problems?
+
+The Health tab of the System page lists these problems, and each notice goes away once the problem is solved:
+
+- **The disk is too small for the configured retention.** Frigate measures how much each camera recorded in the last week and which part of it was motion, alerts and detections, and compares the space that the retention settings need with the disk. It needs a full day of continuous recordings, or three days of recordings with motion or events, before it says anything. If old video already had to be deleted early, an hour is enough.
+- **The disk is almost full and deleting old recordings does not help.** The normal replacement of the oldest video on a full disk raises no notice.
+- **Something other than recordings fills the disk.**
+- **A camera's recordings can't be saved**, with the reason: the disk is full, write-protected, does not respond, or is not connected.
+
+A disk that is missing when Frigate starts is recognized if recordings were on a separate disk before: Frigate then finds none of the files of its oldest recordings, and `/media/frigate/recordings` is on the same filesystem as `/` or `/config`. Recording continues on that system disk until 5 GB or 5% of it are left, whichever is larger. A missing disk is **not** recognized in these cases:
+
+- on the first start, before anything was recorded to the separate disk
+- when the folder falls back to a third disk, which holds neither `/` nor `/config`
+- after all recordings of the missing disk have passed their retention and Frigate is restarted
+- while Frigate runs in Docker and the disk is only unmounted on the host, because the container keeps its own mount until it restarts. A disk that was unplugged gives write errors instead, which are reported

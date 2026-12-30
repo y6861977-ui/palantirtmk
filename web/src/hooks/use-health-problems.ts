@@ -93,6 +93,18 @@ export function useHealthProblems(
       const link = notice.link ?? undefined;
       const external = link !== undefined && EXTERNAL_LINK.test(link);
       const isCamera = notice.category === "camera";
+      const { reason } = notice.params;
+      // the backend sends a reason as a code; an unknown one is shown as it is
+      const params =
+        typeof reason === "string"
+          ? {
+              ...notice.params,
+              reason: t(`health.notices.reasons.${reason}`, {
+                ns: "views/system",
+                defaultValue: reason,
+              }),
+            }
+          : notice.params;
 
       return {
         id: `notice:${notice.id}`,
@@ -104,7 +116,7 @@ export function useHealthProblems(
         // replace keeps backend params out of i18next's own option names
         text: t(`health.notices.kinds.${notice.kind}`, {
           ns: "views/system",
-          replace: notice.params,
+          replace: params,
           count: notice.count,
         }),
         meta:

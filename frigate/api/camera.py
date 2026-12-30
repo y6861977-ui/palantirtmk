@@ -1361,7 +1361,7 @@ async def delete_camera(
                     new_raw_config = f.read()
 
                 try:
-                    config = FrigateConfig.parse(new_raw_config)
+                    config = FrigateConfig.parse(new_raw_config, saved=old_raw_config)
                 except Exception:
                     with open(config_file, "w") as f:
                         f.write(old_raw_config)

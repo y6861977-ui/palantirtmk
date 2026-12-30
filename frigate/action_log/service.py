@@ -80,6 +80,13 @@ SLOW_CAUSES = frozenset(
 # after a failure other strict actions are refused at once for this long
 REFUSE_SECONDS = 2
 
+# how long a write waits when another program has locked the file. Nothing in
+# this program locks it for longer than one write takes, see section 5 of the
+# design; whoever has to wait gets an answer after this time
+LOCK_WAIT_SECONDS = 3
+# the same for a strict action while the log is known to be locked
+RETRY_WAIT_SECONDS = 0.5
+
 KEEPER_SECONDS = 5
 CHECKPOINT_SECONDS = 60
 # a short hiccup is not worth a warning
@@ -297,6 +304,7 @@ class ActionLogService(ActionLog):
 
         # one writer at a time; guards the following ones
         self._write_lock = threading.Lock()
+        self._wait: float = LOCK_WAIT_SECONDS
         self._opening: list[NewActionLogEntry] | None = None
         self._known_head: tuple[int, str] | None = None
         self._file_id: tuple[int, int] | None = None
@@ -497,6 +505,24 @@ class ActionLogService(ActionLog):
 
     # Writing
 
+    def _lock_wait(self) -> float:
+        return min(BUSY_TIMEOUT_SECONDS, self._wait)
+
+    def _wait_for_turn(self) -> bool:
+        """Take the write lock, unless the one who has it finds an outage."""
+        deadline = time.monotonic() + BUSY_TIMEOUT_SECONDS
+        while time.monotonic() < deadline:
+            if self._write_lock.acquire(timeout=0.05):
+                with self._state:
+                    if self._outage is None:
+                        return True
+                self._write_lock.release()
+                return False
+            with self._state:
+                if self._outage is not None:
+                    return False
+        return False
+
     def _write(
         self, entries: list[NewActionLogEntry], final: bool = False
     ) -> list[ActionLogEntry]:
@@ -528,6 +554,22 @@ class ActionLogService(ActionLog):
                     "The action log cannot be written, trying right now",
                     outage.cause,
                 )
+        elif entries:
+            if not self._wait_for_turn():
+                with self._state:
+                    outage = self._outage
+                    if outage is not None:
+                        self._count_refused(outage, entries)
+                if outage is not None:
+                    raise ActionLogWriteError(
+                        "The action log cannot be written, it failed just now",
+                        outage.cause,
+                    )
+                err = ActionLogWriteError(
+                    "Timed out waiting for the action log", ActionLogCause.LOCKED
+                )
+                self._failed(err, entries)
+                raise err
         elif not self._write_lock.acquire(timeout=BUSY_TIMEOUT_SECONDS):
             err = ActionLogWriteError(
                 "Timed out waiting for the action log", ActionLogCause.LOCKED
@@ -536,6 +578,11 @@ class ActionLogService(ActionLog):
             raise err
         try:
             started = time.monotonic()
+            self._wait = (
+                RETRY_WAIT_SECONDS
+                if entries and outage is not None
+                else LOCK_WAIT_SECONDS
+            )
             self._check_file()
             opening = self._opening_entries()
             with self._state:

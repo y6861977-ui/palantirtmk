@@ -20,7 +20,7 @@ import requests
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from joserfc import jwt
-from peewee import DoesNotExist
+from peewee import DoesNotExist, OperationalError
 from slowapi import Limiter
 
 from frigate.action_log.api import (
@@ -46,6 +46,7 @@ from frigate.api.media_auth import (
     normalize_request_path,
     split_request_uri,
 )
+from frigate.api.revoked_sessions import RevokedSessionsFile
 from frigate.config import AuthConfig, ProxyConfig
 from frigate.const import (
     CONFIG_DIR,
@@ -812,15 +813,27 @@ def create_encoded_jwt(user, role, expiration, secret, sid=None, session_start=N
 MIN_REVOCATION_S = 30 * 24 * 3600
 
 
-def load_revoked_sessions() -> dict[str, int]:
-    """Load the signed-out session ids, pruning those no token can use now."""
+def load_revoked_sessions(file: RevokedSessionsFile | None = None) -> dict[str, int]:
+    """Load the signed-out session ids, pruning those no token can use now.
+
+    The file also knows the sign-outs that the database could not store
+    because the disk was full. They are added to the database here.
+    """
     now = int(time.time())
+    revoked = file.open() if file is not None else {}
     try:
         RevokedToken.delete().where(RevokedToken.expires_at <= now).execute()
-        return {row.sid: row.expires_at for row in RevokedToken.select()}
+        stored = {row.sid: row.expires_at for row in RevokedToken.select()}
+        for sid, ends_at in revoked.items():
+            if stored.get(sid, 0) < ends_at:
+                RevokedToken.insert(
+                    sid=sid, expires_at=ends_at
+                ).on_conflict_replace().execute()
+        for sid, ends_at in stored.items():
+            revoked[sid] = max(ends_at, revoked.get(sid, 0))
     except Exception as e:
         logger.warning("Could not load revoked sessions: %s", e)
-        return {}
+    return revoked
 
 
 def _revocation_end(auth_config: AuthConfig, claims: dict, now: int) -> int:
@@ -848,7 +861,8 @@ def revoke_session(request: Request, claims: dict) -> None:
     Kept both in memory (checked on every /auth) and in the database (so it
     survives a restart), one entry per session. Entries that ended are pruned
     on every write, so both stay bounded by the sign-outs within one maximum
-    session lifetime.
+    session lifetime. A small file of fixed size has it as well, for a disk
+    that is too full for the database.
     """
     sid = claims.get("sid")
     if not sid:
@@ -868,11 +882,37 @@ def revoke_session(request: Request, claims: dict) -> None:
     for stale in [s for s, end in revoked.items() if end <= now]:
         revoked.pop(stale, None)
 
+    file: RevokedSessionsFile | None = getattr(
+        request.app, "revoked_sessions_file", None
+    )
+    if file is not None:
+        file.add(sid, ends_at)
+
     try:
         RevokedToken.delete().where(RevokedToken.expires_at <= now).execute()
         RevokedToken.insert(sid=sid, expires_at=ends_at).on_conflict_replace().execute()
     except Exception as e:
         logger.warning("Could not persist revoked session: %s", e)
+
+
+DISK_FULL_MESSAGE = (
+    "The disk is full, nothing was changed. Free some space and try again"
+)
+NOT_SAVED_MESSAGE = "The database cannot be written, nothing was changed"
+
+
+def _save_user(write: Callable[[], object]) -> None:
+    """Write one change of a user, or refuse the request with a plain message.
+
+    The write is one statement, which the database stores as a whole or not at
+    all, and it waits for the result. So nothing is reported as done and lost.
+    """
+    try:
+        write()
+    except OperationalError as err:
+        logger.error("Unable to store the change of a user: %s", err)
+        message = DISK_FULL_MESSAGE if "full" in str(err) else NOT_SAVED_MESSAGE
+        raise HTTPException(status_code=503, detail=message) from err
 
 
 def _user_session(user: User) -> tuple[str, int | None]:
@@ -1647,15 +1687,17 @@ def create_user(
 
     role = body.role or "viewer"
     password_hash = hash_password(body.password, iterations=HASH_ITERATIONS)
-    User.insert(
-        {
-            User.username: body.username,
-            User.password_hash: password_hash,
-            User.role: role,
-            User.password_changed_at: datetime.now(),
-            User.notification_tokens: [],
-        }
-    ).execute()
+    _save_user(
+        User.insert(
+            {
+                User.username: body.username,
+                User.password_hash: password_hash,
+                User.role: role,
+                User.password_changed_at: datetime.now(),
+                User.notification_tokens: [],
+            }
+        ).execute
+    )
     refresh_user_session(request, body.username)
     request.app.config_publisher.publisher.publish("config/auth", None)
     return JSONResponse(content={"username": body.username})
@@ -1674,7 +1716,7 @@ def delete_user(request: Request, username: str):
             content={"message": "Cannot delete admin user"}, status_code=403
         )
 
-    User.delete_by_id(username)
+    _save_user(lambda: User.delete_by_id(username))
     refresh_user_session(request, username)
     request.app.config_publisher.publisher.publish("config/auth", None)
     return JSONResponse(content={"success": True})
@@ -1766,12 +1808,16 @@ async def update_password(
         )
 
     password_hash = hash_password(body.password, iterations=HASH_ITERATIONS)
-    User.update(
-        {
-            User.password_hash: password_hash,
-            User.password_changed_at: datetime.now(),
-        }
-    ).where(User.username == username).execute()
+    _save_user(
+        User.update(
+            {
+                User.password_hash: password_hash,
+                User.password_changed_at: datetime.now(),
+            }
+        )
+        .where(User.username == username)
+        .execute
+    )
     refresh_user_session(request, username)
 
     response = JSONResponse(content={"success": True})
@@ -1836,7 +1882,7 @@ async def update_role(
     if target is not None:
         set_finish_details(request, {"old_role": target.role, "role": body.role})
 
-    User.set_by_id(username, {User.role: body.role})
+    _save_user(lambda: User.set_by_id(username, {User.role: body.role}))
     refresh_user_session(request, username)
     request.app.config_publisher.publisher.publish("config/auth", None)
     return JSONResponse(content={"success": True})

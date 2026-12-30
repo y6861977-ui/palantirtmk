@@ -7,6 +7,7 @@ from frigate.config.camera.updater import (
     CameraConfigUpdateEnum,
     CameraConfigUpdateTopic,
 )
+from frigate.notices import report_ignored_settings
 
 
 def publish_camera_section_updates(
@@ -44,6 +45,7 @@ def swap_runtime_config(app: FastAPI, config: FrigateConfig) -> None:
         for name, camera in app.frigate_config.cameras.items()
     }
     app.frigate_config = config
+    report_ignored_settings(config.ignored_settings)
 
     if app.replay_manager is not None:
         app.replay_manager.update_config(config)
