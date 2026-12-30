@@ -32,7 +32,7 @@ class TelemetryConfig(FrigateBaseModel):
     analytics: bool = Field(
         default=False,
         title="Share anonymous analytics",
-        description="Send one anonymous usage report a day to help the Frigate maintainers decide what to support. Nothing is sent until this is on.",
+        description="Send one anonymous usage report a day to the operator of this product. Nothing is sent until this is on.",
     )
     network_interfaces: list[str] = Field(
         default=[],
@@ -45,7 +45,9 @@ class TelemetryConfig(FrigateBaseModel):
         description="Options to enable/disable collection of various system and GPU statistics.",
     )
     version_check: bool = Field(
-        default=True,
+        default=False,
         title="Version check",
-        description="Enable an outbound check to detect if a newer Frigate version is available.",
+        description="Enable an outbound check for a newer version. While on, the system "
+        "contacts api.github.com, which learns the site's address and the fact that it "
+        "runs; no video or configuration is sent. Off by default for sold systems.",
     )

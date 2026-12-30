@@ -49,7 +49,11 @@ from frigate.config.camera.updater import (
     CameraConfigUpdateEnum,
     CameraConfigUpdateTopic,
 )
-from frigate.const import REDACTED_CREDENTIAL_SENTINEL, REPLAY_CAMERA_PREFIX
+from frigate.const import (
+    PRODUCT_NAME,
+    REDACTED_CREDENTIAL_SENTINEL,
+    REPLAY_CAMERA_PREFIX,
+)
 from frigate.ffmpeg_presets import FFMPEG_HWACCEL_VAAPI, _gpu_selector
 from frigate.genai import PROVIDERS, load_providers
 from frigate.jobs.media_sync import (
@@ -115,7 +119,7 @@ _PROBE_OUTER_TIMEOUT_SECONDS = 15
     "/", response_class=PlainTextResponse, dependencies=[Depends(allow_public())]
 )
 def is_healthy():
-    return "Frigate is running. Alive and healthy!"
+    return f"{PRODUCT_NAME} is running. Alive and healthy!"
 
 
 @router.get("/config/schema.json", dependencies=[Depends(allow_public())])
@@ -813,7 +817,7 @@ def config_save(
                 content=(
                     {
                         "success": True,
-                        "message": "Config successfully saved, unable to restart Frigate",
+                        "message": f"Config successfully saved, unable to restart {PRODUCT_NAME}",
                     }
                 ),
                 status_code=200,
@@ -1538,7 +1542,7 @@ def restart():
             content=(
                 {
                     "success": False,
-                    "message": "Unable to restart Frigate.",
+                    "message": f"Unable to restart {PRODUCT_NAME}.",
                 }
             ),
             status_code=500,

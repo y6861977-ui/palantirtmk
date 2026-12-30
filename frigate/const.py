@@ -3,6 +3,10 @@ import re
 
 INSTALL_DIR = "/opt/frigate"
 CONFIG_DIR = "/config"
+
+# Product name shown to customers. The owner may still correct the spelling:
+# it lives here alone on the backend, one string to change.
+PRODUCT_NAME = "Palantirmk"
 DEFAULT_DB_PATH = f"{CONFIG_DIR}/frigate.db"
 MODEL_CACHE_DIR = f"{CONFIG_DIR}/model_cache"
 BASE_DIR = "/media/frigate"
