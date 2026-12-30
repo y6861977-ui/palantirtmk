@@ -2,7 +2,6 @@
 
 import logging
 import os
-import shutil
 import threading
 
 from transformers import AutoTokenizer, CLIPImageProcessorPil
@@ -10,7 +9,7 @@ from transformers.utils.logging import disable_progress_bar
 
 from frigate.comms.inter_process import InterProcessRequestor
 from frigate.const import MODEL_CACHE_DIR, UPDATE_MODEL_STATE
-from frigate.detectors.detection_runners import BaseModelRunner, get_optimized_runner
+from frigate.detectors.detection_runners import get_optimized_runner
 
 # importing this without pytorch or others causes a warning
 # https://github.com/huggingface/transformers/issues/27214
@@ -45,41 +44,11 @@ class JinaV1TextEmbedding(BaseEmbedding):
         self.requestor = requestor
         self.model_size = model_size
         self.device = device
-        self.download_path = os.path.join(MODEL_CACHE_DIR, self.model_name)
         self.tokenizer = None
         self.feature_extractor = None
-        self.runner = None
         self._lock = threading.Lock()
-        files_names = list(self.download_urls.keys()) + [self.tokenizer_file]
 
-        # an interrupted download leaves the hub cache without the saved tokenizer
-        tokenizer_path = os.path.join(self.download_path, self.tokenizer_file)
-        if os.path.isdir(tokenizer_path) and not os.path.exists(
-            os.path.join(tokenizer_path, "tokenizer_config.json")
-        ):
-            shutil.rmtree(tokenizer_path)
-
-        if not all(
-            os.path.exists(os.path.join(self.download_path, n)) for n in files_names
-        ):
-            logger.debug(f"starting model download for {self.model_name}")
-            self.downloader = ModelDownloader(
-                model_name=self.model_name,
-                download_path=self.download_path,
-                file_names=files_names,
-                download_func=self._download_model,
-            )
-            self.downloader.ensure_model_files()
-        else:
-            self.downloader = None
-            ModelDownloader.mark_files_state(
-                self.requestor,
-                self.model_name,
-                files_names,
-                ModelStatusTypesEnum.downloaded,
-            )
-            self._load_model_and_utils()
-            logger.debug(f"models are already downloaded for {self.model_name}")
+        self._prepare_files()
 
     def _download_model(self, path: str):
         try:
@@ -117,9 +86,7 @@ class JinaV1TextEmbedding(BaseEmbedding):
 
     def _load_model_and_utils(self):
         if self.runner is None:
-            if self.downloader:
-                self.downloader.wait_for_download()
-
+            self._loading = self.tokenizer_file
             tokenizer_path = os.path.join(
                 f"{MODEL_CACHE_DIR}/{self.model_name}/tokenizer"
             )
@@ -129,6 +96,7 @@ class JinaV1TextEmbedding(BaseEmbedding):
                 clean_up_tokenization_spaces=True,
             )
 
+            self._loading = self.model_file
             self.runner = get_optimized_runner(
                 os.path.join(self.download_path, self.model_file),
                 self.device,
@@ -174,45 +142,18 @@ class JinaV1ImageEmbedding(BaseEmbedding):
         self.requestor = requestor
         self.model_size = model_size
         self.device = device
-        self.download_path = os.path.join(MODEL_CACHE_DIR, self.model_name)
         self.feature_extractor = None
-        self.runner: BaseModelRunner | None = None
         self._lock = threading.Lock()
-        files_names = list(self.download_urls.keys())
-        if not all(
-            os.path.exists(os.path.join(self.download_path, n)) for n in files_names
-        ):
-            logger.debug(f"starting model download for {self.model_name}")
-            self.downloader = ModelDownloader(
-                model_name=self.model_name,
-                download_path=self.download_path,
-                file_names=files_names,
-                download_func=self._download_model,
-            )
-            self.downloader.ensure_model_files()
-            # Avoid lazy loading in worker threads: block until downloads complete
-            # and load the model on the main thread during initialization.
-            self._load_model_and_utils()
-        else:
-            self.downloader = None
-            ModelDownloader.mark_files_state(
-                self.requestor,
-                self.model_name,
-                files_names,
-                ModelStatusTypesEnum.downloaded,
-            )
-            self._load_model_and_utils()
-            logger.debug(f"models are already downloaded for {self.model_name}")
+        self._prepare_files()
 
     def _load_model_and_utils(self):
         if self.runner is None:
-            if self.downloader:
-                self.downloader.wait_for_download()
-
+            self._loading = "preprocessor_config.json"
             self.feature_extractor = CLIPImageProcessorPil.from_pretrained(
                 f"{MODEL_CACHE_DIR}/{self.model_name}",
             )
 
+            self._loading = self.model_file
             self.runner = get_optimized_runner(
                 os.path.join(self.download_path, self.model_file),
                 self.device,

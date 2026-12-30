@@ -36,7 +36,8 @@ function migrate_addon_config_dir() {
     echo "[INFO] Starting migration from Home Assistant config dir to Add-on config dir..." >&2
 
     local db_path
-    db_path=$(yq -r '.database.path' "${old_config_file}")
+    # a file yq cannot read must not stop the start: the safe mode repairs it
+    db_path=$(yq -r '.database.path' "${old_config_file}") || db_path="null"
     if [[ "${db_path}" == "null" ]]; then
         db_path="${config_dir}/frigate.db"
     fi
@@ -63,7 +64,7 @@ function migrate_addon_config_dir() {
     local config_entry
     for config_entry in .model.path .model.labelmap_path .ffmpeg.path .mqtt.tls_ca_certs .mqtt.tls_client_cert .mqtt.tls_client_key; do
         local config_entry_path
-        config_entry_path=$(yq -r "${config_entry}" "${old_config_file}")
+        config_entry_path=$(yq -r "${config_entry}" "${old_config_file}") || continue
         if [[ "${config_entry_path}" == "${config_dir}/"* ]]; then
             # replace /config/ prefix with /homeassistant/
             local old_config_entry_path="${home_assistant_config_dir}/${config_entry_path:8}"
@@ -114,7 +115,12 @@ function migrate_db_from_media_to_config() {
     unset config_file_yaml
 
     local user_db_path
-    user_db_path=$(yq -r '.database.path' "${config_file}")
+    # a damaged config must not stop the start: Frigate comes up in safe mode
+    # and offers to repair it, and the old database is moved once it is readable
+    if ! user_db_path=$(yq -r '.database.path' "${config_file}"); then
+        echo "[WARN] ${config_file} cannot be read, continuing with the start" >&2
+        return 0
+    fi
     if [[ "${user_db_path}" == "null" ]]; then
         local old_db_path="/media/frigate/frigate.db"
         local new_db_dir="/config"
