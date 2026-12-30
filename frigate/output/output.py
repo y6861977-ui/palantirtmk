@@ -15,6 +15,8 @@ from ws4py.server.wsgirefserver import (
     WSGIServer,
 )
 
+import frigate.comms.ws
+import frigate.stream_control
 from frigate.comms.config_updater import ConfigSubscriber
 from frigate.comms.detections_updater import DetectionSubscriber, DetectionTypeEnum
 from frigate.comms.ws import OriginCheckedWebSocketApplication, WebSocket
@@ -32,7 +34,9 @@ from frigate.const import (
 from frigate.output.birdseye import Birdseye
 from frigate.output.camera import JsmpegCamera
 from frigate.output.preview import PreviewRecorder
+from frigate.output.stream_relay import _go2rtc_api_base, serve_relay
 from frigate.output.ws_auth import ws_has_camera_access
+from frigate.stream_control import CLOSE_STREAMS_TOPIC, StreamRegistry
 from frigate.util.image import SharedMemoryFrameManager, get_blank_yuv_frame
 from frigate.util.process import FrigateProcess
 
@@ -140,6 +144,14 @@ class OutputProcess(FrigateProcess):
         websocket_server.initialize_websockets_manager()
         websocket_thread = threading.Thread(target=websocket_server.serve_forever)
 
+        # jsmpeg and the go2rtc relay learn their viewer here, so an ended
+        # session or user is closed in this process too
+        stream_registry = StreamRegistry()
+        frigate.stream_control.the_registry = stream_registry
+        frigate.comms.ws.WebSocket.stream_registry = stream_registry
+        relay_server = serve_relay(_go2rtc_api_base(self.config), stream_registry, 8083)
+        stream_close_subscriber = ConfigSubscriber(CLOSE_STREAMS_TOPIC, exact=True)
+
         detection_subscriber = DetectionSubscriber(DetectionTypeEnum.video.value)
         config_subscriber = CameraConfigUpdateSubscriber(
             self.config,
@@ -183,6 +195,16 @@ class OutputProcess(FrigateProcess):
         websocket_thread.start()
 
         while not self.stop_event.is_set():
+            while True:
+                close_topic, close_event = stream_close_subscriber.check_for_update()
+                if close_topic is None:
+                    break
+                if isinstance(close_event, dict):
+                    stream_registry.close_matching(
+                        str(close_event.get("user") or ""),
+                        close_event.get("session"),
+                    )
+
             update_topic, birdseye_config = (
                 birdseye_config_subscriber.check_for_update()
             )
@@ -346,6 +368,8 @@ class OutputProcess(FrigateProcess):
         config_subscriber.stop()
         birdseye_config_subscriber.stop()
         auth_config_subscriber.stop()
+        stream_close_subscriber.stop()
+        relay_server.shutdown()
         websocket_server.manager.close_all()
         websocket_server.manager.stop()
         websocket_server.manager.join()
