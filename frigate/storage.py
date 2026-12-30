@@ -418,9 +418,7 @@ class StorageMaintainer(threading.Thread):
                         f"Updated has_clip to False for {len(events_to_update)} events"
                     )
                 except DATABASE_ERRORS as e:
-                    logger.error(
-                        f"Unable to update events of deleted recordings: {e}"
-                    )
+                    logger.error(f"Unable to update events of deleted recordings: {e}")
 
         deleted_recordings_list = [r.id for r in deleted_recordings]
         try:
@@ -432,9 +430,7 @@ class StorageMaintainer(threading.Thread):
             # the files are gone; a database that refuses the delete must not
             # kill the maintainer thread. the rows are revisited next cycle:
             # their files are already missing, so they cost one pass each
-            logger.error(
-                f"Unable to remove deleted recordings from the database: {e}"
-            )
+            logger.error(f"Unable to remove deleted recordings from the database: {e}")
 
     def run(self) -> None:
         """Check every 5 minutes if storage needs to be cleaned up."""

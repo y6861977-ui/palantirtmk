@@ -1144,9 +1144,7 @@ class RecordingMaintainer(threading.Thread):
                 f"{camera}: not writing segment {cache_path}: the recordings "
                 "disk is missing and the system disk reserve is reached"
             )
-            self._set_recording_error(
-                camera, RecordingErrorReason.system_disk_reserve
-            )
+            self._set_recording_error(camera, RecordingErrorReason.system_disk_reserve)
             self.drop_segment(cache_path)
             return None
 
@@ -1213,9 +1211,7 @@ class RecordingMaintainer(threading.Thread):
                 if self._recording_device_changed():
                     # the move succeeded but not onto the archive disk, so
                     # recordings are landing on the system disk
-                    self._set_recording_error(
-                        camera, RecordingErrorReason.disk_missing
-                    )
+                    self._set_recording_error(camera, RecordingErrorReason.disk_missing)
                 else:
                     self._clear_recording_error(camera)
 

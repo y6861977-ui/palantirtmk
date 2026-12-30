@@ -95,7 +95,9 @@ class TestRepeatParamsRefresh(RegistryTestCase):
     def test_a_repeat_with_new_params_refreshes_the_row(self):
         kind = "recording_failed"
         self.registry.raise_notice(kind, scope="cam", params={"reason": "disk_full"})
-        self.registry.raise_notice(kind, scope="cam", params={"reason": "disk_read_only"})
+        self.registry.raise_notice(
+            kind, scope="cam", params={"reason": "disk_read_only"}
+        )
 
         row = Notice.get(Notice.id == notice_id(kind, "cam"))
         self.assertEqual(row.params, {"reason": "disk_read_only"})

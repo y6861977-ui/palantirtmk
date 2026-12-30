@@ -899,17 +899,23 @@ class TestStorageMaintainerDiskFailures(unittest.TestCase):
     def test_locked_database_does_not_kill_cleanup(self):
         self._seed("old")
         locked = sqlite3_operational_error()
-        with patch("frigate.storage.Recordings") as mock_model, patch(
-            "frigate.storage.clear_and_unlink"
+        with (
+            patch("frigate.storage.Recordings") as mock_model,
+            patch("frigate.storage.clear_and_unlink"),
         ):
             from types import SimpleNamespace
 
             rec = SimpleNamespace(
-                id="x", camera="front_door", start_time=1, end_time=2,
-                segment_size=1, path="/nonexistent",
+                id="x",
+                camera="front_door",
+                start_time=1,
+                end_time=2,
+                segment_size=1,
+                path="/nonexistent",
             )
-            mock_model.select.return_value.order_by.return_value.namedtuples.return_value \
-                .iterator.return_value = iter([rec])
+            mock_model.select.return_value.order_by.return_value.namedtuples.return_value.iterator.return_value = iter(
+                [rec]
+            )
             mock_model.delete.side_effect = locked
             # must not raise: the maintainer thread lives on to retry
             self.storage.reduce_storage_consumption()
@@ -1045,8 +1051,6 @@ class TestStorageMaintainerDiskFailures(unittest.TestCase):
         storage = StorageMaintainer(config, MagicMock())
 
         self.assertEqual(storage.configured_retention_days(), 9.0)
-
-
 
 
 def sqlite3_operational_error():

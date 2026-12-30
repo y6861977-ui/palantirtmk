@@ -61,9 +61,7 @@ class TestClassifyRecordingError(unittest.TestCase):
         )
 
     def test_a_mount_that_appears_later_is_adopted_not_flagged(self):
-        with patch(
-            "frigate.record.maintainer.os.path.ismount", return_value=True
-        ):
+        with patch("frigate.record.maintainer.os.path.ismount", return_value=True):
             self.assertFalse(self.maintainer._recording_device_changed())
             self.stat.return_value.st_dev = 200
             # the disk attached after startup: adopt it as the new baseline
