@@ -62,7 +62,7 @@ scrap_computer() { # stop it hard, let go of its disks, keep only the archive di
   sleep 10 # systemd has to be up, or the mounts cannot be undone
   free_disks
   docker rm -f "$LAB" >/dev/null
-  if docker run --rm --memory 512m debian:12 bash -c "cat /sys/block/loop*/loop/backing_file 2>/dev/null" | grep -qF "$token"; then
+  if grep -qF "$token" <<<"$(docker run --rm --memory 512m debian:12 bash -c 'cat /sys/block/loop*/loop/backing_file 2>/dev/null')"; then
     echo "the disks of the old computer are still in use" >&2; exit 1
   fi
   rm -f "$DISKS/$token"-{docker,stick,system,other}.img

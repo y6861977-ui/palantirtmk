@@ -40,7 +40,7 @@ result = ActionLog.open('$R/config/action_log/action_log.db').verify(); print(re
 no_password() { refuse "$1" grep -qE 'пароль: +[0-9a-f]{32}' /tmp/log; }
 break_database() { dd if=/dev/urandom of=$R/config/frigate.db bs=4096 seek=1 count=1 conv=notrunc status=none; }
 SETTINGS=$A/ptmk-settings
-names() { ls $SETTINGS | grep -- "-$1"; }
+names() { find $SETTINGS -mindepth 1 -maxdepth 1 -name "*-$1*" -printf "%f\n" | sort; }
 new_system_disk() { # the computer gets a new system disk, the archive disk stays
   umount $A; rm -rf /tmp/keep; mkdir /tmp/keep; cp -a /fake/content /fake/uuid /tmp/keep/
   fresh; cp -a /tmp/keep/. /fake/; printf 'SIG ext4\0' | dd of=/dev/sdc conv=notrunc status=none
@@ -232,7 +232,7 @@ check "log with the entries from the -wal" test "$(actions /tmp/x/config)" = "st
 check "no half files" test -z "$(ls -d $SETTINGS/*.part 2>/dev/null)"
 ptmk "" status; says "status shows the age" "копия настроек: меньше часа назад, проверена"
 mkdir $SETTINGS/19990101-000000-before-update $SETTINGS/19990101-000000-uninstall
-for i in 1 2 3 4 5 6 7 8 9; do ptmk "" backup; done
+for _ in 1 2 3 4 5 6 7 8 9; do ptmk "" backup; done
 check "seven nightly copies stay" test "$(names nightly | wc -l)" = 7
 check "copies of update and uninstall stay" test "$(names before-update | wc -l)$(names uninstall | wc -l)" = 11
 rmdir $SETTINGS/1999*; check "nothing was renamed" test -z "$(names kept)"
@@ -240,7 +240,7 @@ sed -i "s/^CREATED=.*/CREATED=$(( $(date +%s) - 5 * 86400 ))/" $SETTINGS/*/info.
 break_database; ptmk "" backup; check "broken database makes no copy, not even a half one" test "$(names nightly | wc -l)" = 7
 ptmk "" status; check "status is not good" test $? -ne 0; says "status shows an old copy and why" "СТАРАЯ, 5 дн. назад. копия не получилась"
 run "" /media/kit2; says "broken database: no update either" "без проверенной копии"
-fresh; run "yes\n1\nERASE\n4\n"; for i in 1 2 3; do ptmk "" backup; done; echo 1500 > /fake/free; ptmk "" backup
+fresh; run "yes\n1\nERASE\n4\n"; for _ in 1 2 3; do ptmk "" backup; done; echo 1500 > /fake/free; ptmk "" backup
 says "full disk: refused" "мало места для копии"; check "the last copy stays" test "$(names nightly | wc -l)" = 1; rm /fake/free
 umount $A; ptmk "" backup; says "no disk: refused" "диск записей не подключён"; check "nothing on the system disk" test -z "$(ls -A $A)"
 
@@ -254,7 +254,7 @@ check "recordings are there, nothing was erased" bash -c "test -s $A/recordings/
 echo x >> "$SETTINGS/$(ls $SETTINGS | tail -n 1)/config.tgz"
 new_system_disk; run "yes\n1\nyes\nyes\n4\n"; says "damaged newest copy: the older one is taken" "беру более старую"; check "and works" test "$(users)" = 1
 new_system_disk; run "yes\n1\nyes\nno\n4\n"; check "answer no: a new log" test "$(actions)" = start.1
-for i in 1 2 3 4 5 6 7 8 9 10 11; do ptmk "" backup; done
+for _ in 1 2 3 4 5 6 7 8 9 10 11; do ptmk "" backup; done
 check "the only copies of the old log are kept" test "$(names kept | wc -l)" -ge 1; check "and seven nightly ones" test "$(names nightly | wc -l)" = 7
 kept=$(names kept | tail -n 1); rm -rf /tmp/x; mkdir /tmp/x; tar -xzf "$SETTINGS/$kept/config.tgz" -C /tmp/x; check "the old log is in them" grep -q one <<<"$(actions /tmp/x/config)"
 # leftovers of a first try without config.yml, with a newer log than the copy

@@ -211,7 +211,7 @@ step_before_loss() {
 }
 
 step_lost() { # a new computer, only the archive disk is the old one
-  local n files; n=$(number_of "$(bash /lab/disks.sh dev archive)")
+  local n; n=$(number_of "$(bash /lab/disks.sh dev archive)")
   run /tmp/lost "yes\n$n\nyes\nyes\n4\n" bash /media/kit1/install.sh || { bad "installation after the loss"; tail -n 40 /tmp/lost; return; }
   check "it offers the copy with the log" has /tmp/lost "Журнал действий вернётся вместе с ними"
   check "system is healthy" healthy
