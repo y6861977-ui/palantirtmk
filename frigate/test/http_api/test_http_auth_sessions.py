@@ -18,8 +18,7 @@ PASSWORD = "correct-horse-battery"
 SESSION_MAX = 2592000  # the default absolute maximum, 30 days
 
 
-@patch.dict(os.environ, {JWT_SECRET_ENV_VAR: "test-secret"})
-class TestAuthSessions(BaseTestHttp):
+class SessionTestCase(BaseTestHttp):
     def setUp(self):
         super().setUp(models=[RevokedToken, User])
         self.minimal_config = {
@@ -88,6 +87,9 @@ class TestAuthSessions(BaseTestHttp):
         client.cookies.clear()
         return resp
 
+
+@patch.dict(os.environ, {JWT_SECRET_ENV_VAR: "test-secret"})
+class TestAuthSessions(SessionTestCase):
     def test_valid_session_is_accepted(self):
         app = self._create_app()
         with AuthTestClient(app) as client:
@@ -194,3 +196,103 @@ class TestAuthSessions(BaseTestHttp):
         self.assertEqual(len(app2.revoked_sessions), 1)
         with AuthTestClient(app2) as client:
             self.assertEqual(self._auth(client, token).status_code, 401)
+
+
+HOUR = 3600
+DAY = 24 * HOUR
+
+
+@patch.dict(os.environ, {JWT_SECRET_ENV_VAR: "test-secret"})
+class TestSignOutOfCopiedSession(SessionTestCase):
+    """A copied cookie that was refreshed outlives the owner's token.
+
+    The clock is a stand-in; every request goes through a new app, so the
+    sign-out always comes from the database, as after a restart.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.start = int(time.time())
+        clock = patch("frigate.api.auth.time")
+        self.clock = clock.start()
+        self.addCleanup(clock.stop)
+        self.clock.monotonic = time.monotonic
+        self._at(0)
+
+    def _at(self, seconds):
+        self.clock.time.return_value = self.start + seconds
+
+    def _request(self, path, token):
+        with AuthTestClient(self._create_app()) as client:
+            client.cookies.set("frigate_token", token)
+            return client.get(
+                path, headers={"x-server-port": "8971"}, follow_redirects=False
+            )
+
+    def _accepted(self, token):
+        return self._request("/auth", token).status_code == 202
+
+    def _sign_in(self):
+        app = self._create_app()
+        return create_encoded_jwt(
+            "admin", "admin", self.start + DAY, app.jwt_token, session_start=self.start
+        )
+
+    def _refresh(self, token):
+        response = self._request("/auth", token)
+        self.assertEqual(response.status_code, 202)
+        cookie = response.headers["set-cookie"]
+        return cookie.split("frigate_token=", 1)[1].split(";", 1)[0]
+
+    def test_refreshed_copy_stays_signed_out(self):
+        token = self._sign_in()
+        self._at(23.75 * HOUR)
+        copy = self._refresh(token)
+        self._request("/logout", token)
+
+        for hours in (23.8, 24.5, 30, 47):
+            self._at(hours * HOUR)
+            self.assertFalse(self._accepted(copy), hours)
+
+    def test_expired_token_signs_out_the_refreshed_copy(self):
+        token = self._sign_in()
+        self._at(23.75 * HOUR)
+        copy = self._refresh(token)
+        self._at(25 * HOUR)
+        self.assertTrue(self._accepted(copy))
+
+        self._request("/logout", token)
+        for hours in (25, 30, 47):
+            self._at(hours * HOUR)
+            self.assertFalse(self._accepted(copy), hours)
+
+    def test_shorter_limits_do_not_end_the_sign_out_early(self):
+        token = self._sign_in()
+        self._at(23.75 * HOUR)
+        copy = self._refresh(token)
+        limits = self.minimal_config["auth"]
+        limits.update(session_length=HOUR, session_max_length=DAY)
+        self._request("/logout", token)
+
+        self._at(25 * HOUR)
+        self.assertFalse(self._accepted(copy))
+        # back to the defaults, while the copy has not expired by itself
+        del limits["session_length"], limits["session_max_length"]
+        self.assertFalse(self._accepted(copy))
+
+    def test_longer_limit_keeps_the_sign_out_longer(self):
+        self.minimal_config["auth"]["session_max_length"] = 90 * DAY
+        token = self._sign_in()
+        self._request("/logout", token)
+        self._at(89 * DAY)
+        self.assertEqual(len(self._create_app().revoked_sessions), 1)
+
+    def test_entries_are_removed_in_the_end(self):
+        token = self._sign_in()
+        for _ in range(3):
+            self._request("/logout", token)
+        self.assertEqual(RevokedToken.select().count(), 1)
+
+        self._at(SESSION_MAX + 1)
+        self.assertEqual(self._create_app().revoked_sessions, {})
+        self.assertEqual(RevokedToken.select().count(), 0)

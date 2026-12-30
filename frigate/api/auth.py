@@ -806,8 +806,14 @@ def create_encoded_jwt(user, role, expiration, secret, sid=None, session_start=N
     )
 
 
+# A sign-out is kept at least this long after the session began, also when the
+# settings now allow less: copies may have been issued under longer limits,
+# and those may come back.
+MIN_REVOCATION_S = 30 * 24 * 3600
+
+
 def load_revoked_sessions() -> dict[str, int]:
-    """Load unexpired signed-out session ids, pruning any that have expired."""
+    """Load the signed-out session ids, pruning those no token can use now."""
     now = int(time.time())
     try:
         RevokedToken.delete().where(RevokedToken.expires_at <= now).execute()
@@ -817,27 +823,54 @@ def load_revoked_sessions() -> dict[str, int]:
         return {}
 
 
-def revoke_session(request: Request, sid: str, expires_at: int) -> None:
-    """Record a session id as signed out until its token would expire.
+def _revocation_end(auth_config: AuthConfig, claims: dict, now: int) -> int:
+    """When the last token of a session is dead, whichever copy it is.
+
+    A refresh keeps the session id and moves ``exp``, so a copied cookie can
+    outlive the token that signs out. No refresh goes past the maximum
+    lifetime. The end is fixed at sign-out, so changing the settings later
+    does not shorten it.
+    """
+    session_start = int(claims.get("sst") or now)
+    return max(
+        session_start + max(auth_config.session_max_length, MIN_REVOCATION_S),
+        # a copy refreshed just now, if the maximum has been lowered since
+        now + auth_config.session_length,
+        int(claims.get("exp", 0)),
+    )
+
+
+def revoke_session(request: Request, claims: dict) -> None:
+    """Sign out the session of a token with a valid signature.
+
+    The token itself may have expired: a refreshed copy can still be alive.
 
     Kept both in memory (checked on every /auth) and in the database (so it
-    survives a restart). Expired entries are pruned on every write, so the
-    set and the table stay bounded by the number of recent sign-outs.
+    survives a restart), one entry per session. Entries that ended are pruned
+    on every write, so both stay bounded by the sign-outs within one maximum
+    session lifetime.
     """
+    sid = claims.get("sid")
+    if not sid:
+        # from before session ids, see _is_legacy_session
+        return
+
     now = int(time.time())
     revoked = getattr(request.app, "revoked_sessions", None)
     if revoked is None:
         revoked = request.app.revoked_sessions = {}
 
-    revoked[sid] = expires_at
-    for stale in [s for s, exp in revoked.items() if exp <= now]:
+    ends_at = max(
+        _revocation_end(request.app.frigate_config.auth, claims, now),
+        revoked.get(sid, 0),
+    )
+    revoked[sid] = ends_at
+    for stale in [s for s, end in revoked.items() if end <= now]:
         revoked.pop(stale, None)
 
     try:
         RevokedToken.delete().where(RevokedToken.expires_at <= now).execute()
-        RevokedToken.insert(
-            sid=sid, expires_at=expires_at
-        ).on_conflict_replace().execute()
+        RevokedToken.insert(sid=sid, expires_at=ends_at).on_conflict_replace().execute()
     except Exception as e:
         logger.warning("Could not persist revoked session: %s", e)
 
@@ -1399,16 +1432,14 @@ def logout(request: Request):
     if encoded_token is not None and request.app.jwt_token is not None:
         try:
             claims = jwt.decode(encoded_token, request.app.jwt_token).claims
-            expiration = int(claims.get("exp", 0))
             if _session_refusal(request, claims) is None:
                 username = claims["sub"]
                 role = request.app.user_sessions[username][0]
             # Revoke just this session on the server so a copied token stops
             # working at once, while the user's other devices (different
-            # session ids) stay signed in.
-            sid = claims.get("sid")
-            if sid and expiration > int(time.time()):
-                revoke_session(request, sid, expiration)
+            # session ids) stay signed in. Also for an expired token, because
+            # a copy may have been refreshed.
+            revoke_session(request, claims)
         except Exception as e:
             logger.debug("Could not read the session on logout: %s", e)
 
