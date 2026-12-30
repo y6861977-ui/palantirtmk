@@ -5,6 +5,7 @@ the headers nginx sets. testing-scripts/action_log_nginx_integration.py checks
 the same rules with the complete nginx.conf.
 """
 
+import json
 import os
 import shutil
 import tempfile
@@ -13,7 +14,7 @@ from email.utils import formatdate
 from unittest.mock import Mock, patch
 
 from frigate.action_log import ActionLogUnavailable, ActionLogWriteError
-from frigate.action_log.media_auth import classify_download, is_partial, media_path
+from frigate.action_log.media_auth import classify_file, is_partial, media_path
 from frigate.api.auth import hash_password
 from frigate.config import FrigateConfig
 from frigate.const import EXPORT_DIR
@@ -87,26 +88,29 @@ class TestClassification(unittest.TestCase):
                 f"/clips/{camera}-1766952001.123456-abc123.mp4",
                 f"/clips/{camera}-1766952001.123456-abc123-clean.mp4",
             ):
-                download = classify_download(path, self.config)
+                download = classify_file(path, self.config)
                 self.assertEqual(download.camera, camera, path)
 
     def test_a_recording_names_its_hour_and_file(self) -> None:
-        download = classify_download(
+        download = classify_file(
             "/recordings/2025-12-28/20/cam1/00.10.mp4", self.config
         )
         self.assertEqual(download.action, "download.recording")
         self.assertEqual(download.object_id, "2025-12-28/20/cam1/00.10.mp4")
         self.assertEqual(download.hour.timestamp(), START)
 
-    def test_viewing_is_not_a_download(self) -> None:
+    def test_pictures_are_viewed_unless_flagged_as_a_download(self) -> None:
         for path in (
             "/clips/previews/cam1/1766952000.0-1766955600.0.mp4",
             "/clips/thumbs/cam1/1766952001.1-abc.webp",
             "/clips/review/thumb-cam1-1766952001.1-abc.webp",
             "/clips/cam1-1766952001.1-abc.JPG",
-            "/exports",
         ):
-            self.assertIsNone(classify_download(path, self.config), path)
+            view = classify_file(path, self.config)
+            self.assertEqual((view.action, view.camera), ("view.images", "cam1"))
+            download = classify_file(path, self.config, download=True)
+            self.assertEqual(download.action, "download.image")
+        self.assertIsNone(classify_file("/exports", self.config))
 
 
 class TestIsPartial(unittest.TestCase):
@@ -231,6 +235,7 @@ class DownloadTestCase(BaseTestHttp):
         )
 
     def entries(self, prefix: str = "download.") -> list[dict]:
+        self.app.state.action_log_views.flush()
         return [
             entry
             for entry in read_entries(self.action_log)
@@ -351,6 +356,35 @@ class TestFileDownloads(DownloadTestCase):
                 ("bob", "cam1", "2025-12-28/20/cam1/00.00.mp4"),
             ],
         )
+        self.assertEqual({e["phase"] for e in self.entries()}, {"start"})
+
+    def test_a_recording_gets_a_finish_with_the_number_of_files(self) -> None:
+        for minute in (0, 1, 2, 2, 2):
+            self.ask(
+                self.add_file(f"/recordings/2025-12-28/20/cam1/{minute:02}.00.mp4")
+            )
+        self.app.state.action_log_views.close()
+
+        start, finish = self.entries()
+        self.assertEqual((start["phase"], finish["phase"]), ("start", "finish"))
+        self.assertEqual(finish["result"], "issued")
+        self.assertEqual(finish["request_id"], start["request_id"])
+        details = json.loads(finish["details"])
+        self.assertEqual((details["files"], details["requests"]), (3, 5))
+
+    def test_a_known_recording_waits_for_a_working_log(self) -> None:
+        url = self.add_file("/recordings/2025-12-28/20/cam1/00.00.mp4")
+        self.ask(url)
+        self.app.action_log = ActionLogUnavailable(reason="broken")
+        self.assertEqual(self.ask(url), 403)
+        self.app.action_log = self.action_log
+        self.assertEqual(self.ask(url), 202)
+
+        # the first group is over, a second one began: nothing is hidden
+        self.assertEqual(
+            [e["phase"] for e in self.entries() if e["phase"] == "start"],
+            ["start", "start"],
+        )
 
     def test_a_missing_file_is_not_recorded_as_handed_out(self) -> None:
         for _ in range(3):
@@ -359,19 +393,94 @@ class TestFileDownloads(DownloadTestCase):
         (entry,) = self.entries()
         self.assertEqual(entry["result"], "error")
 
-    def test_folders_and_pictures_are_not_downloads(self) -> None:
+    def test_folders_and_pictures_are_views(self) -> None:
         self.add_file("/recordings/2025-12-28/20/cam1/00.00.mp4")
+        self.add_file("/exports/a.mp4")
         for url in (
             "/exports/",
             "/recordings/2025-12-28/20/",
             "/recordings/2025-12-28/20/cam1",
+            "/recordings/2025-12-28/",
             self.add_file("/clips/thumbs/cam1/1.webp"),
             self.add_file("/clips/previews/cam1/1-2.mp4"),
+            self.add_file("/clips/previews/front-door/1-2.mp4"),
+            "/clips/thumbs/cam1/missing.webp",
         ):
             self.assertEqual(self.ask(url), 202, url)
 
+        self.assertEqual(self.entries(), [])
         self.assertEqual(
-            [e for e in self.entries("") if e["action"] != "auth.login"], []
+            [
+                (e["action"], e["camera"], e["object_id"], e["details"])
+                for e in self.entries("view.")
+            ],
+            [
+                ("view.files", None, None, '{"path":"/exports"}'),
+                ("view.files", None, None, '{"path":"/recordings/2025-12-28/20"}'),
+                (
+                    "view.files",
+                    "cam1",
+                    None,
+                    '{"path":"/recordings/2025-12-28/20/cam1"}',
+                ),
+                ("view.images", "cam1", None, None),
+                ("view.images", "front-door", None, None),
+            ],
+        )
+
+    def test_a_flagged_picture_is_a_download_each_time(self) -> None:
+        url = self.add_file("/clips/cam1-1766952001.1-abc.jpg")
+        self.ask(url)
+        for flag in ("download=true", "a=b&download=1", "download=Yes"):
+            self.assertEqual(self.ask(f"{url}?{flag}"), 202)
+        for flag in ("download=false", "download=0"):
+            self.ask(f"{url}?{flag}")
+        self.assertEqual(
+            [(e["action"], e["camera"], e["result"]) for e in self.entries()],
+            [("download.image", "cam1", "issued")] * 3,
+        )
+        self.assertEqual(len(self.entries("view.")), 1)
+
+        self.app.action_log = ActionLogUnavailable(reason="broken")
+        self.assertEqual(self.ask(f"{url}?download=true"), 403)
+        self.assertEqual(self.ask(url), 202)
+
+    def test_a_request_without_a_session_is_recorded(self) -> None:
+        client = AuthTestClient(self.app)
+        for url in (
+            "/recordings/2025-12-28/20/cam1/00.00.mp4",
+            "/recordings/2025-12-28/20/typed-by-somebody/00.00.mp4",
+            "/live/jsmpeg/cam1",
+            "/api/config",
+        ):
+            response = client.get(
+                "/auth",
+                headers={
+                    "x-original-url": url,
+                    "x-original-method": "GET",
+                    "x-forwarded-for": "10.0.0.7",
+                    "x-server-port": EXTERNAL_PORT,
+                },
+            )
+            self.assertEqual(response.status_code, 401)
+
+        self.assertEqual(
+            [
+                (e["actor_kind"], e["actor"], e["ip"], e["camera"], e["object_id"])
+                + (e["details"],)
+                for e in self.entries("access.denied")
+            ],
+            [
+                ("unknown", None, "10.0.0.7", None, None, '{"resource":"/recordings"}'),
+                (
+                    "unknown",
+                    None,
+                    "10.0.0.7",
+                    None,
+                    None,
+                    '{"resource":"/live/jsmpeg"}',
+                ),
+            ],
         )
 
     def test_refusals_are_recorded_once_per_camera(self) -> None:
@@ -477,7 +586,22 @@ class TestApiDownloads(DownloadTestCase):
 
     def test_head_is_not_a_download(self) -> None:
         # nginx turns HEAD into GET and names the real method in a header
-        self.get(self.CLIP, **{"x-original-method": "HEAD"})
+        Recordings.insert(
+            id="r1",
+            camera="front-door",
+            path="/media/frigate/recordings/r1.mp4",
+            start_time=START,
+            end_time=START + 10,
+            duration=10,
+            motion=0,
+            objects=0,
+        ).execute()
+        with patch("frigate.api.media._run_clip_download") as run:
+            response = self.client.get(self.CLIP, headers={"x-original-method": "HEAD"})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["content-type"], "video/mp4")
+            self.assertEqual(response.content, b"")
+            run.assert_not_called()
         self.assertEqual(self.entries(), [])
 
 
