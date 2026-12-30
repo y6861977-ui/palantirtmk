@@ -306,7 +306,9 @@ class FrigateApp:
                 self.processes["go2rtc"] = proc.info["pid"]
 
     def init_recording_manager(self) -> None:
-        recording_process = RecordProcess(self.config, self.stop_event)
+        recording_process = RecordProcess(
+            self.config, self.stop_event, self.camera_metrics
+        )
         self.recording_process = recording_process
         recording_process.start()
         self.processes["recording"] = recording_process.pid or 0
@@ -603,7 +605,9 @@ class FrigateApp:
             (
                 "recording_process",
                 "recording",
-                lambda: RecordProcess(self.config, self.stop_event),
+                lambda: RecordProcess(
+                    self.config, self.stop_event, self.camera_metrics
+                ),
             ),
             (
                 "review_segment_process",

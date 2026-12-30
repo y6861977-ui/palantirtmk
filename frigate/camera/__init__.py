@@ -24,6 +24,11 @@ class CameraMetrics:
     reconnects_last_hour: ValueProxy[int]
     stalls_last_hour: ValueProxy[int]
 
+    # why recordings are not reaching the archive disk: a
+    # RecordingErrorReason code, 0 means recording is fine
+    record_error: ValueProxy[int]
+    record_error_since: ValueProxy[float]
+
     def __init__(self, manager: SyncManager):
         self.camera_fps = manager.Value("d", 0)
         self.detection_fps = manager.Value("d", 0)
@@ -42,6 +47,9 @@ class CameraMetrics:
         self.ffmpeg_pid = manager.Value("i", 0)
         self.reconnects_last_hour = manager.Value("i", 0)
         self.stalls_last_hour = manager.Value("i", 0)
+
+        self.record_error = manager.Value("i", 0)
+        self.record_error_since = manager.Value("d", 0)
 
 
 class PTZMetrics:

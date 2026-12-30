@@ -43,6 +43,11 @@ def _build_chaining_maintainer(
 
     maintainer = RecordingMaintainer.__new__(RecordingMaintainer)
     maintainer.config = config
+    maintainer.camera_metrics = {}
+    maintainer.recording_disk = MagicMock()
+    maintainer.recording_disk.is_missing.return_value = False
+    maintainer.recording_errors = {}
+    maintainer.failing_since = {}
     maintainer.end_time_cache = {}
     maintainer.object_recordings_info = defaultdict(list)
     maintainer.audio_recordings_info = defaultdict(list)
@@ -126,6 +131,11 @@ class TestValidateAndMoveSubSegment(unittest.IsolatedAsyncioTestCase):
         config.cameras = {"test_cam": camera_config}
 
         maintainer = RecordingMaintainer.__new__(RecordingMaintainer)
+        maintainer.recording_disk = MagicMock()
+        maintainer.recording_disk.is_missing.return_value = False
+        maintainer.camera_metrics = {}
+        maintainer.recording_errors = {}
+        maintainer.failing_since = {}
         maintainer.config = config
         maintainer.end_time_cache = {}
         maintainer.object_recordings_info = defaultdict(list)
@@ -216,6 +226,11 @@ class TestSegmentAudioPresence(unittest.IsolatedAsyncioTestCase):
         config.cameras = {"test_cam": camera_config}
 
         maintainer = RecordingMaintainer.__new__(RecordingMaintainer)
+        maintainer.recording_disk = MagicMock()
+        maintainer.recording_disk.is_missing.return_value = False
+        maintainer.camera_metrics = {}
+        maintainer.recording_errors = {}
+        maintainer.failing_since = {}
         maintainer.config = config
         maintainer.end_time_cache = {}
         maintainer.object_recordings_info = defaultdict(list)
@@ -366,6 +381,11 @@ class TestSegmentPathTime(unittest.IsolatedAsyncioTestCase):
         config.cameras = {"test_cam": camera_config}
 
         maintainer = RecordingMaintainer.__new__(RecordingMaintainer)
+        maintainer.recording_disk = MagicMock()
+        maintainer.recording_disk.is_missing.return_value = False
+        maintainer.camera_metrics = {}
+        maintainer.recording_errors = {}
+        maintainer.failing_since = {}
         maintainer.config = config
         maintainer.end_time_cache = {}
         maintainer.object_recordings_info = defaultdict(list)
@@ -458,6 +478,11 @@ class TestMoveSegmentOwnership(unittest.IsolatedAsyncioTestCase):
         config.cameras = {"test_cam": camera_config}
 
         maintainer = RecordingMaintainer.__new__(RecordingMaintainer)
+        maintainer.recording_disk = MagicMock()
+        maintainer.recording_disk.is_missing.return_value = False
+        maintainer.camera_metrics = {}
+        maintainer.recording_errors = {}
+        maintainer.failing_since = {}
         maintainer.config = config
         maintainer.end_time_cache = {}
         maintainer.object_recordings_info = defaultdict(list)

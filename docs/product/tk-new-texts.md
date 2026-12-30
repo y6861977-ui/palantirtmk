@@ -446,6 +446,21 @@
 | `go2rtcStreams.ffmpeg.audioCopy` | Копировать | Üýtgetmezden geçirmek | 1 |
 | `go2rtcStreams.ffmpeg.audioExclude` | Исключать | Aýyrmak | 1 |
 
+## Замечания о диске и записи (`views/system.json`)
+
+| Ключ | Русский | Туркменский | Вопрос |
+| --- | --- | --- | --- |
+| `health.notices.kinds.storage_space_low` | Диск почти заполнен (свободно {{free_gb}} ГБ), и удаление старых записей не помогает. Запись может остановиться. Удалите с диска посторонние файлы или поставьте диск больше | Disk dolup barýar (boş ýer: {{free_gb}} GB), köne ýazgylary pozmak kömek etmeýär. Ýazgy bes edilip bilner. Diskden artykmaç faýllary pozuň ýa-da uly disk goýuň | 8, 13 |
+| `health.notices.kinds.storage_retention_short` | Диск мал для выбранного срока хранения: нужно около {{needed_gb}} ГБ, а для записей есть {{available_gb}} ГБ. Самое старое видео будет удаляться раньше срока. Уменьшите срок хранения в настройках записи или поставьте диск больше | Saýlanan saklanyş möhleti üçin disk kiçi: takmynan {{needed_gb}} GB gerek, ýazgylar üçin {{available_gb}} GB bar. Iň köne wideo möhletinden öň pozular. Ýazgy sazlamalarynda saklanyş möhletini azaldyň ýa-da uly disk goýuň | 8, 13 |
+| `health.notices.kinds.storage_filled_by_others` | Диск заполняют посторонние файлы: занято {{used_gb}} ГБ, из них записей только {{recordings_gb}} ГБ. В записи возможны пропуски. Удалите с диска посторонние файлы или остановите программу, которая их создает | Diski ýazgy däl faýllar doldurýar: {{used_gb}} GB ýer tutuldy, şondan diňe {{recordings_gb}} GB ýazgy. Ýazgyda boşluklar bolup biler. Diskden artykmaç faýllary pozuň ýa-da olary döredýän programmany togtadyň | 8, 13 |
+| `health.notices.kinds.recording_failed` | Проблема с записью. {{reason}} | Ýazgyda näsazlyk bar. {{reason}} | 13 |
+| `health.notices.reasons.disk_full` | Диск заполнен, новое видео не сохраняется. Удалите с диска посторонние файлы или уменьшите срок хранения | Disk doldy, täze wideo saklanmaýar. Diskden artykmaç faýllary pozuň ýa-da saklanyş möhletini azaldyň | 7, 8 |
+| `health.notices.reasons.disk_read_only` | Диск защищен от записи, новое видео не сохраняется. Часто это признак неисправного диска: перезагрузите компьютер, а если не поможет, замените диск | Diske ýazmak gadagan, täze wideo saklanmaýar. Köplenç bu diskiň bozulýandygynyň alamaty: kompýuteri täzeden işlediň, kömek etmese, diski çalşyň | 7 |
+| `health.notices.reasons.disk_missing` | Диск для записей не подключен. Видео пока сохраняется на системный диск, где мало места. Проверьте кабель и питание диска, затем перезагрузите компьютер | Ýazgylar üçin disk birikdirilmedik. Wideo häzirlikçe ulgam diskinde saklanýar, ol ýerde ýer az. Diskiň kabelini we elektrik üpjünçiligini barlaň, soňra kompýuteri täzeden işlediň | 7, 13 |
+| `health.notices.reasons.disk_error` | Диск не отвечает, новое видео не сохраняется. Проверьте кабель и питание диска, затем перезагрузите компьютер. Если не поможет, замените диск | Disk jogap bermeýär, täze wideo saklanmaýar. Diskiň kabelini we elektrik üpjünçiligini barlaň, soňra kompýuteri täzeden işlediň. Kömek etmese, diski çalşyň | 7 |
+| `health.notices.reasons.system_disk_reserve` | Диск для записей не подключен, а системный диск почти заполнен, поэтому новое видео не сохраняется. Проверьте кабель и питание диска, затем перезагрузите компьютер | Ýazgylar üçin disk birikdirilmedik, ulgam diski bolsa dolup barýar, şonuň üçin täze wideo saklanmaýar. Diskiň kabelini we elektrik üpjünçiligini barlaň, soňra kompýuteri täzeden işlediň | 7, 13 |
+| `health.notices.reasons.other` | Новое видео не удается сохранить на диск. Перезагрузите компьютер, а если не поможет, обратитесь к тому, кто устанавливал систему | Täze wideony diskde saklap bolmady. Kompýuteri täzeden işlediň, kömek etmese, ulgamy guran adama ýüz tutuň | 7 |
+
 ## Названия звуков (`audio.json`)
 
 | Ключ | Русский | Туркменский | Вопрос |
@@ -658,6 +673,7 @@
 - «gysga wideo» для превью: описание вместо термина.
 - «kalibrlemek» (калибровать), «sözbaşy» (заголовок HTTP), «Hereket koeffisiýentleri» (веса движения PTZ).
 - «sahna» для вида съемки, например тепловизора.
+- В замечаниях о диске: «ulgam diski» (системный диск), «disk dolup barýar» (диск почти заполнен), «elektrik üpjünçiligi» (питание диска), «diske ýazmak gadagan» (диск защищен от записи), «näsazlyk» (проблема, неисправность), «artykmaç faýllar» (посторонние файлы).
 - Названия звуков сверены со словарями (источники 16-18 в словаре терминов) и туркменской Википедией. Слова, которых там нет, возвращены к русскому тексту.
 
 ## Осталось без перевода
