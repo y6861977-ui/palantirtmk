@@ -1,5 +1,11 @@
 import { Button } from "@/components/ui/button";
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import { TooltipPortal } from "@radix-ui/react-tooltip";
+import {
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -9,8 +15,9 @@ import { CameraStatus } from "@/hooks/use-camera-statuses";
 import { useIsAdmin } from "@/hooks/use-is-admin";
 import { CameraConfig, FrigateConfig } from "@/types/frigateConfig";
 import { useMemo } from "react";
+import { isMobile } from "react-device-detect";
 import { useTranslation } from "react-i18next";
-import { LuPlus, LuTriangleAlert } from "react-icons/lu";
+import { LuInfo, LuPlus, LuTriangleAlert } from "react-icons/lu";
 import { Link } from "react-router-dom";
 import useSWR from "swr";
 
@@ -26,6 +33,15 @@ export default function LiveSummary({ cameras, statuses }: LiveSummaryProps) {
   const { t } = useTranslation(["views/live"]);
   const { data: config } = useSWR<FrigateConfig>("config");
   const isAdmin = useIsAdmin();
+  // A popover gives touch users a reliable tap-to-open/tap-to-close bubble.
+  const InfoContainer = isMobile ? Popover : Tooltip;
+  const InfoTrigger = isMobile ? PopoverTrigger : TooltipTrigger;
+  const InfoContent = isMobile ? PopoverContent : TooltipContent;
+  const infoContent = (
+    <InfoContent className="max-w-80 text-sm" side="bottom">
+      {t("summary.source")}
+    </InfoContent>
+  );
 
   const total = cameras.length;
   const working = statuses.filter((status) => status === "working").length;
@@ -65,9 +81,30 @@ export default function LiveSummary({ cameras, statuses }: LiveSummaryProps) {
       data-testid="live-summary"
       className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3"
     >
-      <h1 className="min-w-0 flex-1 text-2xl font-semibold leading-tight xl:text-[1.75rem]">
-        {title}
-      </h1>
+      <div className="flex min-w-0 flex-1 items-center gap-1">
+        <h1 className="min-w-0 text-2xl font-semibold leading-tight xl:text-[1.75rem]">
+          {title}
+        </h1>
+        {total > 0 && (
+          <InfoContainer>
+            <InfoTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-11 shrink-0 text-muted-foreground"
+                aria-label={t("summary.statusInfo")}
+              >
+                <LuInfo className="size-5" aria-hidden />
+              </Button>
+            </InfoTrigger>
+            {isMobile ? (
+              infoContent
+            ) : (
+              <TooltipPortal>{infoContent}</TooltipPortal>
+            )}
+          </InfoContainer>
+        )}
+      </div>
       {isAdmin && (
         <Button
           asChild
@@ -81,11 +118,6 @@ export default function LiveSummary({ cameras, statuses }: LiveSummaryProps) {
             </span>
           </Link>
         </Button>
-      )}
-      {total > 0 && (
-        <p className="w-full text-sm text-muted-foreground">
-          {t("summary.source")}
-        </p>
       )}
       {offline.length > 0 && (
         <div

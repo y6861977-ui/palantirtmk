@@ -324,12 +324,12 @@ test.describe("Live summary and captions @high @mobile", () => {
     await frigateApp.goto("/");
     await expect(
       frigateApp.page.getByRole("heading", {
-        name: "Receiving frames from all 3 cameras",
+        name: "All cameras online: 3",
       }),
     ).toBeVisible({ timeout: 10_000 });
     await expect(
       frigateApp.page.getByTestId("camera-caption-front_door"),
-    ).toHaveText("Front DoorReceiving frames");
+    ).toHaveText("Front DoorOnline");
     await expect(
       frigateApp.page.getByRole("button", { name: "What to check" }),
     ).toHaveCount(0);
@@ -342,7 +342,7 @@ test.describe("Live summary and captions @high @mobile", () => {
     await frigateApp.goto("/");
     const summary = frigateApp.page.getByTestId("live-summary");
     await expect(summary.getByRole("heading")).toHaveText(
-      "Receiving frames from 2 of 3 cameras",
+      "2 of 3 cameras online",
       { timeout: 10_000 },
     );
     await expect(summary).toContainText("“Garage” is not responding");
@@ -368,7 +368,7 @@ test.describe("Live summary and captions @high @mobile", () => {
     await expect(caption).toHaveText("GarageTurned off");
     const summary = frigateApp.page.getByTestId("live-summary");
     await expect(summary.getByRole("heading")).toHaveText(
-      "Receiving frames from 2 of 3 cameras",
+      "2 of 3 cameras online",
     );
     await expect(summary).not.toContainText("not responding");
   });
@@ -407,10 +407,9 @@ test.describe("Live summary and captions @high @mobile", () => {
     });
     await frigateApp.goto("/");
     const summary = frigateApp.page.getByTestId("live-summary");
-    await expect(summary.getByRole("heading")).toHaveText(
-      "Receiving frames from 1 camera",
-      { timeout: 10_000 },
-    );
+    await expect(summary.getByRole("heading")).toHaveText("Camera online: 1", {
+      timeout: 10_000,
+    });
     await expect(summary).not.toContainText("Garage");
     await expect(
       frigateApp.page.getByTestId("camera-caption-garage"),

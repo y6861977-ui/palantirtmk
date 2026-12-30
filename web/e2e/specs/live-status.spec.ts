@@ -2,6 +2,59 @@ import { test, expect } from "../fixtures/frigate-test";
 import { statsFactory } from "../fixtures/mock-data/stats";
 
 test.describe("Live status freshness @high @mobile", () => {
+  test("status explanation opens from keyboard or touch", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.goto("/");
+    const info = frigateApp.page.getByRole("button", {
+      name: "About camera status",
+    });
+    const explanation = frigateApp.page.getByRole(
+      frigateApp.isMobile ? "dialog" : "tooltip",
+    );
+    await expect(explanation).toHaveCount(0);
+    if (frigateApp.isMobile) {
+      await info.tap();
+    } else {
+      await info.focus();
+    }
+    await expect(explanation).toContainText(
+      "Status of video capture on the server.",
+    );
+    if (frigateApp.isMobile) {
+      await info.tap();
+    } else {
+      await frigateApp.page.keyboard.press("Escape");
+    }
+    await expect(explanation).toHaveCount(0);
+  });
+
+  test("Russian online wording preserves offline and unknown states", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.page.addInitScript(() => {
+      localStorage.setItem("frigate-ui-language", "ru");
+    });
+    await frigateApp.goto("/");
+    const heading = frigateApp.page
+      .getByTestId("live-summary")
+      .getByRole("heading");
+    await expect(heading).toHaveText("Все камеры на связи: 3");
+    await expect(
+      frigateApp.page.getByTestId("camera-caption-front_door"),
+    ).toContainText("На связи");
+    frigateApp.ws.send(
+      "stats",
+      JSON.stringify(statsFactory({ cameras: { garage: { camera_fps: 0 } } })),
+    );
+    await expect(heading).toHaveText("На связи 2 камеры из 3");
+    frigateApp.ws.send(
+      "stats",
+      JSON.stringify(statsFactory({ service: { last_updated: 0 } })),
+    );
+    await expect(heading).toHaveText("Камеры");
+  });
+
   test("old and missing statistics never claim reception", async ({
     frigateApp,
   }) => {
@@ -144,6 +197,6 @@ test.describe("Live status freshness @high @mobile", () => {
     await expect(frigateApp.page).not.toHaveURL(/#front_door/);
     await expect(
       frigateApp.page.getByTestId("live-summary").getByRole("heading"),
-    ).toHaveText("Receiving frames from 1 camera");
+    ).toHaveText("Camera online: 1");
   });
 });

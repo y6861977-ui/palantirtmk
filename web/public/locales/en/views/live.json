@@ -251,7 +251,7 @@
     "list": "One camera in a row"
   },
   "cameraStatus": {
-    "working": "Receiving frames",
+    "working": "Online",
     "offline": "Not responding",
     "off": "Turned off",
     "unknown": "No status data",
@@ -259,11 +259,11 @@
   },
   "summary": {
     "title": "Cameras",
-    "all_one": "Receiving frames from {{count}} camera",
-    "all_other": "Receiving frames from all {{count}} cameras",
-    "some_one": "Receiving frames from {{count}} of {{total}} cameras",
-    "some_other": "Receiving frames from {{count}} of {{total}} cameras",
-    "none": "No cameras are sending frames",
+    "all_one": "Camera online: {{count}}",
+    "all_other": "All cameras online: {{count}}",
+    "some_one": "{{count}} of {{total}} cameras online",
+    "some_other": "{{count}} of {{total}} cameras online",
+    "none": "No cameras online",
     "quoted": "“{{name}}”",
     "offline_one": "{{names}} is not responding",
     "offline_other": "Not responding: {{names}}",
@@ -280,6 +280,7 @@
       "health": "System health",
       "callAdmin": "If this does not help, contact your administrator."
     },
-    "source": "Status of video capture on the server. Previews may update periodically or on activity."
+    "source": "Status of video capture on the server. Previews may update periodically or on activity.",
+    "statusInfo": "About camera status"
   }
 }
