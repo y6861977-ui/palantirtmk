@@ -13,7 +13,7 @@ import time
 from collections import defaultdict
 from multiprocessing.synchronize import Event as MpEvent
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import psutil
@@ -1325,6 +1325,93 @@ class RecordingMaintainer(threading.Thread):
         self.drop_segment(cache_path)
         return None
 
+    def _read_detections(self, run_start: float) -> None:
+        """Empty the queue of what was detected in the frames."""
+        stale_frame_count = 0
+        stale_frame_count_threshold = 10
+        failed = 0
+
+        while True:
+            result = self.detection_subscriber.check_for_update(
+                timeout=FAST_QUEUE_TIMEOUT
+            )
+
+            if not result:
+                break
+
+            topic, data = result
+
+            if not topic or not data:
+                break
+
+            try:
+                frame_time = self._keep_detection(topic, data)
+            except Exception:
+                # one message for all of them, there are several per second
+                if not failed:
+                    logger.exception("Unable to use a detection for recording")
+
+                failed += 1
+                continue
+
+            if (
+                frame_time is not None
+                and frame_time < run_start - stale_frame_count_threshold
+            ):
+                stale_frame_count += 1
+
+        if failed > 1:
+            logger.error(f"Unable to use {failed} detections for recording")
+
+        if stale_frame_count > 0:
+            logger.debug(f"Found {stale_frame_count} old frames.")
+
+    def _keep_detection(self, topic: str, data: Any) -> float | None:
+        """Keep a detection for its segment. Returns the time of its frame."""
+        if topic == DetectionTypeEnum.video.value:
+            (
+                camera,
+                _,
+                frame_time,
+                current_tracked_objects,
+                motion_boxes,
+                regions,
+            ) = data
+
+            camera_config = self.config.cameras.get(camera)
+
+            if camera_config is not None and camera_config.record.enabled:
+                self.object_recordings_info[camera].append(
+                    (
+                        frame_time,
+                        current_tracked_objects,
+                        motion_boxes,
+                        regions,
+                    )
+                )
+        elif topic == DetectionTypeEnum.audio.value:
+            (
+                camera,
+                frame_time,
+                dBFS,
+                audio_detections,
+            ) = data
+
+            camera_config = self.config.cameras.get(camera)
+
+            if camera_config is not None and camera_config.record.enabled:
+                self.audio_recordings_info[camera].append(
+                    (
+                        frame_time,
+                        dBFS,
+                        audio_detections,
+                    )
+                )
+        else:
+            return None
+
+        return cast(float, frame_time)
+
     def run(self) -> None:
         # Check for new files every 5 seconds
         wait_time = 0.0
@@ -1336,77 +1423,18 @@ class RecordingMaintainer(threading.Thread):
 
             run_start = datetime.datetime.now().timestamp()
 
-            # check if there is an updated config
-            self.config_subscriber.check_for_updates()
-            self._clear_errors_of_idle_cameras()
+            # one error must never end this thread, and with it all recording
+            try:
+                # check if there is an updated config
+                self.config_subscriber.check_for_updates()
+                self._clear_errors_of_idle_cameras()
+            except Exception:
+                logger.exception("Unable to update the settings for recording")
 
-            stale_frame_count = 0
-            stale_frame_count_threshold = 10
-            # empty the object recordings info queue
-            while True:
-                result = self.detection_subscriber.check_for_update(
-                    timeout=FAST_QUEUE_TIMEOUT
-                )
-
-                if not result:
-                    break
-
-                topic, data = result
-
-                if not topic or not data:
-                    break
-
-                if topic == DetectionTypeEnum.video.value:
-                    (
-                        camera,
-                        _,
-                        frame_time,
-                        current_tracked_objects,
-                        motion_boxes,
-                        regions,
-                    ) = data
-
-                    camera_config = self.config.cameras.get(camera)
-
-                    if camera_config is not None and camera_config.record.enabled:
-                        self.object_recordings_info[camera].append(
-                            (
-                                frame_time,
-                                current_tracked_objects,
-                                motion_boxes,
-                                regions,
-                            )
-                        )
-                elif topic == DetectionTypeEnum.audio.value:
-                    (
-                        camera,
-                        frame_time,
-                        dBFS,
-                        audio_detections,
-                    ) = data
-
-                    camera_config = self.config.cameras.get(camera)
-
-                    if camera_config is not None and camera_config.record.enabled:
-                        self.audio_recordings_info[camera].append(
-                            (
-                                frame_time,
-                                dBFS,
-                                audio_detections,
-                            )
-                        )
-                elif (
-                    topic == DetectionTypeEnum.api.value
-                    or topic == DetectionTypeEnum.lpr.value
-                    or topic == DetectionTypeEnum.classification_state.value
-                ):
-                    continue
-
-                if frame_time < run_start - stale_frame_count_threshold:
-                    stale_frame_count += 1
-
-            if stale_frame_count > 0:
-                logger.debug(f"Found {stale_frame_count} old frames.")
+            try:
+                self._read_detections(run_start)
+            except Exception:
+                logger.exception("Unable to read the detections for recording")
 
             try:
                 asyncio.run(self.move_files())

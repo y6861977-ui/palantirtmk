@@ -112,6 +112,12 @@ class TestFullSettingsDisk(RegistryTestCase):
         self.registry.resolve(self.KIND)
         self.assertEqual(self.registry.active(), [])
 
+    def test_a_notice_is_announced_although_it_cannot_be_counted(self):
+        with patch.object(NoticeStats, "create", side_effect=OperationalError):
+            self.registry.raise_notice(self.KIND)
+
+        self.listener.assert_called_once_with()
+
     def test_a_notice_that_was_never_stored_goes_away(self):
         with patch.object(Notice, "save", side_effect=OperationalError):
             self.registry.raise_notice(self.KIND)

@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from peewee import SqliteDatabase
 
+from frigate.comms.detections_updater import DetectionTypeEnum
 from frigate.config import FrigateConfig
 from frigate.models import Recordings
 from frigate.record.maintainer import (
@@ -96,6 +97,69 @@ async def _validate_segment(
                 "stream_type": "main",
             },
         )
+
+
+class TestRecordingNeverEnds(unittest.TestCase):
+    """One error must not end the thread that stores all recordings."""
+
+    CYCLES = 2
+
+    def _run(self, **broken) -> MagicMock:
+        maintainer = RecordingMaintainer.__new__(RecordingMaintainer)
+        maintainer.config = MagicMock(cameras={"cam": MagicMock()})
+        maintainer.object_recordings_info = defaultdict(list)
+        maintainer.audio_recordings_info = defaultdict(list)
+        maintainer.recording_errors = {}
+        maintainer.failing_since = {}
+        maintainer.requestor = MagicMock()
+        maintainer.config_subscriber = MagicMock()
+        maintainer.detection_subscriber = MagicMock()
+        maintainer.detection_subscriber.check_for_update.return_value = None
+        maintainer.recordings_publisher = MagicMock()
+        maintainer.move_files = AsyncMock()
+        maintainer.stop_event = MagicMock()
+        # asked twice in a cycle
+        maintainer.stop_event.is_set.side_effect = [False] * 2 * self.CYCLES + [True]
+
+        for name, error in broken.items():
+            owner, _, method = name.rpartition("__")
+            target = getattr(maintainer, owner) if owner else maintainer
+            setattr(target, method, MagicMock(side_effect=error))
+
+        with (
+            patch("frigate.record.maintainer.time.sleep"),
+            self.assertLogs("frigate.record.maintainer", "ERROR"),
+        ):
+            maintainer.run()
+
+        self.assertEqual(maintainer.move_files.call_count, self.CYCLES)
+        return maintainer
+
+    def test_errors_of_every_step(self):
+        for step in (
+            "config_subscriber__check_for_updates",
+            "_clear_errors_of_idle_cameras",
+            "detection_subscriber__check_for_update",
+            "move_files",
+        ):
+            with self.subTest(step):
+                self._run(**{step: ValueError("broken")})
+
+    def test_a_broken_detection_does_not_cost_the_next_one(self):
+        video = DetectionTypeEnum.video.value
+        good = (video, ("cam", None, 1.0, [], [], []))
+
+        maintainer = self._run(
+            detection_subscriber__check_for_update=[
+                (video, ("too", "short")),
+                good,
+                None,
+                good,
+                None,
+            ]
+        )
+
+        self.assertEqual(len(maintainer.object_recordings_info["cam"]), 2)
 
 
 class TestParseCacheSegmentName(unittest.TestCase):
