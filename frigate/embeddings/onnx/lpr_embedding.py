@@ -6,11 +6,8 @@ import cv2
 import numpy as np
 
 from frigate.comms.inter_process import InterProcessRequestor
-from frigate.const import MODEL_CACHE_DIR
-from frigate.detectors.detection_runners import BaseModelRunner, get_optimized_runner
+from frigate.detectors.detection_runners import get_optimized_runner
 from frigate.embeddings.types import EnrichmentModelTypeEnum
-from frigate.types import ModelStatusTypesEnum
-from frigate.util.downloader import ModelDownloader
 
 from .base_embedding import BaseEmbedding
 
@@ -48,36 +45,10 @@ class PaddleOCRDetection(BaseEmbedding):
         self.requestor = requestor
         self.model_size = model_size
         self.device = device
-        self.download_path = os.path.join(MODEL_CACHE_DIR, self.model_name)
-        self.runner: BaseModelRunner | None = None
-        files_names = list(self.download_urls.keys())
-        if not all(
-            os.path.exists(os.path.join(self.download_path, n)) for n in files_names
-        ):
-            logger.debug(f"starting model download for {self.model_name}")
-            self.downloader = ModelDownloader(
-                model_name=self.model_name,
-                download_path=self.download_path,
-                file_names=files_names,
-                download_func=self._download_model,
-            )
-            self.downloader.ensure_model_files()
-        else:
-            self.downloader = None
-            ModelDownloader.mark_files_state(
-                self.requestor,
-                self.model_name,
-                files_names,
-                ModelStatusTypesEnum.downloaded,
-            )
-            self._load_model_and_utils()
-            logger.debug(f"models are already downloaded for {self.model_name}")
+        self._prepare_files()
 
     def _load_model_and_utils(self):
         if self.runner is None:
-            if self.downloader:
-                self.downloader.wait_for_download()
-
             self.runner = get_optimized_runner(
                 os.path.join(self.download_path, self.model_file),
                 self.device,
@@ -109,36 +80,10 @@ class PaddleOCRClassification(BaseEmbedding):
         self.requestor = requestor
         self.model_size = model_size
         self.device = device
-        self.download_path = os.path.join(MODEL_CACHE_DIR, self.model_name)
-        self.runner: BaseModelRunner | None = None
-        files_names = list(self.download_urls.keys())
-        if not all(
-            os.path.exists(os.path.join(self.download_path, n)) for n in files_names
-        ):
-            logger.debug(f"starting model download for {self.model_name}")
-            self.downloader = ModelDownloader(
-                model_name=self.model_name,
-                download_path=self.download_path,
-                file_names=files_names,
-                download_func=self._download_model,
-            )
-            self.downloader.ensure_model_files()
-        else:
-            self.downloader = None
-            ModelDownloader.mark_files_state(
-                self.requestor,
-                self.model_name,
-                files_names,
-                ModelStatusTypesEnum.downloaded,
-            )
-            self._load_model_and_utils()
-            logger.debug(f"models are already downloaded for {self.model_name}")
+        self._prepare_files()
 
     def _load_model_and_utils(self):
         if self.runner is None:
-            if self.downloader:
-                self.downloader.wait_for_download()
-
             self.runner = get_optimized_runner(
                 os.path.join(self.download_path, self.model_file),
                 self.device,
@@ -171,36 +116,19 @@ class PaddleOCRRecognition(BaseEmbedding):
         self.requestor = requestor
         self.model_size = model_size
         self.device = device
-        self.download_path = os.path.join(MODEL_CACHE_DIR, self.model_name)
-        self.runner: BaseModelRunner | None = None
-        files_names = list(self.download_urls.keys())
-        if not all(
-            os.path.exists(os.path.join(self.download_path, n)) for n in files_names
-        ):
-            logger.debug(f"starting model download for {self.model_name}")
-            self.downloader = ModelDownloader(
-                model_name=self.model_name,
-                download_path=self.download_path,
-                file_names=files_names,
-                download_func=self._download_model,
-            )
-            self.downloader.ensure_model_files()
-        else:
-            self.downloader = None
-            ModelDownloader.mark_files_state(
-                self.requestor,
-                self.model_name,
-                files_names,
-                ModelStatusTypesEnum.downloaded,
-            )
-            self._load_model_and_utils()
-            logger.debug(f"models are already downloaded for {self.model_name}")
+        self._prepare_files()
 
     def _load_model_and_utils(self):
         if self.runner is None:
-            if self.downloader:
-                self.downloader.wait_for_download()
+            # the plate processors read this file later, without a check
+            self._loading = "ppocr_keys_v1.txt"
+            with open(
+                os.path.join(self.download_path, self._loading), encoding="utf-8"
+            ) as f:
+                if not f.read().strip():
+                    raise ValueError("the file is empty")
 
+            self._loading = self.model_file
             self.runner = get_optimized_runner(
                 os.path.join(self.download_path, self.model_file),
                 self.device,
@@ -233,36 +161,10 @@ class LicensePlateDetector(BaseEmbedding):
         self.requestor = requestor
         self.model_size = model_size
         self.device = device
-        self.download_path = os.path.join(MODEL_CACHE_DIR, self.model_name)
-        self.runner: BaseModelRunner | None = None
-        files_names = list(self.download_urls.keys())
-        if not all(
-            os.path.exists(os.path.join(self.download_path, n)) for n in files_names
-        ):
-            logger.debug(f"starting model download for {self.model_name}")
-            self.downloader = ModelDownloader(
-                model_name=self.model_name,
-                download_path=self.download_path,
-                file_names=files_names,
-                download_func=self._download_model,
-            )
-            self.downloader.ensure_model_files()
-        else:
-            self.downloader = None
-            ModelDownloader.mark_files_state(
-                self.requestor,
-                self.model_name,
-                files_names,
-                ModelStatusTypesEnum.downloaded,
-            )
-            self._load_model_and_utils()
-            logger.debug(f"models are already downloaded for {self.model_name}")
+        self._prepare_files()
 
     def _load_model_and_utils(self):
         if self.runner is None:
-            if self.downloader:
-                self.downloader.wait_for_download()
-
             self.runner = get_optimized_runner(
                 os.path.join(self.download_path, self.model_file),
                 self.device,

@@ -38,7 +38,7 @@ class ObjectDescriptionProcessor(PostProcessorApi):
     def __init__(
         self,
         config: FrigateConfig,
-        embeddings: "Embeddings",
+        embeddings: "Embeddings | None",
         requestor: InterProcessRequestor,
         metrics: DataProcessorMetrics,
         genai_manager: GenAIClientManager,
@@ -375,7 +375,7 @@ class ObjectDescriptionProcessor(PostProcessorApi):
         )
 
         # Embed the description
-        if self.config.semantic_search.enabled:
+        if self.config.semantic_search.enabled and self.embeddings is not None:
             self.embeddings.embed_description(str(event.id), description)
 
             # Check semantic trigger for this description

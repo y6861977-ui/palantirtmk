@@ -75,6 +75,21 @@ class TestDeleteEmbeddings(unittest.TestCase):
         self.assertIn("Failed to delete embeddings", logs.output[0])
         self.assertEqual(self._thumbnail_ids(), ["a", "b"])
 
+    def test_failed_load_does_not_disable_deletes(self) -> None:
+        """A failed extension load on one connection must not silently turn
+        embedding cleanup off in the whole process."""
+        self._create_thumbnails_table()  # the writer connects here
+
+        self.assertTrue(
+            self.db.load_vec_extension,
+            "a failed load must not clobber the shared request flag",
+        )
+
+        self.db.delete_embeddings_thumbnail(event_ids=["a"])
+        self._flush_writes()
+
+        self.assertEqual(self._thumbnail_ids(), ["b"])
+
     def test_delete_skipped_without_extension(self) -> None:
         self._create_thumbnails_table()
         self.db.load_vec_extension = False

@@ -37,7 +37,7 @@ from frigate.const import (
 from frigate.ptz.onvif import OnvifController
 from frigate.track.tracked_object import TrackedObject
 from frigate.util.builtin import update_yaml_file_bulk
-from frigate.util.config import find_config_file
+from frigate.util.config import find_config_file, save_last_good_if_valid
 from frigate.util.image import SharedMemoryFrameManager, intersection_over_union
 
 logger = logging.getLogger(__name__)
@@ -580,14 +580,18 @@ class PtzAutoTracker(threading.Thread):
                 f"{camera}: New regression parameters - intercept: {self.intercept[camera]}, coefficients: {self.move_coefficients[camera]}"
             )
 
-            update_yaml_file_bulk(
-                find_config_file(),
+            config_file = find_config_file()
+            saved = update_yaml_file_bulk(
+                config_file,
                 {
                     f"cameras.{camera}.onvif.autotracking.movement_weights": self.config.cameras[
                         camera
                     ].onvif.autotracking.movement_weights
                 },
             )
+
+            if saved:
+                save_last_good_if_valid(config_file)
 
     def _predict_movement_time(self, camera, pan, tilt):
         combined_movement = abs(pan) + abs(tilt)

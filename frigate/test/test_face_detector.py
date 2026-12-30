@@ -167,6 +167,9 @@ class TestLandmarkSelection(unittest.TestCase):
 class _StubRecognizer(FaceRecognizer):
     """Concrete recognizer so align_face can be exercised without a model."""
 
+    def load(self) -> None:
+        pass
+
     def build(self) -> None:
         pass
 
