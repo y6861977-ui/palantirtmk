@@ -98,7 +98,8 @@ def run_api(log_path: str, window: str) -> None:
     from peewee_migrate import Router
     from playhouse.sqliteq import SqliteQueueDatabase
 
-    from frigate.action_log import ActionLog, ActionLogUnavailable, views
+    from frigate.action_log import ActionLogUnavailable, views
+    from frigate.action_log.service import ActionLogService
     from frigate.api.auth import hash_password
     from frigate.api.fastapi_app import create_fastapi_app
     from frigate.config import FrigateConfig
@@ -212,7 +213,9 @@ def run_api(log_path: str, window: str) -> None:
         None,
         DebugReplayManager(),
         action_log=(
-            ActionLog.open(log_path) if log_path else ActionLogUnavailable("broken")
+            ActionLogService(log_path, f"{log_path}.head").begin()
+            if log_path
+            else ActionLogUnavailable("broken")
         ),
     )
     if window:
@@ -361,10 +364,23 @@ class Server:
             except subprocess.TimeoutExpired:
                 process.kill()
 
-    def new_entries(self) -> list[dict]:
-        """Entries since the last call, without the sign-ins."""
-        # a finish entry follows the answer, and so does the entry of a view
-        time.sleep(0.3)
+    def new_entries(self, expected: int = 0) -> list[dict]:
+        """Entries since the last call, without the sign-ins.
+
+        Waits up to 10 s until the expected number is stored, then a short time
+        more, so that an entry too many is seen as well.
+        """
+        entries: list[dict] = []
+        deadline = time.monotonic() + 10
+        while True:
+            # a finish entry follows the answer, and so does the entry of a view
+            enough = len(entries) >= expected or time.monotonic() > deadline
+            time.sleep(0.3 if enough else 0.05)
+            entries += self._read_entries()
+            if enough:
+                return entries
+
+    def _read_entries(self) -> list[dict]:
         conn = sqlite3.connect(f"file:{self.log_path}?mode=ro", uri=True)
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
@@ -512,7 +528,7 @@ class TestWorkingLog(NginxTestCase):
         self.server.new_entries()
 
     def assert_entries(self, count: int, message: str) -> list[dict]:
-        entries = self.server.new_entries()
+        entries = self.server.new_entries(count)
         self.assertEqual(len(entries), count, f"{message}: {entries}")
         return entries
 

@@ -90,7 +90,8 @@ def run_app(folder: str, broken: bool) -> None:
     from playhouse.sqliteq import SqliteQueueDatabase
 
     import frigate.comms.dispatcher as dispatcher_module
-    from frigate.action_log import ActionLog, ActionLogUnavailable
+    from frigate.action_log import ActionLogUnavailable
+    from frigate.action_log.service import ActionLogService
     from frigate.api.auth import hash_password
     from frigate.api.fastapi_app import create_fastapi_app
     from frigate.comms.dispatcher import Dispatcher
@@ -142,7 +143,7 @@ def run_app(folder: str, broken: bool) -> None:
     log = (
         ActionLogUnavailable("broken")
         if broken
-        else ActionLog.open(f"{folder}/log/action_log.db")
+        else ActionLogService(f"{folder}/log/action_log.db", f"{folder}/head").begin()
     )
 
     class Onvif:
@@ -433,8 +434,7 @@ class TestExports(Case):
     def slow(self) -> str:
         export_id = self.export(
             "boss",
-            ffmpeg_input_args="-re",
-            ffmpeg_output_args="-c:v libx264 -preset ultrafast",
+            ffmpeg_output_args="-c:v libx264 -preset veryslow -vf scale=1920:1080",
         )
         time.sleep(1)
         return export_id
