@@ -58,6 +58,7 @@ from frigate.api.defs.response.event_response import (
 )
 from frigate.api.defs.response.generic_response import GenericResponse
 from frigate.api.defs.tags import Tags
+from frigate.api.deletion import refuse_if_unwritable
 from frigate.api.plus_util import plus_rate_limited_response
 from frigate.comms.event_metadata_updater import EventMetadataTypeEnum
 from frigate.config.classification import ObjectClassificationType
@@ -1647,6 +1648,10 @@ async def delete_single_event(event_id: str, request: Request) -> dict:
     except DoesNotExist:
         return {"success": False, "message": f"Event {event_id} not found"}
 
+    with refuse_if_unwritable():
+        Timeline.delete().where(Timeline.source_id == event_id).execute()
+        event.delete_instance()
+
     media_name = f"{event.camera}-{event.id}"
     if event.has_snapshot:
         snapshot_paths = [
@@ -1655,10 +1660,10 @@ async def delete_single_event(event_id: str, request: Request) -> dict:
             Path(f"{os.path.join(CLIPS_DIR, media_name)}-clean.webp"),
         ]
         for media in snapshot_paths:
-            media.unlink(missing_ok=True)
-
-    event.delete_instance()
-    Timeline.delete().where(Timeline.source_id == event_id).execute()
+            try:
+                media.unlink(missing_ok=True)
+            except OSError as e:
+                logger.error("Failed to delete snapshot %s: %s", media, e)
 
     # embeddings are always cleaned up, even when semantic search is disabled,
     # so that they don't outlive their events

@@ -210,6 +210,53 @@ class TestValidateAndMoveSubSegment(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(call_args[1], "sub")
         maintainer.drop_segment.assert_not_called()
 
+    async def _validate_without_review(self, entries_waiting, motion):
+        camera_config = MagicMock()
+        camera_config.record.enabled = True
+        camera_config.record.event_pre_capture = 5
+        camera_config.record.continuous.days = 0
+        camera_config.record.motion.days = 0
+        camera_config.detect.width = 1280
+        camera_config.detect.height = 720
+
+        maintainer = self._build_maintainer(camera_config)
+        maintainer.entries_waiting = entries_waiting
+        now = datetime.datetime.now(datetime.UTC)
+        cache_path = "/tmp/cache/test_cam@20260610143022+0000.mp4"
+        maintainer.end_time_cache = {
+            cache_path: (
+                now - datetime.timedelta(seconds=10),
+                *(10.0, None, None, None, None, None, None),
+            )
+        }
+        frame = (now - datetime.timedelta(seconds=15)).timestamp()
+        maintainer.object_recordings_info["test_cam"] = [
+            (frame, [], motion, []),
+            (now.timestamp(), [], [], []),
+        ]
+        await maintainer.validate_and_move_segment(
+            "test_cam",
+            reviews=[],
+            recording={
+                "start_time": now,
+                "cache_path": cache_path,
+                "stream_type": "main",
+            },
+        )
+        return maintainer
+
+    async def test_motion_is_kept_while_review_items_cannot_be_stored(self):
+        maintainer = await self._validate_without_review(True, [(0, 0, 9, 9)])
+        maintainer.move_segment.assert_awaited_once()
+        maintainer.drop_segment.assert_not_called()
+
+    async def test_segment_without_motion_or_review_is_dropped(self):
+        for waiting, motion in ((True, []), (False, [(0, 0, 9, 9)])):
+            with self.subTest(waiting=waiting):
+                maintainer = await self._validate_without_review(waiting, motion)
+                maintainer.move_segment.assert_not_awaited()
+                maintainer.drop_segment.assert_called_once()
+
 
 class TestSegmentAudioPresence(unittest.IsolatedAsyncioTestCase):
     """Audio presence must flow from the segment probe into the DB insert."""

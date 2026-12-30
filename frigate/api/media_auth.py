@@ -135,9 +135,12 @@ def _resolve_recording(
 ) -> tuple[MediaAuthResolution, str | None]:
     # /recordings                          → neutral
     # /recordings/{date}                   → neutral
+    # /recordings/.{name}                  → internal file about all cameras
     # /recordings/{date}/{hour}            → multi-camera listing
     # /recordings/{date}/{hour}/{cam}/...  → camera
     # /recordings/{date}/{hour}/{cam}@sub/... → camera (sub stream)
+    if len(parts) > 1 and parts[1].startswith("."):
+        return MediaAuthResolution.ADMIN_ONLY, None
     if len(parts) <= 2:
         return MediaAuthResolution.LISTING_NEUTRAL, None
     if len(parts) == 3:

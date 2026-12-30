@@ -5,7 +5,7 @@ import os
 import unittest
 from unittest.mock import MagicMock, patch
 
-from peewee import SqliteDatabase
+from peewee import OperationalError, SqliteDatabase
 from peewee_migrate import Router
 from playhouse.sqliteq import SqliteQueueDatabase
 
@@ -89,6 +89,36 @@ class RegistryTestCase(unittest.TestCase):
         with patch("frigate.notices.registry.datetime") as mock_datetime:
             mock_datetime.now.return_value.timestamp.return_value = timestamp
             self.registry.acknowledge(row_id)
+
+
+class TestFullSettingsDisk(RegistryTestCase):
+    KIND = "settings_disk_full"
+
+    def test_a_notice_is_shown_although_it_cannot_be_stored(self):
+        full = OperationalError("database or disk is full")
+
+        with patch.object(Notice, "save", side_effect=full):
+            self.registry.raise_notice(self.KIND)
+            self.registry.raise_notice(self.KIND)
+
+            self.assertEqual([n["kind"] for n in self.registry.active()], [self.KIND])
+            self.listener.assert_called_once_with()
+
+        # stored as soon as there is room
+        self.registry.raise_notice(self.KIND)
+        self.assertEqual(Notice.select().count(), 1)
+        self.assertEqual(len(self.registry.active()), 1)
+
+        self.registry.resolve(self.KIND)
+        self.assertEqual(self.registry.active(), [])
+
+    def test_a_notice_that_was_never_stored_goes_away(self):
+        with patch.object(Notice, "save", side_effect=OperationalError):
+            self.registry.raise_notice(self.KIND)
+
+        self.registry.resolve(self.KIND)
+        self.assertEqual(self.registry.active(), [])
+        self.assertEqual(self.listener.call_count, 2)
 
 
 class TestRepeatParamsRefresh(RegistryTestCase):

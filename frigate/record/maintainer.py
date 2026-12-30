@@ -33,6 +33,7 @@ from frigate.config.camera.updater import (
 from frigate.const import (
     CACHE_DIR,
     CACHE_SEGMENT_FORMAT,
+    ENTRIES_WAITING,
     FAST_QUEUE_TIMEOUT,
     INSERT_MANY_RECORDINGS,
     MAX_SEGMENT_DURATION,
@@ -199,6 +200,10 @@ class RecordingMaintainer(threading.Thread):
     # move_files replaces this per cycle: an asyncio primitive binds to the
     # first event loop that contends it, and every cycle runs in a new loop
     probe_semaphore = asyncio.Semaphore(MAX_CONCURRENT_SEGMENT_PROBES)
+
+    # the database cannot store new review items at the moment, so a segment
+    # without one may still belong to an alert
+    entries_waiting = False
 
     def __init__(
         self,
@@ -726,8 +731,9 @@ class RecordingMaintainer(threading.Thread):
             if result is not None:
                 recordings_to_insert.append(result)
 
-        # fire and forget recordings entries
-        self.requestor.send_data(INSERT_MANY_RECORDINGS, recordings_to_insert)
+        # the main process keeps entries that can't be stored
+        answer = self.requestor.send_data(INSERT_MANY_RECORDINGS, recordings_to_insert)
+        self.entries_waiting = answer == ENTRIES_WAITING
 
     def _expire_stale_recordings_info(
         self, grouped_recordings: defaultdict[tuple[str, str], list[dict[str, Any]]]
@@ -1019,6 +1025,29 @@ class RecordingMaintainer(threading.Thread):
             ).astimezone(datetime.UTC)
 
             if end_time < retain_cutoff:
+                if self.entries_waiting:
+                    if segment_stats is None:
+                        segment_stats = self.segment_stats(camera, start_time, end_time)
+
+                    # the retention cleanup removes it later if no alert or
+                    # detection belongs to it
+                    if not segment_stats.should_discard_segment(RetainModeEnum.motion):
+                        return await self.move_segment(
+                            camera,
+                            stream_type,
+                            start_time,
+                            end_time,
+                            duration,
+                            cache_path,
+                            segment_stats,
+                            has_audio,
+                            audio_rate,
+                            audio_codec,
+                            video_codec,
+                            keyframes,
+                            audio_duration,
+                        )
+
                 self.drop_segment(cache_path)
 
         return None

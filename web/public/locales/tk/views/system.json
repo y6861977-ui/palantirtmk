@@ -65,6 +65,7 @@
         "update_available": "Frigate {{version}} çykdy",
         "analytics_prompt": "Işläp düzüjilere Frigate-i gowulandyrmaga kömek etmek üçin anonim ulanyş maglumatyny paýlaşyp bilersiňiz",
         "storage_space_low": "Disk dolup barýar (boş ýer: {{free_gb}} GB), köne ýazgylary pozmak kömek etmeýär. Ýazgy bes edilip bilner. Diskden artykmaç faýllary pozuň ýa-da uly disk goýuň",
+        "settings_disk_full": "Sazlamalaryň we maglumat bazasynyň diski doldy. Wideo ýazylmagyny dowam edýär, ýöne täze ýazgylar diňe ýer boşandan soň arhiwde görner, sazlamalary bolsa üýtgedip bolmaýar. Ulgam diskinden artykmaç faýllary pozuň",
         "storage_retention_short": "Saýlanan saklanyş möhleti üçin disk kiçi: takmynan {{needed_gb}} GB gerek, ýazgylar üçin {{available_gb}} GB bar. Iň köne wideo möhletinden öň pozular. Ýazgy sazlamalarynda saklanyş möhletini azaldyň ýa-da uly disk goýuň",
         "storage_filled_by_others": "Diski ýazgy däl faýllar doldurýar: {{used_gb}} GB ýer tutuldy, şondan diňe {{recordings_gb}} GB ýazgy. Ýazgyda boşluklar bolup biler. Diskden artykmaç faýllary pozuň ýa-da olary döredýän programmany togtadyň",
         "recording_failed": "Ýazgyda näsazlyk bar. {{reason}}"
