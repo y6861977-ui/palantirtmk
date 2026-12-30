@@ -64,6 +64,24 @@ class TestFile(unittest.TestCase):
             raw.write(b"XX")
         self.assertEqual(self.file().open(), {"b": LATER})
 
+    def test_an_existing_file_is_secured_and_cut(self) -> None:
+        file = self.file()
+        file.open()
+        file.add("a", LATER)
+        os.chmod(self.path, 0o644)
+        os.truncate(self.path, 1 << 30)
+        self.assertEqual(self.file().open(), {"a": LATER})
+        after = os.stat(self.path)
+        self.assertEqual(stat.S_IMODE(after.st_mode), 0o600)
+        self.assertEqual(after.st_size, 4 * SLOT_BYTES)
+
+    def test_a_file_that_cannot_be_secured_keeps_its_sign_outs(self) -> None:
+        file = self.file()
+        file.open()
+        file.add("a", LATER)
+        with patch("os.fchmod", side_effect=PermissionError):
+            self.assertEqual(self.file().open(), {"a": LATER})
+
     def test_never_raises(self) -> None:
         os.symlink("/dev/null", self.path)
         file = self.file()

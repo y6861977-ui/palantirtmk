@@ -46,6 +46,7 @@ class Group:
         requests: How many requests came.
         last_request_ms: Wall-clock time of the last one.
         files: The different files that were handed out.
+        waiting: The `start` entry is not in the log yet.
     """
 
     started: float
@@ -54,6 +55,7 @@ class Group:
     requests: int = 1
     last_request_ms: int = 0
     files: set[str] = field(default_factory=set)
+    waiting: bool = False
 
 
 class ViewGrouping:
@@ -80,6 +82,9 @@ class ViewGrouping:
     * Finish: a group whose entry has the phase `start` is owed a `finish`.
       take_ended() hands over such groups once they ended, for whatever
       reason, without a new request. close_all() ends the running ones.
+    * Order: the caller calls started() once the `start` entry is in the log.
+      Until then take_ended() keeps the group back, so that no `finish` can
+      come before its `start`, however early the group ends.
     * Failed write: the group is reserved before the entry is written, so
       parallel first requests write one entry. When the write fails, the
       caller calls cancel() and the next request tries again.
@@ -106,6 +111,8 @@ class ViewGrouping:
         self._spans: dict[tuple, list[Span | None]] = {}
         # ended, with a finish due
         self._ended: list[Group] = []
+        # by the identity of a `start` entry that is on its way to the log
+        self._waiting: dict[int, Group] = {}
         # running, with a finish due
         self._open_finishes = 0
 
@@ -140,6 +147,8 @@ class ViewGrouping:
             group = Group(started=now, last_seen=now)
             if entry is not None and entry.phase == "start":
                 group.entry = entry
+                group.waiting = True
+                self._waiting[id(entry)] = group
                 self._open_finishes += 1
             self._count(group, entry, file)
             self._groups[key, span] = group
@@ -148,11 +157,36 @@ class ViewGrouping:
                 self._end(*next(iter(self._groups)))
             return True
 
-    def cancel(self, key: tuple, span: Span | None = None) -> None:
-        """Forget the group: its entry could not be written."""
+    def started(self, entry: NewActionLogEntry) -> bool:
+        """The `start` entry is in the log. True if the group ended meanwhile."""
         with self._lock:
-            if (key, span) in self._groups:
+            group = self._waiting.pop(id(entry), None)
+            if group is None:
+                return False
+            group.waiting = False
+            return any(ended is group for ended in self._ended)
+
+    def cancel(
+        self,
+        key: tuple,
+        span: Span | None = None,
+        entry: NewActionLogEntry | None = None,
+    ) -> None:
+        """Forget the group: its entry could not be written.
+
+        Args:
+            entry: The entry, so that the right group is found when it ended
+                meanwhile and another one took its place.
+        """
+        with self._lock:
+            running = self._groups.get((key, span))
+            group = self._waiting.get(id(entry)) if entry is not None else None
+            if group is not None and group is not running:
+                del self._waiting[id(entry)]
+                self._ended = [ended for ended in self._ended if ended is not group]
+            elif running is not None:
                 self._remove(key, span)
+                self._waiting.pop(id(running.entry), None)
 
     def end(self, key: tuple, span: Span | None = None) -> None:
         """End the group now; its finish is due if it has a start."""
@@ -167,14 +201,15 @@ class ViewGrouping:
                 self._end(key, span)
 
     def take_ended(self) -> list[Group]:
-        """End the groups whose time is over; return those owed a finish."""
+        """End the groups whose time is over; return those owed a finish now."""
         now = time.monotonic()
         with self._lock:
             for (key, span), group in list(self._groups.items()):
                 if self._is_over(group, now):
                     self._end(key, span)
-            ended, self._ended = self._ended, []
-            return ended
+            ready = [group for group in self._ended if not group.waiting]
+            self._ended = [group for group in self._ended if group.waiting]
+            return ready
 
     @property
     def finishes_due(self) -> int:
