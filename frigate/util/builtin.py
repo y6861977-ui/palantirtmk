@@ -4,6 +4,7 @@ import ast
 import contextlib
 import copy
 import errno
+import glob
 import logging
 import math
 import multiprocessing.queues
@@ -12,6 +13,7 @@ import queue
 import re
 import shlex
 import struct
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -383,38 +385,88 @@ def _fsync_dir(path: str) -> None:
         os.close(fd)
 
 
-def atomic_write_file(path: str, content: str) -> None:
-    """Write content to path atomically: temp file, fsync, rename.
+def _write_in_place(path: str, data: bytes) -> None:
+    """Overwrite an existing file, putting the old content back on an error."""
+    with open(path, "r+b") as f:
+        old = f.read()
 
-    A file bind mounted into a container cannot be renamed over (EBUSY), so
-    that case falls back to an in-place write, still fsynced. A crash at that
-    exact moment can truncate the file, which is why callers keep a last-good
-    copy with save_last_good_config.
-    """
-    real = os.path.realpath(path)
-    tmp_file = f"{real}.tmp"
-
-    with open(tmp_file, "w") as f:
-        f.write(content)
-        f.flush()
-        os.fsync(f.fileno())
-
-    _copy_stat(real, tmp_file)
-
-    try:
-        os.replace(tmp_file, real)
-        _fsync_dir(os.path.dirname(real))
-    except OSError as e:
-        if e.errno != errno.EBUSY:
-            os.remove(tmp_file)
-            raise
-
-        # a file bind mount can't be renamed over, so write it in place
-        with open(real, "w") as f:
-            f.write(content)
+        try:
+            f.seek(0)
+            f.write(data)
+            f.truncate()
             f.flush()
             os.fsync(f.fileno())
-        os.remove(tmp_file)
+        except OSError:
+            # the old blocks are still allocated, so this also fits a full disk
+            with contextlib.suppress(OSError):
+                f.seek(0)
+                f.write(old)
+                f.truncate()
+                f.flush()
+                os.fsync(f.fileno())
+            raise
+
+
+def atomic_write_file(path: str, content: str, *, mode: int | None = None) -> None:
+    """Write content to path atomically: temp file, fsync, rename.
+
+    The temp file is readable by its owner only from the first byte, because a
+    config holds camera passwords. Without a mode the target keeps the one it
+    has, and a new file gets 0600.
+
+    Two cases cannot be renamed over and are written in place: a single file
+    bind mounted into a container (EBUSY), and a folder this user may not
+    create files in while the file itself is writable. A power cut at that
+    moment can truncate the file, which is why a last-good copy is kept.
+    """
+    real = os.path.realpath(path)
+    folder, name = os.path.split(real)
+    data = content.encode("utf-8")
+
+    try:
+        fd, tmp_file = tempfile.mkstemp(prefix=f".{name}.", suffix=".tmp", dir=folder)
+    except OSError as e:
+        if e.errno not in (errno.EACCES, errno.EPERM, errno.EROFS) or not os.path.isfile(
+            real
+        ):
+            raise
+
+        _write_in_place(real, data)
+        return
+
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+
+        _copy_stat(real, tmp_file)
+        if mode is not None:
+            os.chmod(tmp_file, mode)
+
+        try:
+            os.replace(tmp_file, real)
+        except OSError as e:
+            if e.errno != errno.EBUSY:
+                raise
+
+            _write_in_place(real, data)
+        else:
+            _fsync_dir(folder)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(tmp_file)
+
+
+def remove_stale_temp_files(path: str) -> None:
+    """Drop temp files of atomic_write_file that a kill left next to path."""
+    folder, name = os.path.split(os.path.realpath(path))
+
+    for stale in glob.glob(
+        os.path.join(glob.escape(folder), f".{glob.escape(name)}*.tmp")
+    ):
+        with contextlib.suppress(OSError):
+            os.remove(stale)
 
 
 def last_good_config_path(config_file: str) -> str:
@@ -429,12 +481,14 @@ def save_last_good_config(config_file: str) -> None:
     cut can be offered back to the user instead of losing their settings.
     """
     try:
-        with open(config_file) as f:
+        with open(config_file, encoding="utf-8") as f:
             content = f.read()
-    except OSError:
-        return
 
-    atomic_write_file(last_good_config_path(config_file), content)
+        # it holds the same passwords, and nothing but Frigate needs to read it
+        atomic_write_file(last_good_config_path(config_file), content, mode=0o600)
+    except (OSError, UnicodeDecodeError) as e:
+        # the config itself is saved, so a failed copy must not undo that
+        logger.error("Unable to keep a last good copy of the config: %s", e)
 
 
 def update_yaml_file_bulk(file_path: str, updates: dict[str, Any]):
