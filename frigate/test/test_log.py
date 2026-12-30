@@ -141,8 +141,9 @@ class TestStartupScriptErrors(SecretAssertions):
                         capture_output=True,
                         text=True,
                     )
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("line 2, column", result.stderr)
+                    # they carry on without the file, so that the page to
+                    # repair it comes up
+                    self.assertIn("not valid YAML near line 2", result.stderr)
                     self.assert_masked(result.stdout + result.stderr)
 
 
