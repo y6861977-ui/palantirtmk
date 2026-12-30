@@ -9,6 +9,7 @@ grouping rules in test_action_log_grouping.py.
 """
 
 import json
+import datetime
 import os
 import re
 import sqlite3
@@ -260,6 +261,7 @@ class TestAuthLogging(BaseTestHttp):
                 User.username: "admin",
                 User.role: "admin",
                 User.password_hash: hash_password(self.PASSWORD),
+                User.password_changed_at: datetime.datetime.now(),
             }
         ).execute()
 

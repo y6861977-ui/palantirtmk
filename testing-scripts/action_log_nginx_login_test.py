@@ -15,6 +15,7 @@ in a container from the repository root:
     python3 testing-scripts/action_log_nginx_login_test.py
 """
 
+import datetime
 import http.client
 import json
 import logging
@@ -89,6 +90,7 @@ def serve_api(mode: str, folder: str) -> None:
                 User.username: name,
                 User.role: role,
                 User.password_hash: hash_password(PASSWORDS[name]),
+                User.password_changed_at: datetime.datetime.now() - datetime.timedelta(minutes=5),
             }
         ).execute()
 
@@ -143,11 +145,18 @@ def write_nginx_conf() -> None:
     main_conf.write_text(
         "\n".join(line for line in lines if not VOD_DIRECTIVE.match(line))
     )
-    # the start script renders these two from templates
+    # the start script renders these from templates
     (NGINX_CONF / "listen.conf").write_text(
         f"listen {INTERNAL_PORT};\nlisten {EXTERNAL_PORT};\n"
     )
     (NGINX_CONF / "base_path.conf").write_text("")
+    (NGINX_CONF / "security_headers.conf").write_text(
+        'add_header X-Content-Type-Options "nosniff" always;\n'
+        'add_header Referrer-Policy "strict-origin-when-cross-origin" always;\n'
+        'add_header Content-Security-Policy-Report-Only "default-src \'self\'" always;\n'
+        'add_header X-Frame-Options "SAMEORIGIN" always;\n'
+        'add_header Content-Security-Policy "frame-ancestors \'self\'" always;\n'
+    )
 
 
 def request(

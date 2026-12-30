@@ -83,6 +83,14 @@
       "description": "Filesystem path where the Frigate SQLite database file will be stored."
     }
   },
+  "security": {
+    "label": "Security",
+    "description": "Web interface protections: frame protection against embedding the interface in foreign pages, with an off switch for embedding in Home Assistant.",
+    "frame_protection": {
+      "label": "Frame protection",
+      "description": "Send X-Frame-Options and a Content-Security-Policy with frame-ancestors so the web interface can only be framed by this origin. Turn off only if you embed the interface in Home Assistant or another external page; with it off, the interface can be clickjacked."
+    }
+  },
   "go2rtc": {
     "label": "go2rtc",
     "description": "Settings for the integrated go2rtc restreaming service used for live stream relaying and translation."

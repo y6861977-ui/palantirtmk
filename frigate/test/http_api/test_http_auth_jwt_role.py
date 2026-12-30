@@ -2,7 +2,7 @@
 
 import os
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
@@ -141,7 +141,7 @@ class TestAuthJwtRole(BaseTestHttp):
         app = self._create_app()
         token = self._token(app, "bob", "admin")
         User.update(role="admin").where(User.username == "bob").execute()
-        app.user_sessions["bob"] = ("admin", None)
+        app.user_sessions["bob"] = ("admin", int(time.time()) - 300)
 
         with AuthTestClient(app) as client:
             self.assertEqual(self._auth(client, token).headers["remote-role"], "admin")

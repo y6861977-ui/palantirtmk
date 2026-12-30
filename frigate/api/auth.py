@@ -1194,6 +1194,45 @@ def _check_media_request(
     return log_media_request(request, actor_kind=actor_kind, actor=actor, role=role)
 
 
+def _secrets_match(sent: str, configured: str) -> bool:
+    """Constant-time comparison that copes with any characters.
+
+    compare_digest raises on non-ASCII str, so both sides are encoded
+    first; on bytes it only ever returns False for unequal inputs.
+    """
+    return secrets.compare_digest(
+        sent.encode("utf-8", "ignore"), configured.encode("utf-8", "ignore")
+    )
+
+
+def _initial_password_change_allowed(
+    request: Request, original_url: str | None, user: str
+) -> bool:
+    """Paths that stay reachable while the generated password is unchanged.
+
+    The admin created at the first start keeps the printed password until it
+    is changed; `password_changed_at` stays empty until then. Until it is
+    changed, only the interface itself and the sign-in and own-password
+    routes may pass, so the change cannot be postponed and the generated
+    password cannot silently stay in use for years.
+    """
+    if original_url is None:
+        # the direct /auth check the interface makes to learn its session
+        # state is refused on purpose: the 403 with the header tells it a
+        # password change is required before anything else
+        return False
+    path = original_url.split("?", 1)[0]
+    if not path.startswith("/api/"):
+        # the interface and its static files must load so the password can
+        # actually be changed
+        return True
+    if path in ("/api/login", "/api/logout", "/api/auth/first_time_login"):
+        return True
+    if path == f"/api/users/{user}/password":
+        return True
+    return False
+
+
 @router.get(
     "/auth",
     dependencies=[Depends(allow_public())],
@@ -1274,10 +1313,10 @@ def _authenticate(request: Request) -> Response:
 
     fail_response = Response("", status_code=401)
 
-    # ensure the proxy secret matches if configured
-    if (
-        proxy_config.auth_secret is not None
-        and request.headers.get("x-proxy-secret", "") != proxy_config.auth_secret
+    # ensure the proxy secret matches if configured; constant-time so the
+    # comparison does not leak the secret byte by byte
+    if proxy_config.auth_secret is not None and not _secrets_match(
+        request.headers.get("x-proxy-secret", ""), proxy_config.auth_secret
     ):
         logger.debug("X-Proxy-Secret header does not match configured secret value")
         return fail_response
@@ -1352,7 +1391,25 @@ def _authenticate(request: Request) -> Response:
             return fail_response
 
         user = token.claims["sub"]
-        role = request.app.user_sessions[user][0]
+        role, changed_at = request.app.user_sessions[user]
+
+        # the first, generated password must be changed before anything else
+        # is allowed; password_changed_at stays empty until the change
+        if role == "admin" and changed_at is None and not (
+            _initial_password_change_allowed(request, original_url, user)
+        ):
+            logger.warning(
+                "initial password of '%s' must be changed before other access",
+                user,
+            )
+            refusal = Response(
+                '{"message": "initial password change required"}',
+                status_code=403,
+                media_type="application/json",
+            )
+            refusal.headers["x-password-change-required"] = "true"
+            return refusal
+
         expiration = int(token.claims["exp"])
         current_time = int(time.time())
         sid = token.claims.get("sid")

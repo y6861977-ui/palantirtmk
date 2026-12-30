@@ -11,6 +11,7 @@ vod module of the product's nginx and writes to /media/frigate, /config, and
         testing-scripts/action_log_nginx_integration.py
 """
 
+import datetime
 import glob
 import json
 import os
@@ -122,7 +123,8 @@ def run_api(log_path: str, window: str) -> None:
 
     for name, role in (("boss", "admin"), ("bob", "only_cam1")):
         User.insert(
-            username=name, role=role, password_hash=hash_password(f"pw-{name}")
+            username=name, role=role, password_hash=hash_password(f"pw-{name}"),
+            password_changed_at=datetime.datetime.now() - datetime.timedelta(minutes=5),
         ).execute()
     for camera in ("front-door", "cam1"):
         Recordings.insert(
@@ -297,10 +299,11 @@ def write_nginx_conf() -> None:
         capture_output=True,
         env={**os.environ, "PYTHONPATH": REPO_ROOT},
     ).stdout
-    for template in ("base_path", "listen"):
+    for template in ("base_path", "listen", "security_headers"):
+        out = "security_headers.conf" if template == "security_headers" else f"{template}.conf"
         subprocess.run(
             ["tempio", "-template", f"{NGINX_SOURCE}/templates/{template}.gotmpl"]
-            + ["-out", f"{NGINX_CONF}/{template}.conf"],
+            + ["-out", f"{NGINX_CONF}/{out}"],
             input=settings,
             check=True,
         )

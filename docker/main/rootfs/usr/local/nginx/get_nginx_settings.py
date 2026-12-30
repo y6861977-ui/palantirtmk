@@ -67,11 +67,15 @@ if listen_config["internal_port"] == listen_config["external_port"]:
 
 base_path = os.environ.get("FRIGATE_BASE_PATH", "")
 
+security_config: dict[str, Any] = config.get("security", {})
+security_config.setdefault("frame_protection", True)
+
 result: dict[str, Any] = {
     "tls": tls_config,
     "ipv6": ipv6_config,
     "listen": listen_config,
     "base_path": base_path,
+    "security": security_config,
 }
 
 print(json.dumps(result))
