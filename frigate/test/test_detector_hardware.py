@@ -296,3 +296,38 @@ class TestProber(HardwareProbeTestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestCpuOpenvino(HardwareProbeTestCase):
+    """A capable CPU is offered as OpenVINO, keeping the config default."""
+
+    def setUp(self):
+        super().setUp()
+        uname = patch("os.uname", return_value=type("U", (), {"machine": "x86_64"})())
+        uname.start()
+        self.addCleanup(uname.stop)
+
+    def _write_cpuinfo(self, flags: str) -> None:
+        write(os.path.join(self.proc_root, "cpuinfo"), flags)
+
+    def test_avx2_cpu_is_reported_as_openvino(self):
+        self._write_cpuinfo("flags\t\t: fpu avx avx2 sse4_2")
+
+        cpu = self.probe()["cpu"]
+
+        self.assertEqual(cpu.detector, "openvino")
+        self.assertEqual(cpu.units[0].device, "openvino:CPU")
+        self.assertTrue(cpu.unlimited)
+
+    def test_cpu_without_avx2_stays_plain_cpu(self):
+        self._write_cpuinfo("flags\t\t: fpu sse4_2")
+
+        cpu = self.probe()["cpu"]
+
+        self.assertEqual(cpu.detector, "cpu")
+        self.assertEqual(cpu.units[0].device, "cpu")
+
+    def test_no_cpuinfo_stays_plain_cpu(self):
+        cpu = self.probe()["cpu"]
+
+        self.assertEqual(cpu.detector, "cpu")

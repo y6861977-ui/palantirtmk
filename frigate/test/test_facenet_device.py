@@ -18,10 +18,12 @@ class TestFaceNetDevice(unittest.TestCase):
 
     def test_facenet_records_cpu(self):
         with (
+            patch.object(face_embedding, "check_tflite_model"),
             patch.object(face_embedding, "Interpreter", return_value=MagicMock()),
             patch.object(face_embedding.os.path, "exists", return_value=True),
         ):
             embedding = face_embedding.FaceNetEmbedding()
+            embedding.load()
 
         recorded = list(snapshot_loaded_devices().values())
         self.assertEqual(recorded, [("facenet", "CPU")])

@@ -33,6 +33,14 @@ class FaceRecognizer(ABC):
         self.detector = detector
 
     @abstractmethod
+    def load(self) -> None:
+        """Load the embedding model.
+
+        Raises ModelUnavailableError when its file is missing or damaged.
+        """
+        pass
+
+    @abstractmethod
     def build(self) -> None:
         """Build face recognition model."""
         pass
@@ -190,6 +198,9 @@ class FaceNetRecognizer(FaceRecognizer):
         self.face_embedder: FaceNetEmbedding = FaceNetEmbedding()
         self.model_builder_queue: queue.Queue | None = None
 
+    def load(self) -> None:
+        self.face_embedder.load()
+
     def clear(self) -> None:
         self.mean_embs = {}
 
@@ -307,6 +318,9 @@ class ArcFaceRecognizer(FaceRecognizer):
         self.mean_embs: dict[str, np.ndarray] = {}
         self.face_embedder: ArcfaceEmbedding = ArcfaceEmbedding(config.face_recognition)
         self.model_builder_queue: queue.Queue | None = None
+
+    def load(self) -> None:
+        self.face_embedder.load()
 
     def clear(self) -> None:
         self.mean_embs = {}

@@ -5,6 +5,7 @@ import json
 import logging
 import re
 from importlib.util import find_spec
+from io import StringIO
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus
@@ -45,9 +46,11 @@ from frigate.config.camera.updater import (
 )
 from frigate.models import User
 from frigate.util.builtin import (
+    atomic_write_file,
     clean_camera_user_pass,
     clear_orphaned_comments,
     get_record_segment_time,
+    save_last_good_config,
 )
 from frigate.util.camera_cleanup import cleanup_camera_db, cleanup_camera_files
 from frigate.util.config import find_config_file
@@ -1320,15 +1323,13 @@ async def delete_camera(
 
     try:
         with lock:
-            with open(config_file) as f:
-                old_raw_config = f.read()
-
             try:
                 yaml = YAML()
                 yaml.indent(mapping=2, sequence=4, offset=2)
 
                 with open(config_file) as f:
-                    data = yaml.load(f)
+                    old_raw_config = f.read()
+                data = yaml.load(old_raw_config)
 
                 # Remove camera from config
                 if "cameras" in data and camera_name in data["cameras"]:
@@ -1354,17 +1355,13 @@ async def delete_camera(
                     for role_name in empty_roles:
                         del auth["roles"][role_name]
 
-                with open(config_file, "w") as f:
-                    yaml.dump(data, f)
-
-                with open(config_file) as f:
-                    new_raw_config = f.read()
+                buffer = StringIO()
+                yaml.dump(data, buffer)
+                new_raw_config = buffer.getvalue()
 
                 try:
                     config = FrigateConfig.parse(new_raw_config, saved=old_raw_config)
                 except Exception:
-                    with open(config_file, "w") as f:
-                        f.write(old_raw_config)
                     logger.exception(
                         "Config error after removing camera %s",
                         camera_name,
@@ -1376,6 +1373,8 @@ async def delete_camera(
                         },
                         status_code=400,
                     )
+
+                atomic_write_file(config_file, new_raw_config)
             except Exception as e:
                 logger.error(
                     "Error updating config to remove camera %s: %s", camera_name, e
@@ -1390,6 +1389,7 @@ async def delete_camera(
 
             # rebind every collaborator to the new config and re-layer runtime
             # toggles for the surviving cameras, same as /api/config/set
+            save_last_good_config(config_file)
             swap_runtime_config(request.app, config)
 
             # drop the deleted camera's persisted overrides so a camera later
