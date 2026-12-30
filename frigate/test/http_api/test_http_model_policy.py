@@ -69,6 +69,49 @@ class TestModelPolicyRoutes(BaseTestHttp):
             with self.subTest(data=data):
                 self.assert_refused(self.set(data), CAMERA)
 
+    def test_a_camera_and_a_profile_are_refused_with_the_licence_reason(self):
+        profiles = "profiles:\n  night:\n    friendly_name: Night\n"
+        self.write(CAMERA + profiles)
+
+        for feature in ("lpr", "face_recognition"):
+            on = {feature: {"enabled": True}}
+            for camera in (on, {"profiles": {"night": on}}):
+                with self.subTest(camera=camera):
+                    response = self.set({"cameras": {"front_door": camera}})
+                    self.assert_refused(response, CAMERA + profiles)
+                    self.assertEqual(response.json()["restricted_features"], [feature])
+
+    def test_the_editor_refuses_a_profile_and_a_camera(self):
+        self.write(CAMERA)
+
+        for extra in (
+            "    lpr: {enabled: true}\n",
+            "    profiles: {night: {lpr: {enabled: true}}}\n"
+            "profiles: {night: {friendly_name: Night}}\n",
+        ):
+            with self.subTest(extra=extra):
+                self.assert_refused(self.save(CAMERA + extra), CAMERA)
+
+    def test_a_change_that_is_not_saved_is_refused_too(self):
+        config = self.client.app.frigate_config
+        name = next(iter(config.cameras))
+        data = {"cameras": {name: {"lpr": {"enabled": True}}}}
+
+        def send():
+            return self.client.put(
+                "/config/set", json={"config_data": data, "skip_save": True}
+            )
+
+        response = send()
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["restricted_features"], ["lpr"])
+        self.assertFalse(config.cameras[name].lpr.enabled)
+
+        config.allow_restricted_models = True
+        self.assertEqual(send().status_code, 200)
+        self.assertTrue(config.cameras[name].lpr.enabled)
+
     def test_the_editor_refuses_to_switch_a_feature_on(self):
         self.write(CAMERA)
 

@@ -47,7 +47,11 @@ from frigate.config.camera.updater import (
     CameraConfigUpdateEnum,
     CameraConfigUpdateTopic,
 )
-from frigate.config.model_policy import restricted_change_refusal
+from frigate.config.model_policy import (
+    features_switched_on,
+    refusal_text,
+    refused_features,
+)
 from frigate.const import REDACTED_CREDENTIAL_SENTINEL, REPLAY_CAMERA_PREFIX
 from frigate.ffmpeg_presets import FFMPEG_HWACCEL_VAAPI, _gpu_selector
 from frigate.genai import PROVIDERS, load_providers
@@ -697,14 +701,22 @@ def _restricted_model_response(
     except ruamel.yaml.YAMLError:
         old = None
 
-    refusal = restricted_change_refusal(
-        old, yaml_parser.load(new_raw_config) or {}, updates
-    )
-    if refusal is None:
-        return None
+    refused = refused_features(old, yaml_parser.load(new_raw_config) or {}, updates)
+    return _model_refusal(refused) if refused else None
 
-    logger.warning("Rejected config change: %s", refusal)
-    return JSONResponse(content={"success": False, "message": refusal}, status_code=400)
+
+def _model_refusal(features: list[str]) -> JSONResponse:
+    """Answer a refused change; the UI words it itself from restricted_features."""
+    message = refusal_text(features)
+    logger.warning("Rejected config change: %s", message)
+    return JSONResponse(
+        content={
+            "success": False,
+            "message": message,
+            "restricted_features": features,
+        },
+        status_code=400,
+    )
 
 
 @router.get("/config/last_good", dependencies=[Depends(require_role(["admin"]))])
@@ -1038,6 +1050,10 @@ def _config_set_in_memory(request: Request, body: AppConfigSetBody) -> JSONRespo
             )
 
         config: FrigateConfig = request.app.frigate_config
+
+        refused = features_switched_on(updates)
+        if refused and not config.allow_restricted_models:
+            return _model_refusal(refused)
 
         # Group flat key paths into nested per-camera, per-section dicts
         grouped: dict[str, dict[str, dict]] = {}

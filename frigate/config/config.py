@@ -1092,17 +1092,27 @@ class FrigateConfig(FrigateBaseModel):
         # that is built without it
         if not self.allow_restricted_models:
             restricted = requested_restricted_features(
-                {
-                    "semantic_search": {
-                        "enabled": self.semantic_search.enabled,
-                        "model": self.semantic_search.model,
+                self.model_dump(
+                    include={
+                        "semantic_search": {"enabled", "model"},
+                        "face_recognition": {"enabled"},
+                        "classification": {"bird": {"enabled"}},
+                        "lpr": {"enabled"},
+                        "cameras": {
+                            "__all__": {
+                                "face_recognition": {"enabled"},
+                                "lpr": {"enabled"},
+                                "profiles": {
+                                    "__all__": {
+                                        "face_recognition": {"enabled"},
+                                        "lpr": {"enabled"},
+                                    }
+                                },
+                            }
+                        },
                     },
-                    "face_recognition": {"enabled": self.face_recognition.enabled},
-                    "classification": {
-                        "bird": {"enabled": self.classification.bird.enabled}
-                    },
-                    "lpr": {"enabled": self.lpr.enabled},
-                }
+                    warnings="none",
+                )
             )
             if restricted:
                 raise ValueError(refusal_text(restricted))
