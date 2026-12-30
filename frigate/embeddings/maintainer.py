@@ -4,11 +4,12 @@ import base64
 import datetime
 import json
 import logging
+import sqlite3
 import threading
 from multiprocessing.synchronize import Event as MpEvent
 from typing import Any
 
-from peewee import DoesNotExist
+from peewee import DatabaseError, DoesNotExist
 
 from frigate.comms.config_updater import ConfigSubscriber
 from frigate.comms.detections_updater import (
@@ -73,6 +74,7 @@ from frigate.events.types import (
 )
 from frigate.genai import GenAIClientManager
 from frigate.models import Event, Recordings, ReviewSegment, Timeline, Trigger
+from frigate.notices import raise_notice
 from frigate.types import TrackedObjectUpdateTypesEnum
 from frigate.util.builtin import serialize
 from frigate.util.file import get_event_thumbnail_bytes
@@ -148,15 +150,7 @@ class EmbeddingMaintainer(threading.Thread):
 
         self.genai_manager = GenAIClientManager(config)
 
-        if config.semantic_search.enabled:
-            self.embeddings = Embeddings(config, db, metrics, self.genai_manager)
-
-            # Check if we need to re-index events
-            if config.semantic_search.reindex:
-                self.embeddings.reindex()
-
-            # Sync semantic search triggers in db with config
-            self.embeddings.sync_triggers()
+        self._init_semantic_search(config, db, metrics)
 
         # create communication for updating event descriptions
         self.requestor = InterProcessRequestor()
@@ -177,7 +171,6 @@ class EmbeddingMaintainer(threading.Thread):
         self.frame_manager = SharedMemoryFrameManager()
 
         self.detected_license_plates: dict[str, dict[str, Any]] = {}
-
         # model runners to share between realtime and post processors
         if self.config.lpr.enabled:
             lpr_model_runner = LicensePlateModelRunner(
@@ -282,6 +275,43 @@ class EmbeddingMaintainer(threading.Thread):
 
         # recordings data
         self.recordings_available_through: dict[str, float] = {}
+
+    def _init_semantic_search(
+        self,
+        config: FrigateConfig,
+        db: SqliteVecQueueDatabase,
+        metrics: DataProcessorMetrics,
+    ) -> None:
+        """Set up smart search, or switch it off with a notice if it cannot run.
+
+        Without the sqlite-vec extension the Embeddings constructor raises,
+        which used to kill the whole maintainer and send it into a restart
+        loop. Smart search is optional, so degrade instead: switch it off for
+        this run and keep everything else working.
+        """
+        if not config.semantic_search.enabled:
+            return
+
+        try:
+            self.embeddings = Embeddings(config, db, metrics, self.genai_manager)
+
+            # Check if we need to re-index events
+            if config.semantic_search.reindex:
+                self.embeddings.reindex()
+
+            # Sync semantic search triggers in db with config
+            self.embeddings.sync_triggers()
+        except (sqlite3.Error, DatabaseError):
+            logger.exception(
+                "Semantic search is unavailable: the sqlite-vec extension "
+                "did not load, so smart search is switched off for this run"
+            )
+            config.semantic_search.enabled = False
+            self.embeddings = None
+            raise_notice(
+                "smart_search_unavailable",
+                params={"error": "the sqlite-vec extension did not load"},
+            )
 
     def _sync_genai_processors(self) -> None:
         """Create GenAI post processors for cameras that have GenAI enabled.

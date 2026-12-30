@@ -80,7 +80,6 @@ class Embeddings:
         self.config = config
         self.db = db
         self.metrics = metrics
-        self.requestor = InterProcessRequestor()
 
         self.image_inference_speed = InferenceSpeed(self.metrics.image_embeddings_speed)
         self.image_eps = EventsPerSecond()
@@ -93,8 +92,12 @@ class Embeddings:
         self.reindex_thread = None
         self.reindex_running = False
 
-        # Create tables if they don't exist
+        # Create tables if they don't exist; this can raise when the
+        # sqlite-vec extension is unavailable, before any zmq resource
+        # exists, so a failed constructor leaves nothing behind to leak
         self.db.create_embeddings_tables()
+
+        self.requestor = InterProcessRequestor()
 
         models = self.get_model_definitions()
 

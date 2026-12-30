@@ -129,6 +129,15 @@ _KINDS = (
         counts_repeats=False,
         reportable=False,
     ),
+    # smart search was on in the config but the sqlite-vec component did not
+    # load, so the program switched it off for this run
+    NoticeKind(
+        "smart_search_unavailable",
+        NoticeSeverity.error,
+        "system",
+        counts_repeats=False,
+        reportable=False,
+    ),
     # one row per release, so muting it lasts until the next release
     NoticeKind(
         "update_available",

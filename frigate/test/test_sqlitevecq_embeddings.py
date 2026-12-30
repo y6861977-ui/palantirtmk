@@ -78,7 +78,21 @@ class TestDeleteEmbeddings(unittest.TestCase):
     def test_failed_load_does_not_disable_deletes(self) -> None:
         """A failed extension load on one connection must not silently turn
         embedding cleanup off in the whole process."""
-        self._create_thumbnails_table()  # the writer connects here
+        # force the load to fail on every machine, with or without the real
+        # extension installed; the writer connects on the first write below
+        self.db.sqlite_vec_path = "/nonexistent/vec0-for-test"
+        with self.assertLogs("frigate.db.sqlitevecq", level="ERROR") as logs:
+            self._create_thumbnails_table()
+
+        self.assertTrue(
+            self.db._vec_extension_load_failed,
+            "the extension load must actually have failed",
+        )
+        self.assertEqual(
+            [line for line in logs.output if "Unable to load" in line],
+            logs.output,
+            "the failed load is logged exactly once, as an error",
+        )
 
         self.assertTrue(
             self.db.load_vec_extension,
