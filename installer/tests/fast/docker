@@ -10,6 +10,7 @@ case "$1" in
   load) [ "$2" = -q ]; . "$4"; echo "$IMAGE" > "$(img "$IMAGE")" ;;
   image) [ -e "$(img "$3")" ] ;;
   rmi) rm "$(img "$2")" ;;
+  images) for f in "$D"/images/*; do [ -f "$f" ] && cat "$f"; done ;;
   rm) rm -f "$D/state" "$D/image" "$D/logs" ;;
   stop) echo exited > "$D/state" ;;
   restart) echo running > "$D/state" ;;

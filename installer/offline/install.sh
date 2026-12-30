@@ -645,13 +645,25 @@ keep_newest_log() {
     elif [ "$a" != damaged ] && [ "$b" != damaged ] && log_knows "$used" "$image" "$a"; then
       return 0
     else
-      warn "есть два журнала действий, и ни один не продолжает другой. Оба сохранены, сообщите в поддержку"
-      beside=$(new_path "$used/action_log.other-$(date +%Y%m%d-%H%M%S)")
-      if [ "$prefer" = used ]; then
+      if [ "$a" = damaged ] && [ "$b" != damaged ]; then
+        # the present log is damaged, the other one is good: the good one stays
+        # live, the damaged one is kept beside it, never over it
+        warn "нынешний журнал действий повреждён, целый журнал оставлен. Повреждённый сохранён рядом, сообщите в поддержку"
+        beside=$(new_path "$used/action_log.damaged-$(date +%Y%m%d-%H%M%S)")
         cp -a "$other/action_log" "$beside" || die "журнал действий не скопировался"
         return 0
       fi
-      mv -T "$used/action_log" "$beside" || die "журнал действий не скопировался"
+      warn "есть два журнала действий, и ни один не продолжает другой. Оба сохранены, сообщите в поддержку"
+      beside=$(new_path "$used/action_log.other-$(date +%Y%m%d-%H%M%S)")
+      if [ "$b" = damaged ] && [ "$a" != damaged ]; then
+        # the other log is damaged, the present one is good: never the damaged one over it
+        mv -T "$used/action_log" "$beside" || die "журнал действий не скопировался"
+      elif [ "$prefer" = used ]; then
+        cp -a "$other/action_log" "$beside" || die "журнал действий не скопировался"
+        return 0
+      else
+        mv -T "$used/action_log" "$beside" || die "журнал действий не скопировался"
+      fi
     fi
   fi
   rm -rf "$used/action_log"
@@ -681,6 +693,11 @@ finish_copy() {
   cp "$COMPOSE_FILE" "$ENV_FILE" "$part/" || return 1
   unpack_settings "$part" "$part/check" "$image" || return 1
   rm -rf "$part/check"
+  if [ "$COPY_LOG" = damaged ]; then
+    # the copy stays, but nobody must wonder whether the log in it is whole
+    printf '%s\n' "the action log in this copy is damaged; it was copied as it is" \
+      > "$part/action-log.damaged.txt" || return 1
+  fi
   printf 'IMAGE=%s\nKIT_BUILT_AT=%s\nCREATED=%s\nLOG=%s\n' \
     "$image" "$(state RUNNING_BUILT_AT)" "$(date +%s)" "$COPY_LOG" > "$part/info.env" || return 1
   find "$part" -type f -exec chmod 600 {} + || return 1
@@ -1075,6 +1092,7 @@ cmd_install() {
   start_system
   wait_healthy
   save_state "INSTALLED_IMAGE=$IMAGE" "INSTALLED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  remove_stray_images
   HINT=""
   ( nightly_copy ) || warn "первая копия настроек не получилась. Повторите позже: sudo ptmk backup"
   log "Готово"
@@ -1107,7 +1125,7 @@ update_system() {
 
   log "Обновление ${current#*:} -> ${IMAGE#*:}"
   check_computer
-  mountpoint -q "$PTMK_ARCHIVE" || die "диск записей не подключён. Сначала верните его: sudo ptmk status"
+  archive_ready || die "диск записей не подключён, или к $PTMK_ARCHIVE подключён посторонний диск. Сначала верните свой диск: sudo ptmk status"
   [ "$(date +%s)" -ge "$(date -d "$KIT_BUILT_AT" +%s)" ] || warn "часы компьютера отстают, проверьте дату"
   install_docker
   check_space
@@ -1144,6 +1162,7 @@ update_system() {
   HINT=""
   drop_image "$(state OLD_IMAGE)"
   save_state "OLD_IMAGE="
+  remove_stray_images
   log "Обновление готово"
   say "  Записи и настройки на месте. Если что-то не так: sudo ptmk rollback"
   show_address
@@ -1154,6 +1173,21 @@ drop_image() {
   [ -n "$1" ] && [ "$1" != "$(state INSTALLED_IMAGE)" ] && [ "$1" != "$(state PREVIOUS_IMAGE)" ] || return 0
   docker rmi "$1" >/dev/null 2>&1 || true
   rm -f "$PTMK_ROOT/images/${1//[\/:]/_}"
+}
+
+# drop the image of an abandoned try (a broken update that was rolled back or
+# given up): it is reloaded from the kit when it is needed again. Never the
+# running image, never the one a rollback would return to
+remove_stray_images() {
+  local keep image
+  [ -f "$ENV_FILE" ] || return 0
+  keep=$(printf '%s\n' "$(state INSTALLED_IMAGE)" "$(state PREVIOUS_IMAGE)" "$(value "$ENV_FILE" PTMK_IMAGE)")
+  while read -r image; do
+    [ -n "$image" ] || continue
+    grep -qxF "$image" <<<"$keep" && continue
+    docker rmi "$image" >/dev/null 2>&1 || true
+    rm -f "$PTMK_ROOT/images/${image//[\/:]/_}"
+  done < <(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -v '^<none>:' || true)
 }
 
 cmd_rollback() {
@@ -1210,6 +1244,7 @@ cmd_rollback() {
     "KIT_BUILT_AT=$(state PREVIOUS_KIT_BUILT_AT)" "UPDATE_TO=" "OLD_IMAGE=" "ROLLBACK_ASIDE=" \
     "RUNNING_BUILT_AT=$(state PREVIOUS_KIT_BUILT_AT)" \
     "PREVIOUS_IMAGE=" "PREVIOUS_BACKUP=" "PREVIOUS_KIT_BUILT_AT="
+  remove_stray_images
   HINT=""
   log "Прошлая версия работает: ${image#*:}"
   show_address
@@ -1234,7 +1269,7 @@ cmd_address() {
 cmd_status() {
   need_root
   [ -d "$PTMK_ROOT" ] || die "система не установлена"
-  local health ok=yes
+  local health ok=yes live_log
   log "Состояние"
   if mountpoint -q "$PTMK_ARCHIVE" && [ -f "$PTMK_ARCHIVE/.ptmk-archive" ]; then
     say "  диск записей:  подключён, свободно $(df -Ph "$PTMK_ARCHIVE" | awk 'NR==2 { print $4 }')"
@@ -1252,6 +1287,13 @@ cmd_status() {
   [ -z "$(state UPDATE_TO)" ] || say "  обновление до $(state UPDATE_TO) не закончено"
   say "  время:         $(local_time '+%d.%m.%Y %H:%M')"
   if archive_ready; then show_last_copy || ok=no; else say "  копия настроек: неизвестно, диск записей не подключён"; fi
+  if [ -f "$ENV_FILE" ] && [ -d "$CONFIG_DIR" ]; then
+    live_log=$(log_of "$CONFIG_DIR" "$(value "$ENV_FILE" PTMK_IMAGE)")
+    if [ "$live_log" = damaged ]; then
+      ok=no
+      say "  журнал действий: ПОВРЕЖДЁН на этом компьютере. Камеры записывают, но сохранение и удаление видео и изменение настроек недоступны. Позвоните в поддержку"
+    fi
+  fi
   if grep -qxF "$(state ADDRESS)" <<<"$(ip -4 -o addr show scope global | awk '{ split($4, a, "/"); print a[1] }')"; then
     say "  адрес:         https://$(state ADDRESS):8971"
   else
@@ -1298,6 +1340,7 @@ cmd_uninstall() {
   docker network rm palantirtmk_default >/dev/null 2>&1 || true
   local image
   for image in $images; do docker rmi "$image" >/dev/null 2>&1 || true; done
+  remove_stray_images
   rm -f /etc/systemd/system/ptmk{,-backup}.service /etc/systemd/system/ptmk-backup.timer /usr/local/bin/ptmk
   edit_fstab
   if [ "$archive" = yes ]; then
@@ -1309,6 +1352,7 @@ cmd_uninstall() {
     # no checked copy on the archive disk: this is the only one
     mv -T "$PTMK_ROOT" "$PTMK_ROOT-$name"
     say "  Настройки, пользователи и журнал действий не скопированы на диск архива и остались в $PTMK_ROOT-$name"
+    say "  Чтобы офис их получил: скопируйте эту папку на USB-накопитель и передайте накопитель в офис."
   else
     rm -rf --one-file-system "$PTMK_ROOT"
     [ "$archive" = no ] || say "  Настройки, пользователи и журнал действий сохранены на диске архива, в папке ptmk-settings."

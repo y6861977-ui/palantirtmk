@@ -179,10 +179,21 @@ ptmk "да\n" rollback; check "rollback" grep -q palantirtmk:2 $R/compose/.env
 check "database is from before the update" grep -qvE "3|^$" <<<"$(opened)"
 check "newer database is kept aside" bash -c "ls $R/backups/*-before-rollback/config/frigate.db"
 ptmk "да\n" rollback; says "no second rollback" "возвращаться не к чему"
+check "the stray image of the broken update was removed" test ! -e /fake/docker/images/palantirtmk_3
+check "and its mark" test ! -e $R/images/palantirtmk_3
+check "the running image stayed" test -e /fake/docker/images/palantirtmk_2
 break_database; rm $R/config/broken-3; run "" /media/kit3; says "broken database: no update" "без проверенной копии настроек"
 check "and version 2 runs on" test "$(cat /fake/docker/image /fake/docker/state | paste -sd,)" = palantirtmk:2,running
 ptmk "DELETE\nнет\n" uninstall; says "uninstall with a broken database keeps the only copy" "остались в $R-"
 check "the only copy is there" bash -c "test -s $R-*/config/frigate.db"
+
+# an update refuses a foreign disk at the mount point before stopping anything
+fresh; run "yes\n1\nERASE\n4\n"; run "" /media/kit2
+umount $A
+echo "/dev/sdc $A" >> /fake/mounts
+run "" /media/kit3
+says "a foreign disk is refused" "посторонний диск"
+check "the system was not stopped" test "$(cat /fake/docker/state)" = running
 
 echo "--- two copies in the same second"
 fresh; run "yes\n1\nERASE\n4\n"
@@ -217,8 +228,25 @@ fresh; run "yes\n1\nERASE\n4\n"; run "" /media/kit2; rm -r $R/config/action_log;
 ptmk "да\n" rollback; says "two different logs: warning" "ни один не продолжает другой"
 check "the present one stays" test "$(actions)" = "other start.1"; check "the other one is beside it" bash -c "ls $R/config/action_log.other-*/action_log.db"
 fresh; run "yes\n1\nERASE\n4\n"; run "" /media/kit2; echo damaged > $R/config/action_log/action_log.db
-ptmk "да\n" rollback; says "damaged log: rollback says so" "Оба сохранены"; check "damaged log is kept" bash -c "ls $R/config/action_log/*damaged*"
-check "the good older log is kept" bash -c "ls $R/config/action_log.other-*/action_log.db"
+ptmk "да\n" rollback; says "damaged log: rollback says so" "нынешний журнал действий повреждён"
+check "the damaged log is kept beside" bash -c "ls -d $R/config/action_log.damaged-*/action_log.db"
+check "the good log is the live one" test "$(actions)" = "start.1 start.1"
+check "the chain of the live log is intact" intact
+
+# a copy with a damaged log never replaces a good log on the computer
+fresh; run "yes\n1\nERASE\n4\n"; ptmk "" backup
+last=$SETTINGS/$(names nightly | tail -n 1)
+rm -rf /tmp/x; mkdir /tmp/x; tar -xzf $last/config.tgz -C /tmp/x
+echo damaged > /tmp/x/config/action_log/action_log.db
+tar -czpf $last/config.tgz -C /tmp/x config
+( cd $last && sha256sum config.tgz > config.sha256 )
+act entry
+( . $R/scripts/install.sh; IMAGE=palantirtmk:1; unpack_settings "$last" /tmp/restore "$IMAGE" \
+  && keep_newest_log /tmp/restore/config "$R/config" "$IMAGE" used ) > /tmp/log 2>&1
+check "damaged copy log: the good log stays live" test "$(actions)" = "start.1 entry"
+check "the damaged log is kept beside" bash -c "ls -d $R/config/action_log.damaged-*/action_log.db"
+says "and the person is told" "Повреждённый сохранён рядом"
+rm -rf /tmp/restore
 
 echo "--- nightly copy"
 fresh; run "yes\n1\nERASE\n4\n"; check "first copy right after the installation" test "$(names nightly | wc -l)" = 1
@@ -247,8 +275,29 @@ for _ in 1 2 3 4 5 6 7 8 9; do ptmk "" backup; done
 check "seven nightly copies stay" test "$(names nightly | wc -l)" = 7
 check "copies of update and uninstall stay" test "$(names before-update | wc -l)$(names uninstall | wc -l)" = 11
 rmdir $SETTINGS/1999*; check "nothing was renamed" test -z "$(names kept)"
+# a damaged action log must not stop the copy: it is copied as it is, marked, reported
+# (a power cut can leave the file cut off; without the -wal the damage stays)
+truncate -s 10000 $R/config/action_log/action_log.db
+rm -f $R/config/action_log/action_log.db-wal $R/config/action_log/action_log.db-shm
+ptmk "" backup
+check "a damaged log does not stop the copy" test $? -eq 0
+last=$SETTINGS/$(names nightly | tail -n 1)
+check "the copy is marked" test -f $last/action-log.damaged.txt
+check "the damaged log is in the copy as it is" bash -c "tar -xOzf $last/config.tgz config/action_log/action_log.db | cmp -s - $R/config/action_log/action_log.db"
+check "the copy says LOG=damaged" grep -q '^LOG=damaged' $last/info.env
+ptmk "" status
+rc=$?
+check "status is not good with a damaged log" test $rc -ne 0
+says "status says the live log is damaged" "журнал действий: ПОВРЕЖДЁН на этом компьютере"
+# the program proves a damaged log at the next start, keeps it beside, goes on
+run "" $K
+check "the program sets the damaged log aside" bash -c "ls $R/config/action_log/*damaged*"
+check "and the new log is intact" intact
+ptmk "" status; says "status says the copy has a damaged log" "журнал действий: ПОВРЕЖДЁН"
+rm -rf $last
 sed -i "s/^CREATED=.*/CREATED=$(( $(date +%s) - 5 * 86400 ))/" $SETTINGS/*/info.env
-break_database; ptmk "" backup; check "broken database makes no copy, not even a half one" test "$(names nightly | wc -l)" = 7
+n=$(names nightly | wc -l)
+break_database; ptmk "" backup; check "broken database makes no copy, not even a half one" test "$(names nightly | wc -l)" = "$n"
 ptmk "" status; check "status is not good" test $? -ne 0; says "status shows an old copy and why" "СТАРАЯ, 5 дн. назад. копия не получилась"
 run "" /media/kit2; says "broken database: no update either" "без проверенной копии"
 fresh; run "yes\n1\nERASE\n4\n"; for _ in 1 2 3; do ptmk "" backup; done; echo 1500 > /fake/free; ptmk "" backup
@@ -283,7 +332,49 @@ check "settings are on the archive disk" bash -c 'ls /fake/content/sdc/ptmk-sett
 : > /fake/writes; run "yes\n1\nyes\nyes\n4\n"; check "installation with the old settings" test "$(users) $(opened)" = "1 1 1"
 check "nothing was erased" test ! -s /fake/writes; says "earlier passwords" "прежними именами и паролями"; no_password "no new password"
 umount $A; ptmk "" status; says "disk is missing" "НЕ ПОДКЛЮЧЁН"
-ptmk "DELETE\n" uninstall; says "without the disk the settings stay" "остались в $R-"
+ptmk "DELETE\n" uninstall; says "without the disk the settings stay" "остались в $R-"; says "and how the office gets them" "USB-накопитель"
+
+echo "--- build-kit: a kit without the licences must not be built"
+mkdir -p /tmp/stubbin /tmp/img/layer
+printf 'x\n' > /tmp/img/layer/file.txt
+tar -czf /tmp/img/layer.tgz -C /tmp/img layer
+echo '{"Layers":["layer.tgz"]}' > /tmp/img/manifest.json
+tar -cf /tmp/img/image.tar -C /tmp/img manifest.json layer.tgz
+cat > /tmp/stubbin/docker <<'STUB'
+#!/bin/bash
+# just enough docker for build-kit: one small image, no licence collector
+if [ "$1 $2" = "image inspect" ]; then
+  if [ "$3" = -f ]; then echo amd64; fi
+  exit 0
+fi
+[ "$1 $2" = "image save" ] && exec cat /tmp/img/image.tar
+if [ "$1" = run ]; then
+  echo "python3: can't open file '/opt/frigate/licenses/collect.py'" >&2
+  exit 2
+fi
+exit 1
+STUB
+chmod 755 /tmp/stubbin/docker
+rm -rf /tmp/kits
+out=$(PATH=/tmp/stubbin:$PATH bash /src/offline/build-kit.sh --image palantirtmk:check-1 --version check1 \
+  --output /tmp/kits --docker-version 29.10.2 --containerd-version 2.4.3 --compose-version 5.8.1 \
+  --systems debian-13 2>&1); rc=$?
+if [ $rc -ne 0 ] && grep -q 'licenses/collect.py is missing' <<<"$out"; then
+  ok "no kit without the licence collector in the checkout"
+else
+  bad "no kit without the licence collector in the checkout: rc=$rc $out"
+fi
+mkdir -p /licenses
+printf '# licence collector stub for the test\n' > /licenses/collect.py
+out=$(PATH=/tmp/stubbin:$PATH bash /src/offline/build-kit.sh --image palantirtmk:check-2 --version check2 \
+  --output /tmp/kits --docker-version 29.10.2 --containerd-version 2.4.3 --compose-version 5.8.1 \
+  --systems debian-13 2>&1); rc=$?
+if [ $rc -ne 0 ] && grep -q 'no /opt/frigate/licenses/collect.py' <<<"$out"; then
+  ok "no kit when the image has no collector"
+else
+  bad "no kit when the image has no collector: rc=$rc $out"
+fi
+rm -rf /licenses /tmp/stubbin /tmp/img /tmp/kits
 
 echo
 [ $FAILED -eq 0 ] && echo "all fast tests passed" || echo "FAST TESTS FAILED"

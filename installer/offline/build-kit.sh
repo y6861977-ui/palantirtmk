@@ -98,6 +98,27 @@ while read -r layer; do
 done <<<"$layers"
 image_mb=$(( $(wc -c < "$WORK/image.tar") / 1048576 + unpacked / 1048576 + 1 ))
 
+log "collecting the licence texts and the source code"
+# the licence kit (docs/product/license-kit.md) provides the collector in the
+# image and the source list in the checkout; a kit without licences must
+# never be built, so every missing piece stops the build here
+collect_py="$SRC/../licenses/collect.py"
+if [ ! -f "$collect_py" ]; then
+  die "licenses/collect.py is missing in this checkout; the kit must carry the licence texts and the source code (docs/product/license-kit.md)"
+fi
+docker run --rm --network none --entrypoint python3 "$IMAGE" /opt/frigate/licenses/collect.py export \
+  | tar -x -C "$WORK" \
+  || die "the image has no /opt/frigate/licenses/collect.py; build the image with the licence kit and try again"
+source_dir="$WORK/licenses/source"
+if command -v cygpath >/dev/null 2>&1; then
+  # Windows python does not understand POSIX paths
+  collect_py=$(cygpath -m "$collect_py")
+  source_dir=$(cygpath -m "$source_dir")
+fi
+command -v python3 >/dev/null 2>&1 || die "python3 is required on the build computer for the licence source code"
+python3 "$collect_py" sources "$source_dir" \
+  || die "the licence source archives did not download; check the network on the build computer and build again"
+
 IFS=' '
 for system in $SYSTEMS; do
   case "$system" in debian-12|debian-13|ubuntu-24.04) ;; *) die "unknown system $system" ;; esac
