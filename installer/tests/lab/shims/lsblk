@@ -1,0 +1,8 @@
+#!/bin/bash
+# Real lsblk with two differences: without a device it lists only the loop
+# devices of this lab, and a loop device is called "disk".
+has_dev=no
+for a in "$@"; do case "$a" in /dev/*) has_dev=yes ;; esac; done
+if [ "$has_dev" = no ]; then mapfile -t devs < /etc/ptmk-lab/devices; else devs=(); fi
+out=$(/usr/bin/lsblk "$@" "${devs[@]}") || exit $?
+[ -z "$out" ] || sed -E 's/(^|[ \t])loop$/\1disk/' <<<"$out"

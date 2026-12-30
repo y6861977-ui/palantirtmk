@@ -1,0 +1,28 @@
+# palantirtmk: starting settings for a customer server. The installer copies
+# this file to /opt/palantirtmk/config/config.yml. Cameras are added in the web
+# interface, which writes them into the copy.
+
+mqtt:
+  enabled: false
+
+# The server has no internet: never check for a new version.
+telemetry:
+  version_check: false
+
+# The server is used in the local network only. Without these two lists the
+# browser and the server would ask Google's STUN server for an address.
+# The installer puts the address of the server here (sudo ptmk address).
+go2rtc:
+  webrtc:
+    ice_servers: []
+    candidates:
+      - PTMK_ADDRESS:8555
+
+# Record around the clock; adjust the days per customer.
+record:
+  enabled: true
+  continuous:
+    days: 14
+
+# Cameras are added in the web interface.
+cameras: {}
