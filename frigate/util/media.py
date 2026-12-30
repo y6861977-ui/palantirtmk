@@ -27,6 +27,7 @@ from frigate.models import (
     RecordingsToDelete,
     ReviewSegment,
 )
+from frigate.record.deleted_periods import DeletionReason, note_deleted
 
 logger = logging.getLogger(__name__)
 
@@ -125,12 +126,18 @@ def sync_recordings(
         ).astimezone(datetime.UTC) - datetime.timedelta(hours=36)
 
         # Gather DB recordings to inspect
+        recordings_query = Recordings.select(
+            Recordings.id,
+            Recordings.path,
+            Recordings.camera,
+            Recordings.stream_type,
+            Recordings.start_time,
+            Recordings.end_time,
+        )
         if limited:
-            recordings_query = Recordings.select(Recordings.id, Recordings.path).where(
+            recordings_query = recordings_query.where(
                 Recordings.start_time >= check_point.timestamp()
             )
-        else:
-            recordings_query = Recordings.select(Recordings.id, Recordings.path)
 
         recordings_count = recordings_query.count()
         page_size = 1000
@@ -141,7 +148,16 @@ def sync_recordings(
             for recording in recordings_query.paginate(page, page_size):
                 if not os.path.exists(recording.path):
                     recordings_to_delete.append(
-                        {"id": recording.id, "path": recording.path}
+                        {
+                            "id": recording.id,
+                            "path": recording.path,
+                            "period": (
+                                recording.camera,
+                                recording.stream_type,
+                                recording.start_time,
+                                recording.end_time,
+                            ),
+                        }
                     )
 
         result.orphans_found += len(recordings_to_delete)
@@ -197,6 +213,9 @@ def sync_recordings(
                 result.error = str(e)
                 result.aborted = True
                 return result
+
+            for recording in recordings_to_delete:
+                note_deleted(DeletionReason.files_missing, *recording["period"])
 
         if result.aborted:
             logger.warning("Recording DB sync aborted; skipping file cleanup.")

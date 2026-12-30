@@ -1,4 +1,5 @@
 from peewee import (
+    AutoField,
     BlobField,
     BooleanField,
     CharField,
@@ -85,6 +86,18 @@ class Recordings(Model):
     audio_codec = CharField(null=True, max_length=20)  # NULL = unknown (legacy rows)
     video_codec = CharField(null=True, max_length=20)  # NULL = unknown (legacy rows)
     audio_duration = FloatField(null=True)  # seconds of audio samples; NULL = unknown
+
+
+class DeletedPeriod(Model):
+    """Video that was deleted before its retention ended, merged into periods."""
+
+    id = AutoField()
+    camera = CharField(max_length=20)
+    stream_type = CharField(max_length=8)
+    reason = CharField(max_length=30)
+    start_time = FloatField()
+    end_time = FloatField()
+    deleted_at = FloatField()
 
 
 class ExportCase(Model):

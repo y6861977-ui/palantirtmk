@@ -24,6 +24,11 @@ from frigate.const import (
 )
 from frigate.db.rows import iterate_and_close
 from frigate.models import Event, Recordings
+from frigate.record.deleted_periods import (
+    DeletionReason,
+    is_deleted_early,
+    note_deleted,
+)
 from frigate.util.builtin import clear_and_unlink
 
 logger = logging.getLogger(__name__)
@@ -264,10 +269,13 @@ class StorageMaintainer(threading.Thread):
             Recordings.select(
                 Recordings.id,
                 Recordings.camera,
+                Recordings.stream_type,
                 Recordings.start_time,
                 Recordings.end_time,
                 Recordings.segment_size,
                 Recordings.path,
+                Recordings.motion,
+                Recordings.dBFS,
             )
             .order_by(Recordings.start_time.asc())
             .namedtuples()
@@ -312,6 +320,12 @@ class StorageMaintainer(threading.Thread):
         else:
             logger.info(f"Cleaned up {deleted_segments_size:.2f} MB of recordings")
             self.retention_unmet = False
+
+        try:
+            self._note_early_deletions(deleted_recordings)
+        except Exception:
+            # an explanation for users is not worth a failed cleanup
+            logger.exception("Unable to note early deletions")
 
         logger.debug(f"Expiring {len(deleted_recordings)} recordings")
         # delete up to 100,000 at a time
@@ -364,6 +378,31 @@ class StorageMaintainer(threading.Thread):
             Recordings.delete().where(
                 Recordings.id << deleted_recordings_list[i : i + max_deletes]
             ).execute()
+
+    def _note_early_deletions(self, recordings: list[Any]) -> None:
+        """Remember the deleted recordings that retention still wanted to keep."""
+        now = time.time()
+        others_fill_disk = (
+            self.early_cleanups_paused
+            and self.early_cleanups[-1] > time.monotonic() - EARLY_CLEANUP_WINDOW
+        )
+        reason = (
+            DeletionReason.disk_filled_by_others
+            if others_fill_disk
+            else DeletionReason.disk_full
+        )
+
+        for recording in recordings:
+            camera = self.config.cameras.get(recording.camera)
+
+            if camera is not None and is_deleted_early(camera, recording, now):
+                note_deleted(
+                    reason,
+                    recording.camera,
+                    recording.stream_type,
+                    recording.start_time,
+                    recording.end_time,
+                )
 
     def run(self) -> None:
         """Clean up storage every 5 minutes, or at once if the disk is nearly full."""
