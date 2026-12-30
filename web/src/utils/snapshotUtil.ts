@@ -20,7 +20,7 @@ export async function fetchCameraSnapshot(
   name: string,
 ): Promise<SnapshotResult> {
   try {
-    const url = `${baseUrl}api/${encodeURIComponent(name)}/latest.jpg`;
+    const url = `${baseUrl}api/${encodeURIComponent(name)}/latest.jpg?download=true`;
 
     const response = await fetch(url, {
       method: "GET",

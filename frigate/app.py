@@ -5,6 +5,7 @@ import os
 import secrets
 import shutil
 import sys
+import time
 from collections.abc import Callable
 from multiprocessing import Queue
 from multiprocessing.managers import DictProxy, SyncManager
@@ -16,7 +17,11 @@ import uvicorn
 from peewee import SqliteDatabase
 from peewee_migrate import Router
 
-from frigate.action_log import ActionLog
+from frigate.action_log import (
+    ActionLog,
+    ActionLogError,
+    NewActionLogEntry,
+)
 from frigate.action_log import default_db_path as default_action_log_db_path
 from frigate.analytics.reporter import AnalyticsReporter
 from frigate.api.auth import hash_password
@@ -72,6 +77,7 @@ from frigate.models import (
     RecordingsToDelete,
     Regions,
     ReviewSegment,
+    RevokedToken,
     Timeline,
     Trigger,
     User,
@@ -281,6 +287,26 @@ class FrigateApp:
             if os.path.exists(db_file):
                 chown_to_runtime(db_file)
 
+    def _log_system_event(self, action: str) -> None:
+        """Best-effort system start/stop entry (design section 1.3)."""
+        if not self.action_log:
+            return
+
+        try:
+            self.action_log.append(
+                NewActionLogEntry(
+                    ts_ms=int(time.time() * 1000),
+                    actor_kind="system",
+                    via="system",
+                    action=action,
+                    phase="single",
+                    result="ok",
+                    details={"version": VERSION},
+                )
+            )
+        except ActionLogError as err:
+            logger.error("Unable to write action log entry: %s", err)
+
     def init_go2rtc(self) -> None:
         for proc in psutil.process_iter(["pid", "name"]):
             if proc.info["name"] == "go2rtc":
@@ -337,6 +363,7 @@ class FrigateApp:
             Recordings,
             RecordingsToDelete,
             Regions,
+            RevokedToken,
             ReviewSegment,
             Timeline,
             User,
@@ -702,6 +729,7 @@ class FrigateApp:
         self.init_queues()
         self.init_database()
         self.init_action_log()
+        self._log_system_event("system.start")
         self.init_onvif()
         self.init_recording_manager()
         self.init_review_segment_manager()
@@ -769,6 +797,7 @@ class FrigateApp:
                     self.profile_manager,
                     config_holder=self.config_holder,
                     notice_registry=self.notice_registry,
+                    action_log=self.action_log,
                 ),
                 host="127.0.0.1",
                 port=5001,
@@ -781,6 +810,7 @@ class FrigateApp:
 
     def stop(self) -> None:
         logger.info("Stopping...")
+        self._log_system_event("system.stop")
 
         # used by the docker healthcheck
         Path("/dev/shm/.frigate-is-stopping").touch()
