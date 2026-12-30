@@ -391,9 +391,12 @@ class TestMoveSegmentFailures(unittest.TestCase):
                 dBFS=0, audio_duration=0,
             )
 
+            from frigate.storage import clear_and_unlink as real_clear
+
             def unlink_only_oldest(path, missing_ok=False):
                 if str(path).endswith("oldest"):
                     raise OSError(30, "read-only")
+                real_clear(path, missing_ok=missing_ok)
 
             with patch(
                 "frigate.storage.clear_and_unlink", side_effect=unlink_only_oldest
