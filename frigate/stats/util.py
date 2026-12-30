@@ -257,7 +257,8 @@ def recording_health(
     code = camera_stats.record_error.value
 
     if code == int(RecordingErrorReason.none):
-        # without frames there is nothing to record
+        # segments are only stored once frames of the detect stream passed them.
+        # that stream also runs while object detection is switched off
         if camera_stats.camera_fps.value < 0.1:
             return {"status": "offline"}
 
