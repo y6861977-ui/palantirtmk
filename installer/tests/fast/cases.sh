@@ -150,6 +150,13 @@ check "and version 2 runs on" test "$(cat /fake/docker/image /fake/docker/state 
 ptmk "DELETE\nнет\n" uninstall; says "uninstall with a broken database keeps the only copy" "остались в $R-"
 check "the only copy is there" bash -c "test -s $R-*/config/frigate.db"
 
+echo "--- two copies in the same second"
+fresh; run "yes\n1\nERASE\n4\n"
+# shellcheck disable=SC1091
+( . $R/scripts/install.sh; copy_settings same && echo second > $R/config/second && copy_settings same && echo "$BACKUP" ) > /tmp/log 2>&1
+check "the second copy gets its own folder" bash -c "tar -tzf $R/backups/same-2/config.tgz | grep -q second"
+refuse "the first copy is unchanged" bash -c "ls $R/backups/same | grep part"
+
 echo "--- uninstall"
 fresh; run "yes\n1\nERASE\n4\n"; ptmk "delete\n" uninstall; says "wrong word" "ничего не удалено"
 ptmk "DELETE\n\n" uninstall; says "recordings stay" "Записи видео остались"; refuse "program is gone" test -e $R

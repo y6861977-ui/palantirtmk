@@ -2,6 +2,7 @@
 # Fake docker, not there before the packages are installed. Images are files in
 # /fake/docker/images. A container start writes the version into the "database"
 # and prints the first password only when it creates the user, as Frigate does.
+# shellcheck disable=SC1090,SC2153  # the fake image.tar holds IMAGE=name
 D=/fake/docker; mkdir -p "$D/images"
 img() { echo "$D/images/${1//[\/:]/_}"; }
 case "$1" in

@@ -61,6 +61,14 @@ trap 'FAILED_AT=$LINENO' ERR
 trap on_exit EXIT
 trap 'exit 130' INT TERM HUP
 
+# a path that does not exist yet: mv would put a second copy of the same second
+# into the first one, and a rollback would take the wrong one
+new_path() {
+  local path="$1" n=2
+  while [ -e "$path" ]; do path="$1-$n"; n=$((n + 1)); done
+  printf '%s\n' "$path"
+}
+
 make_tmp() { [ -n "$TMP" ] || { TMP=$(mktemp -d /var/tmp/ptmk.XXXXXX); mkdir "$TMP/peek"; }; }
 
 # ask <question>: the answer is in REPLY. Closed input stops the installer, it
@@ -606,7 +614,7 @@ stop_system() {
 # The system must be stopped, a running database cannot be copied safely.
 copy_settings() {
   local part="$PTMK_ROOT/backups/$1.part" size
-  BACKUP="$PTMK_ROOT/backups/$1"
+  BACKUP=$(new_path "$PTMK_ROOT/backups/$1")
   size=$(du -sm "$CONFIG_DIR" | cut -f1)
   [ "$(free_mb "$PTMK_ROOT")" -ge $((size * 3 + 200)) ] || { warn "мало места для копии настроек"; return 1; }
   rm -rf "$part"
@@ -619,7 +627,7 @@ copy_settings() {
     || { warn "копия настроек не прошла проверку, база данных может быть повреждена"; return 1; }
   rm -rf "$part/check"
   sync
-  mv "$part" "$BACKUP"
+  mv -T "$part" "$BACKUP"
 }
 
 # asked with the other questions, done after the program is loaded
@@ -796,7 +804,7 @@ cmd_install() {
     && [ -z "$(first_password)" ]; then
     stop_system
     mkdir -p "$PTMK_ROOT/backups"
-    mv "$CONFIG_DIR" "$PTMK_ROOT/backups/unfinished-$(date +%Y%m%d-%H%M%S)"
+    mv -T "$CONFIG_DIR" "$(new_path "$PTMK_ROOT/backups/unfinished-$(date +%Y%m%d-%H%M%S)")"
     mkdir -p "$CONFIG_DIR"
     write_file "$CONFIG_DIR/config.yml" < "$KIT_DIR/config/config.yml"
   fi
@@ -906,7 +914,7 @@ cmd_rollback() {
 
   HINT="Возврат не закончен. Запустите ещё раз: sudo ptmk rollback"
   stop_system
-  now="$PTMK_ROOT/backups/$(date +%Y%m%d-%H%M%S)-before-rollback"
+  now=$(new_path "$PTMK_ROOT/backups/$(date +%Y%m%d-%H%M%S)-before-rollback")
   mkdir -p "$now"
   cp "$ENV_FILE" "$COMPOSE_FILE" "$now/" 2>/dev/null || true
   # after a power cut between the two moves the folder may already be gone
@@ -994,7 +1002,7 @@ cmd_uninstall() {
       mkdir -p "$SETTINGS_ON_ARCHIVE"
       if cp -R "$BACKUP" "$SETTINGS_ON_ARCHIVE/$name.part" && sync \
         && cmp -s "$BACKUP/config.tgz" "$SETTINGS_ON_ARCHIVE/$name.part/config.tgz"; then
-        mv "$SETTINGS_ON_ARCHIVE/$name.part" "$SETTINGS_ON_ARCHIVE/$name"
+        mv -T "$SETTINGS_ON_ARCHIVE/$name.part" "$(new_path "$SETTINGS_ON_ARCHIVE/$name")"
         kept=""
       fi
     fi
@@ -1022,7 +1030,7 @@ cmd_uninstall() {
   log "Программа удалена, Docker оставлен"
   if [ -n "$kept" ]; then
     # no checked copy on the archive disk: this is the only one
-    mv "$PTMK_ROOT" "$PTMK_ROOT-$name"
+    mv -T "$PTMK_ROOT" "$PTMK_ROOT-$name"
     say "  Настройки и пользователи не скопированы на диск архива и остались в $PTMK_ROOT-$name"
   else
     rm -rf --one-file-system "$PTMK_ROOT"

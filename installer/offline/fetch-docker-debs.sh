@@ -17,10 +17,12 @@ export DEBIAN_FRONTEND=noninteractive
 # not hide packages that a server may lack
 cp /var/lib/dpkg/status /tmp/status
 
+# a short break of the network must not spoil the kit
+echo "Acquire::Retries \"8\";" > /etc/apt/apt.conf.d/80retries
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends ca-certificates curl gnupg apt-utils >/dev/null
 
-curl -fsSL "https://download.docker.com/linux/$ID/gpg" -o /tmp/docker.asc
+curl -fsSL --retry 8 --retry-all-errors "https://download.docker.com/linux/$ID/gpg" -o /tmp/docker.asc
 keys=$(gpg --show-keys --with-colons /tmp/docker.asc 2>/dev/null)
 [ "$(grep -c '^pub:' <<<"$keys")" = 1 ] && [ "$(awk -F: '/^fpr:/{print $10; exit}' <<<"$keys")" = "$DOCKER_KEY" ] \
   || { echo "the Docker repository key is not the expected one"; exit 1; }
