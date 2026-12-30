@@ -1,7 +1,9 @@
 """Set up audio transcription models based on model size."""
 
+import hashlib
 import logging
 import os
+import re
 from typing import Any
 
 from frigate.const import MODEL_CACHE_DIR
@@ -16,6 +18,30 @@ logger = logging.getLogger(__name__)
 
 SHERPA_MODEL_DIR = os.path.join(MODEL_CACHE_DIR, "sherpa-onnx")
 WHISPER_MODEL_DIR = os.path.join(MODEL_CACHE_DIR, "whisper")
+
+
+def _check_whisper_files(folder: str) -> None:
+    """Raise ValueError when a settings or word list file is cut or changed.
+
+    The library also loads a cut word list. The cache names these files after
+    their Git checksum, so that tells. The model itself fails to load.
+    """
+    for name in os.listdir(folder):
+        path = os.path.realpath(os.path.join(folder, name))
+        expected = os.path.basename(path)
+
+        if not re.fullmatch(r"[0-9a-f]{40}", expected):
+            continue
+
+        with open(path, "rb") as f:
+            content = f.read()
+
+        header = b"blob %d\0" % len(content)
+
+        if hashlib.sha1(header + content, usedforsecurity=False).hexdigest() != (
+            expected
+        ):
+            raise ValueError(f"{name} is damaged")
 
 
 def load_whisper_model(size: str, device: str, compute_type: str) -> Any:
@@ -50,14 +76,11 @@ def load_whisper_model(size: str, device: str, compute_type: str) -> Any:
     if path is None:
         raise ModelUnavailableError("whisper", [f"whisper/{model_folder}"])
 
-    load_model(
-        "whisper",
-        WHISPER_MODEL_DIR,
-        [model_folder],
-        lambda: models.append(
-            WhisperModel(path, device=device, compute_type=compute_type)
-        ),
-    )
+    def load() -> None:
+        _check_whisper_files(path)
+        models.append(WhisperModel(path, device=device, compute_type=compute_type))
+
+    load_model("whisper", WHISPER_MODEL_DIR, [model_folder], load)
     return models[0]
 
 

@@ -6,6 +6,7 @@ that really load.
 """
 
 import base64
+import hashlib
 import os
 import shutil
 import tempfile
@@ -232,6 +233,28 @@ class TestEveryFunctionNamesItsFiles(OfflineTest):
             load_whisper_model("tiny", "cpu", "int8")
 
         self.assertFalse(caught.exception.missing)
+
+    def test_a_cut_whisper_word_list_is_noticed(self):
+        # as the download leaves it: a link to a file named by its Git checksum
+        words = b"one\ntwo\nthree\n"
+        name = hashlib.sha1(b"blob %d\0" % len(words) + words).hexdigest()
+        repo = "whisper/models--Systran--faster-whisper-tiny"
+        self.put(f"{repo}/refs/main", b"abc")
+        self.put(f"{repo}/snapshots/abc/model.bin")
+        blob = self.put(f"{repo}/blobs/{name}", words)
+        link = Path(self.cache, repo, "snapshots/abc/vocabulary.txt")
+        link.symlink_to(blob)
+
+        # the library itself is happy with both
+        with patch("faster_whisper.WhisperModel"):
+            load_whisper_model("tiny", "cpu", "int8")
+            blob.write_bytes(words[:-3])
+
+            with self.assertRaises(ModelUnavailableError) as caught:
+                load_whisper_model("tiny", "cpu", "int8")
+
+        self.assertFalse(caught.exception.missing)
+        self.assertEqual(caught.exception.files, [repo])
 
     def test_a_cut_bird_list_is_noticed(self):
         self.put("bird/bird.tflite", SMALL_MODEL)
