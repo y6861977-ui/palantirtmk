@@ -231,6 +231,13 @@ class TestKeptCopies(_ConfigFolder):
         save_last_good_if_valid(self.path)
         self.assertEqual(self.read(last_good_config_path(self.path)), GOOD)
 
+    def test_config_with_an_ignored_setting_reaches_the_copy(self) -> None:
+        # Frigate starts with it, so it is a config that works
+        config = GOOD + "ffmpeg:\n  path: /config/custom-ffmpeg\n"
+        self.write(config)
+        save_last_good_if_valid(self.path)
+        self.assertEqual(self.read(self.last_good), config)
+
     def test_replaced_config_is_kept_once(self) -> None:
         self.write(BROKEN["random bytes"])
         kept = keep_replaced_config(self.path)

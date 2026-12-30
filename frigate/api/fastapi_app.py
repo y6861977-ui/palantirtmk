@@ -47,6 +47,7 @@ from frigate.api import (
 )
 from frigate.api import app as main_app
 from frigate.api.auth import get_jwt_secret, limiter, require_admin_by_default
+from frigate.api.revoked_sessions import RevokedSessionsFile
 from frigate.comms.dispatcher import Dispatcher
 from frigate.comms.event_metadata_updater import (
     EventMetadataPublisher,
@@ -110,6 +111,7 @@ def create_fastapi_app(
     config_holder: ConfigHolder | None = None,
     notice_registry: NoticeRegistry | None = None,
     action_log: ActionLog | ActionLogUnavailable | None = None,
+    revoked_sessions_file: RevokedSessionsFile | None = None,
 ):
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -258,12 +260,14 @@ def create_fastapi_app(
         # raw bytes of the same secret, used to sign the "known device" cookie
         app.jwt_secret_bytes = key_bytes
         app.user_sessions = auth.load_user_sessions()
-        app.revoked_sessions = auth.load_revoked_sessions()
+        app.revoked_sessions = auth.load_revoked_sessions(revoked_sessions_file)
     else:
         app.jwt_token = None
         app.jwt_secret_bytes = None
         app.user_sessions = {}
         app.revoked_sessions = {}
+
+    app.revoked_sessions_file = revoked_sessions_file
 
     # Always-on throttle for failed logins and current-password checks.
     app.login_throttle = auth.LoginThrottle()

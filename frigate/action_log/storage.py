@@ -1106,6 +1106,10 @@ class ActionLog:
         """Atomically append several entries as one committed transaction."""
         return self._store(entries)
 
+    def _lock_wait(self) -> float:
+        """How long a write waits for another program to release the file."""
+        return BUSY_TIMEOUT_SECONDS
+
     def _store(
         self,
         entries: list[NewActionLogEntry],
@@ -1127,7 +1131,7 @@ class ActionLog:
                 written by this process or taken from the checkpoint.
         """
         prepared = [self._validate(entry) for entry in entries]
-        deadline = time.monotonic() + BUSY_TIMEOUT_SECONDS
+        deadline = time.monotonic() + self._lock_wait()
         self._acquire(deadline)
         try:
             conn = self._conn

@@ -174,6 +174,44 @@ class TestLastGoodConfigRoute(BaseTestHttp):
         with open(f"{self.config_file}.last_good") as f:
             self.assertIn("fps: 6", f.read())
 
+    def test_config_with_an_ignored_setting_still_counts_as_good(self):
+        """Frigate starts without the setting, so the copy must stay usable."""
+        content = LAST_GOOD + "ffmpeg:\n  path: /config/custom-ffmpeg\n"
+        with open(f"{self.config_file}.last_good", "w") as f:
+            f.write(content)
+        self._damage(b"mqtt: [\n")
+
+        resp = self.app.post("config/last_good/restore")
+        self.assertEqual(resp.status_code, 200, resp.text)
+        with open(self.config_file) as f:
+            self.assertEqual(f.read(), content)
+
+        kept = self._kept()
+        resp = self.app.post(
+            "config/save?save_option=saveonly",
+            content=content.replace("fps: 5", "fps: 6"),
+            headers={"content-type": "text/plain"},
+        )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        self.assertEqual(self._kept(), kept)
+
+    def test_removed_camera_leaves_the_file_and_the_copy(self):
+        self._damage(LAST_GOOD.encode())
+        with (
+            patch("frigate.api.camera.find_config_file", return_value=self.config_file),
+            patch("frigate.api.camera.swap_runtime_config"),
+            patch("frigate.api.camera.cleanup_camera_db", return_value=({}, [])),
+            patch("frigate.api.camera.cleanup_camera_files"),
+            patch("frigate.api.camera.requests.delete"),
+            patch.object(self.app.app, "config_publisher", create=True),
+        ):
+            resp = self.app.delete("cameras/front_door")
+
+        self.assertEqual(resp.status_code, 200, resp.text)
+        for path in (self.config_file, f"{self.config_file}.last_good"):
+            with open(path) as f:
+                self.assertNotIn("front_door", f.read())
+
     def test_set_reports_a_file_that_cannot_be_written(self):
         self._damage(LAST_GOOD.encode())
         with patch(

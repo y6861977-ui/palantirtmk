@@ -25,6 +25,7 @@ from frigate.analytics.reporter import AnalyticsReporter
 from frigate.api.action_log import installation_timezone
 from frigate.api.auth import hash_password
 from frigate.api.fastapi_app import create_fastapi_app
+from frigate.api.revoked_sessions import RevokedSessionsFile
 from frigate.camera import CameraMetrics, PTZMetrics
 from frigate.camera.maintainer import CameraMaintainer
 from frigate.comms.base_communicator import Communicator
@@ -81,7 +82,12 @@ from frigate.models import (
     Trigger,
     User,
 )
-from frigate.notices import install_registry, raise_notice, resolve_kind
+from frigate.notices import (
+    install_registry,
+    raise_notice,
+    report_ignored_settings,
+    resolve_kind,
+)
 from frigate.notices.registry import NoticeRegistry
 from frigate.object_detection.base import ObjectDetectProcess
 from frigate.object_detection.util import create_detection_input_shm
@@ -383,6 +389,7 @@ class FrigateApp:
     def install_notice_registry(self) -> None:
         self.notice_registry = NoticeRegistry()
         install_registry(self.notice_registry)
+        report_ignored_settings(self.config.ignored_settings)
 
         # the safe mode records nothing, so say why it is on
         if self.config_error is not None:
@@ -810,6 +817,7 @@ class FrigateApp:
                     config_holder=self.config_holder,
                     notice_registry=self.notice_registry,
                     action_log=self.action_log,
+                    revoked_sessions_file=RevokedSessionsFile(),
                 ),
                 host="127.0.0.1",
                 port=5001,

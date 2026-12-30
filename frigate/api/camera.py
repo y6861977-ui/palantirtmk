@@ -1328,7 +1328,8 @@ async def delete_camera(
                 yaml.indent(mapping=2, sequence=4, offset=2)
 
                 with open(config_file) as f:
-                    data = yaml.load(f)
+                    old_raw_config = f.read()
+                data = yaml.load(old_raw_config)
 
                 # Remove camera from config
                 if "cameras" in data and camera_name in data["cameras"]:
@@ -1359,7 +1360,7 @@ async def delete_camera(
                 new_raw_config = buffer.getvalue()
 
                 try:
-                    config = FrigateConfig.parse(new_raw_config)
+                    config = FrigateConfig.parse(new_raw_config, saved=old_raw_config)
                 except Exception:
                     logger.exception(
                         "Config error after removing camera %s",

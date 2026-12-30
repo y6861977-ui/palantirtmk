@@ -13,13 +13,14 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     ValidationInfo,
     field_validator,
     model_validator,
 )
 from ruamel.yaml import YAML
 
-from frigate.action_log.guard import REFUSAL, find_action_log_setting
+from frigate.action_log.config_changes import parse_settings
 from frigate.const import REGEX_JSON
 from frigate.detectors import ModelConfig
 from frigate.detectors.detector_config import DEFAULT_SCENE
@@ -44,7 +45,11 @@ from frigate.util.env import (
     EnvVars,
     candidate_env_vars,
     reload_sources,
-    substitute_frigate_vars,
+)
+from frigate.util.forbidden_settings import (
+    find_forbidden_settings,
+    ignore_forbidden_settings,
+    setting_name,
 )
 from frigate.util.image import create_mask
 from frigate.util.live_streams import (
@@ -547,21 +552,6 @@ def verify_lpr_and_face(
         )
 
 
-def _with_env_vars(value: Any) -> Any:
-    """Return a copy of a raw config with its {FRIGATE_*} placeholders filled in."""
-    if isinstance(value, str):
-        try:
-            return substitute_frigate_vars(value)
-        except ValueError:
-            # reported by the field that uses it
-            return value
-    if isinstance(value, Mapping):
-        return {key: _with_env_vars(item) for key, item in value.items()}
-    if isinstance(value, list | tuple):
-        return [_with_env_vars(item) for item in value]
-    return value
-
-
 class FrigateConfig(FrigateBaseModel):
     version: str | None = Field(
         default=None,
@@ -757,6 +747,7 @@ class FrigateConfig(FrigateBaseModel):
     )
 
     _plus_api: PlusApi
+    _ignored_settings: list[str] = PrivateAttr(default_factory=list)
     _model_devices: dict[str, list[DeviceSpec]]
     # scene -> model, including the scenes of duplicate models folded into another
     _scene_models: dict[str, ModelConfig]
@@ -1055,16 +1046,11 @@ class FrigateConfig(FrigateBaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def refuse_action_log_paths(cls, data: Any) -> Any:
-        """Refuse settings that would let a program reach the action log."""
+    def refuse_forbidden_settings(cls, data: Any) -> Any:
+        """Refuse settings that would let a program change the action log."""
         if isinstance(data, Mapping):
-            found = find_action_log_setting(data)
-            if found is None:
-                # the same with the placeholders filled in
-                with candidate_env_vars(data.get("environment_vars")):
-                    found = find_action_log_setting(_with_env_vars(data))
-            if found is not None:
-                raise ValueError(f"{found} {REFUSAL}")
+            for path, reason in find_forbidden_settings(data).items():
+                raise ValueError(f"{setting_name(path)} {reason}")
         return data
 
     @model_validator(mode="before")
@@ -1652,14 +1638,38 @@ class FrigateConfig(FrigateBaseModel):
 
     @classmethod
     def parse_object(
-        cls, obj: Any, *, plus_api: PlusApi | None = None, install: bool = False
+        cls,
+        obj: Any,
+        *,
+        plus_api: PlusApi | None = None,
+        install: bool = False,
+        saved: Any = None,
     ):
+        """Validate a raw config.
+
+        Args:
+            obj: The raw config.
+            install: Set by the start of the program, which ignores every
+                forbidden setting instead of refusing the config.
+            saved: The raw config or its text as it was in the file before. Its
+                forbidden settings stay ignored, new ones are refused.
+        """
         context = {"plus_api": plus_api, "install": install}
+        if isinstance(saved, str):
+            saved = parse_settings(saved)
+        obj, ignored = ignore_forbidden_settings(obj, saved, everything=install)
 
         if install:
-            return cls.model_validate(obj, context=context)
+            config = cls.model_validate(obj, context=context)
+        else:
+            # a candidate config resolves placeholders against its own block
+            env_vars = obj.get("environment_vars") if isinstance(obj, Mapping) else None
+            with candidate_env_vars(env_vars):
+                config = cls.model_validate(obj, context=context)
+        config._ignored_settings = ignored
+        return config
 
-        # a candidate config resolves placeholders against its own block
-        env_vars = obj.get("environment_vars") if isinstance(obj, Mapping) else None
-        with candidate_env_vars(env_vars):
-            return cls.model_validate(obj, context=context)
+    @property
+    def ignored_settings(self) -> list[str]:
+        """Names of the settings in the file that the program does not follow."""
+        return self._ignored_settings

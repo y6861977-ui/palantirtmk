@@ -25,7 +25,6 @@ from pydantic import ValidationError
 
 from frigate.action_log.api import mark_denied, record_config_change
 from frigate.action_log.config_changes import database_path_refusal, parse_settings
-from frigate.action_log.guard import REFUSAL
 from frigate.api.auth import (
     _get_stream_owner_cameras,
     allow_any_authenticated,
@@ -84,6 +83,7 @@ from frigate.util.config import (
     redact_credential,
 )
 from frigate.util.env import candidate_env_vars, substitute_frigate_vars
+from frigate.util.forbidden_settings import is_refusal
 from frigate.util.live_streams import (
     generated_transcode_streams,
     sync_transcode_streams,
@@ -607,7 +607,7 @@ def config_raw_paths(request: Request):
 def _loads(raw_config: str) -> bool:
     """Whether Frigate could start with this config."""
     try:
-        FrigateConfig.parse_yaml(raw_config)
+        FrigateConfig.parse_yaml(raw_config, saved=raw_config)
     except Exception:
         return False
 
@@ -747,10 +747,9 @@ def config_restore_last_good(request: Request, previous: bool = False) -> JSONRe
         )
 
     try:
-        config = FrigateConfig.parse_yaml(content)
+        # Frigate started with it, so what it ignored then stays ignored
+        config = FrigateConfig.parse_yaml(content, saved=content)
     except Exception as e:
-        if REFUSAL in str(e):
-            mark_denied(request)
         return JSONResponse(
             content={
                 "success": False,
@@ -817,6 +816,9 @@ def config_save(
             status_code=400,
         )
 
+    config_file = find_config_file()
+    old_raw_config = _read_config_text(config_file) or ""
+
     # Validate the config schema
     try:
         # Use ruamel to parse and preserve line numbers
@@ -824,10 +826,10 @@ def config_save(
         yaml_config.preserve_quotes = True
         full_config = yaml_config.load(StringIO(new_config))
 
-        config = FrigateConfig.parse_yaml(new_config)
+        config = FrigateConfig.parse_yaml(new_config, saved=old_raw_config)
 
     except ValidationError as e:
-        if REFUSAL in str(e):
+        if is_refusal(str(e)):
             mark_denied(request)
         error_message = []
 
@@ -890,10 +892,6 @@ def config_save(
         return JSONResponse(
             content={"success": False, "message": refusal}, status_code=400
         )
-
-    config_file = find_config_file()
-
-    old_raw_config = _read_config_text(config_file) or ""
 
     restricted_response = _restricted_go2rtc_response(old_raw_config, new_config)
     if restricted_response is not None:
@@ -1180,7 +1178,7 @@ def _config_set_in_memory(request: Request, body: AppConfigSetBody) -> JSONRespo
             for section_name, update in sections.items():
                 err = apply_section_update(camera_config, section_name, update)
                 if err is not None:
-                    if REFUSAL in err:
+                    if is_refusal(err):
                         mark_denied(request)
                     return JSONResponse(
                         content={"success": False, "message": err},
@@ -1356,9 +1354,9 @@ def config_set(request: Request, body: AppConfigSetBody):
                 new_raw_config = apply_yaml_updates(old_raw_config, updates)
 
                 try:
-                    config = FrigateConfig.parse(new_raw_config)
+                    config = FrigateConfig.parse(new_raw_config, saved=old_raw_config)
                 except ValidationError as e:
-                    if REFUSAL in str(e):
+                    if is_refusal(str(e)):
                         mark_denied(request)
                     logger.error(
                         f"Config Validation Error:\n\n{str(traceback.format_exc())}"

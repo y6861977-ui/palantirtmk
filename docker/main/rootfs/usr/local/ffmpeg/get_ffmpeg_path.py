@@ -9,5 +9,4 @@ sys.path.remove("/opt/frigate")
 config: dict[str, Any] = load_startup_config()
 
 path = config.get("ffmpeg", {}).get("path", "default")
-service = sys.argv[1] if len(sys.argv) > 1 else "frigate"
-print(resolve_ffmpeg_path(str(path), "ffmpeg", service))
+print(resolve_ffmpeg_path(str(path)))
