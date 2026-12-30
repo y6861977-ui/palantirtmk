@@ -1,11 +1,18 @@
 """Tests for the refusal of passwords that are easy to guess."""
 
+import itertools
 import json
 import secrets
+import time
 import unittest
 from pathlib import Path
 
-from frigate.util.passwords import MESSAGES, PasswordProblem, find_password_problem
+from frigate.util.passwords import (
+    MESSAGES,
+    PasswordProblem,
+    _is_repeated_block,
+    find_password_problem,
+)
 
 
 class TestFindPasswordProblem(unittest.TestCase):
@@ -59,6 +66,53 @@ class TestFindPasswordProblem(unittest.TestCase):
             "Dukan12345678",
             "admin-magazin",
         )
+
+    def test_separators_do_not_hide_a_pattern(self):
+        self.assert_problem(
+            PasswordProblem.predictable,
+            "1-2-3-4-5-6-7-8-9-0-1-2",
+            "q-w-e-r-t-y-1-2-3-4-x",
+            "1 2 3 4 5 6 7 8 9 0",
+            "1-2_3.4,5-6_7.8",
+            "й-ц-у-к-е-н-г-ш-щ",
+            "p.a.s.s.w.o.r.d.1.2.3",
+        )
+        self.assert_problem(
+            PasswordProblem.repeated, "klever7-klever7", "k7m-k7m-k7m-k7m"
+        )
+
+    def test_good_passwords_with_separators(self):
+        self.assert_problem(
+            None,
+            "correct-horse-battery",
+            "wolf_table_green_9",
+            "берёза-окно-туман",
+            "синий чайник у окна",
+            "магазин-берёза-7391",
+            "gyzyl-alma-gök-asman",
+            "ak pişik öýde ýatyr",
+            "dükan-çynar-4817",
+            # hardly any letters
+            "?!;:%*()=+aa",
+            "#7&!k%(2)=?;",
+        )
+
+    def test_a_long_password_is_accepted_and_checked_quickly(self):
+        start = time.monotonic()
+        self.assert_problem(None, secrets.token_hex(50_000))
+        self.assert_problem(PasswordProblem.repeated, "ab7kx" * 20_000)
+        self.assert_problem(None, "a" * 50_000 + "Bereza-7391-okno")
+        # generous for a slow machine
+        self.assertLess(time.monotonic() - start, 10)
+
+    def test_repeated_blocks_of_every_short_text(self):
+        for length in range(1, 11):
+            for text in map("".join, itertools.product("ab", repeat=length)):
+                expected = any(
+                    (text[:size] * length)[:length] == text
+                    for size in range(1, length // 2 + 1)
+                )
+                self.assertEqual(_is_repeated_block(text), expected, text)
 
     def test_product_name(self):
         self.assert_problem(

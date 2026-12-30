@@ -124,10 +124,17 @@ def find_password_problem(
 
     lowered = password.lower().replace("ё", "е")
 
-    if len(set(lowered)) < MIN_DIFFERENT_CHARACTERS or _is_repeated_block(lowered):
-        return PasswordProblem.repeated
-
+    # 1-2-3-4 is no better than 1234
     letters = "".join(c for c in lowered if c.isalnum())
+    symbols = {c for c in lowered if not c.isalnum()}
+
+    if (
+        len(set(lowered)) < MIN_DIFFERENT_CHARACTERS
+        or _is_repeated_block(lowered)
+        # a password of symbols is not judged by the few letters in it
+        or (2 * len(letters) >= len(lowered) and _is_repeated_block(letters))
+    ):
+        return PasswordProblem.repeated
 
     if any(word in letters for word in PRODUCT_WORDS):
         return PasswordProblem.product_name
@@ -135,18 +142,38 @@ def find_password_problem(
     if username and len(username) >= 3 and username.lower() in lowered:
         return PasswordProblem.username
 
-    if _unpredictable_length(lowered) < MIN_UNPREDICTABLE_LENGTH:
+    # without separators, each kind of them counts once
+    unpredictable = min(
+        _unpredictable_length(lowered),
+        _unpredictable_length(letters) + len(symbols),
+    )
+
+    if unpredictable < MIN_UNPREDICTABLE_LENGTH:
         return PasswordProblem.predictable
 
     return None
 
 
 def _is_repeated_block(text: str) -> bool:
-    """Whether the text is one block over and over, such as klever7klever7."""
-    return any(
-        (text[:size] * (len(text) // size + 1))[: len(text)] == text
-        for size in range(1, len(text) // 2 + 1)
-    )
+    """Whether the text is one block over and over, such as klever7klever7.
+
+    Uses the prefix function, whose time grows only linearly with the length.
+    """
+    if not text:
+        return False
+
+    # borders[i]: how long a start of the text is that also ends at i
+    borders = [0] * len(text)
+
+    for i in range(1, len(text)):
+        size = borders[i - 1]
+
+        while size and text[i] != text[size]:
+            size = borders[size - 1]
+
+        borders[i] = size + 1 if text[i] == text[size] else 0
+
+    return 2 * (len(text) - borders[-1]) <= len(text)
 
 
 def _unpredictable_length(text: str) -> int:
