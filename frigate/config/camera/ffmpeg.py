@@ -2,7 +2,11 @@ from enum import Enum
 
 from pydantic import Field, field_validator
 
-from frigate.util.config import is_valid_ffmpeg_path, resolve_ffmpeg_path
+from frigate.util.config import (
+    FFMPEG_REFUSAL,
+    bundled_ffmpeg_version,
+    resolve_ffmpeg_path,
+)
 from frigate.util.env import EnvString
 
 from ..base import FrigateBaseModel
@@ -62,7 +66,7 @@ class FfmpegConfig(FrigateBaseModel):
     path: str = Field(
         default="default",
         title="FFmpeg path",
-        description='Path to the FFmpeg binary to use or a version alias ("7.0" or "8.0").',
+        description='FFmpeg version to use: "default" or another version that comes with the program ("7.0" or "8.0").',
     )
     global_args: str | list[str] = Field(
         default=FFMPEG_GLOBAL_ARGS_DEFAULT,
@@ -104,11 +108,8 @@ class FfmpegConfig(FrigateBaseModel):
     @field_validator("path")
     @classmethod
     def validate_path(cls, v: str) -> str:
-        if not is_valid_ffmpeg_path(v):
-            raise ValueError(
-                "FFmpeg path must be a version alias or an absolute path without "
-                "spaces, quotes or shell characters"
-            )
+        if bundled_ffmpeg_version(v) is None:
+            raise ValueError(f"ffmpeg.path {FFMPEG_REFUSAL}")
         return v
 
     @property

@@ -5,9 +5,8 @@ arguments is enough to read, overwrite, or delete the log. The check looks for
 such paths in any text, follows links, and compares files and folders by their
 identity on disk, so another name for the same folder is found too.
 
-It is a check of texts, not a wall. It cannot see what a program does that the
-administrator chose (`ffmpeg.path`), or what stands inside a file that an
-argument only names, such as a playlist.
+It is a check of texts, not a wall. It cannot see what stands inside a file that
+an argument only names, such as a playlist.
 """
 
 import fnmatch

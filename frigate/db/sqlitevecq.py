@@ -19,6 +19,11 @@ class SqliteVecQueueDatabase(SqliteQueueDatabase):
         self.load_vec_extension: bool = load_vec_extension
         # no extension necessary, sqlite will load correctly for each platform
         self.sqlite_vec_path = "/usr/local/lib/vec0"
+        # a failed load must not turn self.load_vec_extension off: that flag
+        # is shared with the delete path, and clobbering it when one
+        # connection cannot load the extension silently disables embedding
+        # cleanup in the whole process
+        self._vec_extension_load_failed = False
         self.upsert_lock = threading.Lock()
         super().__init__(*args, **kwargs)
 
@@ -38,8 +43,11 @@ class SqliteVecQueueDatabase(SqliteQueueDatabase):
         try:
             conn.load_extension(self.sqlite_vec_path)
         except conn.OperationalError:
-            logger.error("Unable to load the sqlite-vec extension")
-            self.load_vec_extension = False
+            if not self._vec_extension_load_failed:
+                logger.error("Unable to load the sqlite-vec extension")
+                self._vec_extension_load_failed = True
+        else:
+            self._vec_extension_load_failed = False
         finally:
             conn.enable_load_extension(False)
 

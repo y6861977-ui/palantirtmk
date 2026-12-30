@@ -1,0 +1,2 @@
+# These files run on Linux; a Windows checkout must not change line endings.
+installer/** text eol=lf

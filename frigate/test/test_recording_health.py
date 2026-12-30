@@ -1,14 +1,21 @@
 """Tests for per-camera recording failure state and its stats mapping."""
 
+import asyncio
+import datetime
 import errno
+import queue
+import threading
+import time
 import unittest
 from collections import defaultdict
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
+from frigate.config import FrigateConfig
 from frigate.models import Notice, NoticeStats
 from frigate.record.maintainer import RecordingMaintainer, system_disk_reserve
 from frigate.stats.util import recording_health
 from frigate.types import RecordingErrorReason
+from frigate.video.ffmpeg import capture_frames
 
 
 def _build_maintainer() -> RecordingMaintainer:
@@ -207,6 +214,75 @@ class TestRecordingHealthStats(unittest.TestCase):
         metrics.camera_fps.value = 0.0
         self.assertEqual(recording_health(metrics), {"status": "offline"})
 
+    def test_the_detect_stream_runs_while_detection_is_switched_off(self):
+        # frames keep camera_fps up, so such a camera is not called offline
+        config = FrigateConfig(
+            **{
+                "mqtt": {"host": "mqtt"},
+                "cameras": {
+                    "cam": {
+                        "ffmpeg": {
+                            "inputs": [
+                                {"path": "rtsp://10.0.0.1/main", "roles": ["record"]},
+                                {"path": "rtsp://10.0.0.1/sub", "roles": ["detect"]},
+                            ]
+                        },
+                        "detect": {"enabled": False, "height": 720, "width": 1280},
+                        "record": {"enabled": True},
+                    }
+                },
+            }
+        )
+        commands = {
+            tuple(cmd["roles"]): cmd["cmd"] for cmd in config.cameras["cam"].ffmpeg_cmds
+        }
+        self.assertEqual(commands[("detect",)][-1], "pipe:")
+
+        # what the capture thread does with these frames
+        metrics = _metrics()
+        metrics.camera_fps.value = 0.0
+        frame_size = 6
+        stop = threading.Event()
+        process = MagicMock()
+        process.stdout.readinto.return_value = frame_size
+
+        def read(_buffer):
+            if process.stdout.readinto.call_count > 50:
+                stop.set()
+            time.sleep(0.03)
+            return frame_size
+
+        process.stdout.readinto.side_effect = read
+        capture_frames(
+            process,
+            config.cameras["cam"],
+            4,
+            0,
+            (3, 2),
+            MagicMock(),
+            queue.Queue(),
+            metrics.camera_fps,
+            MagicMock(),
+            MagicMock(),
+            stop,
+        )
+        self.assertEqual(recording_health(metrics), {"status": "recording"})
+
+    def test_no_segment_is_stored_without_frames_of_the_detect_stream(self):
+        # so offline is right even if the record stream itself still works
+        maintainer = _build_maintainer()
+        maintainer.config = MagicMock()
+        maintainer.config.cameras = {"cam": MagicMock()}
+        maintainer.move_segment = AsyncMock()
+        now = datetime.datetime.now(datetime.UTC)
+        path = "/tmp/cache/cam@x.mp4"
+        maintainer.end_time_cache[path] = (now, 10.0, *[None] * 6)
+        segment = {"cache_path": path, "start_time": now, "stream_type": "main"}
+
+        stored = asyncio.run(maintainer.validate_and_move_segment("cam", [], segment))
+        self.assertIsNone(stored)
+        maintainer.move_segment.assert_not_called()
+
 
 class TestRecordingFailedNoticeLifecycle(unittest.TestCase):
     """The camera notice must track the current reason and not outlive a restart.
@@ -279,9 +355,18 @@ class TestRecordingFailedNoticeLifecycle(unittest.TestCase):
             int(RecordingErrorReason.disk_full),
         )
 
-        # the fault is gone: the first stored segment drops the old notice
+        # the fault is gone, then another one begins: still muted
         restarted = _build_maintainer()
         restarted._clear_recording_error("cam")
+        self.assertEqual(Notice.get_by_id("recording_failed:cam").count, 0)
+        restarted._set_recording_error("cam", RecordingErrorReason.disk_missing)
+        self.assertEqual(self._active(), [])
+
+    def test_the_first_stored_segment_drops_the_notice_of_the_last_run(self):
+        _build_maintainer()._set_recording_error("cam", RecordingErrorReason.disk_full)
+        self.assertEqual(len(self._active()), 1)
+
+        _build_maintainer()._clear_recording_error("cam")
         self.assertIsNone(Notice.get_or_none(Notice.id == "recording_failed:cam"))
 
     def test_reason_change_only_reraises_notice_when_it_changed(self):

@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# palantirtmk server command, installed as /usr/local/bin/ptmk.
+set -euo pipefail
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Запустите с sudo: sudo ptmk ${1:-status}" >&2
+  exit 1
+fi
+PTMK_ROOT="${PTMK_ROOT:-/opt/palantirtmk}"
+case "${1:-help}" in
+  status|address|backup|rollback|uninstall|support-info) ;;
+  *)
+    echo "Команды: sudo ptmk status | address | backup | rollback | support-info | uninstall"
+    echo "Обновление запускается с USB-накопителя: sudo bash install.sh"
+    exit 0
+    ;;
+esac
+if [ ! -f "$PTMK_ROOT/scripts/install.sh" ]; then
+  echo "Система palantirtmk не установлена. Запустите установку с USB-накопителя." >&2
+  exit 1
+fi
+exec bash "$PTMK_ROOT/scripts/install.sh" "$@"

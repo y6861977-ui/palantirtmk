@@ -30,6 +30,9 @@ class NoticeKind:
         link: app route or absolute URL for the row, filled in from params
         counts_repeats: whether raising an existing notice counts another
             occurrence, which also shows an acknowledged notice again
+        lasting: whether the notice stands for a condition that its producer
+            resolves when it ends, so an acknowledged one returns with the next
+            such condition although repeats do not count
         batch_repeats: whether repeats wait in memory for the next flush
         keep_latest: rows of this kind to keep; a new row drops the oldest
         reportable: whether a future analytics reporter may send this kind's counts
@@ -40,9 +43,15 @@ class NoticeKind:
     category: str
     link: str | None = None
     counts_repeats: bool = True
+    lasting: bool = False
     batch_repeats: bool = False
     keep_latest: int | None = None
     reportable: bool = True
+
+    @property
+    def acknowledgeable(self) -> bool:
+        """Whether a hidden notice can come back when it happens again."""
+        return self.counts_repeats or self.lasting
 
     def link_for(self, params: dict[str, Any]) -> str | None:
         """The link with params filled in, or None if a param is missing."""
@@ -89,6 +98,7 @@ _KINDS = (
         "system",
         link="/system#storage",
         counts_repeats=False,
+        lasting=True,
     ),
     # the disk is too small for the configured retention
     NoticeKind(
@@ -97,6 +107,7 @@ _KINDS = (
         "system",
         link="/system#storage",
         counts_repeats=False,
+        lasting=True,
     ),
     # other files keep filling the recordings disk
     NoticeKind(
@@ -105,6 +116,7 @@ _KINDS = (
         "system",
         link="/system#storage",
         counts_repeats=False,
+        lasting=True,
     ),
     # the disk with the database and the settings has no space left
     NoticeKind(
@@ -113,6 +125,7 @@ _KINDS = (
         "system",
         link="/system#storage",
         counts_repeats=False,
+        lasting=True,
     ),
     # recordings of one camera are not reaching the archive disk
     NoticeKind(
@@ -121,6 +134,7 @@ _KINDS = (
         "camera",
         link="/system#cameras",
         counts_repeats=False,
+        lasting=True,
     ),
     NoticeKind(
         "object_processing_behind",
@@ -143,6 +157,7 @@ _KINDS = (
         NoticeSeverity.error,
         "system",
         counts_repeats=False,
+        lasting=True,
         reportable=False,
     ),
     NoticeKind(
@@ -151,6 +166,7 @@ _KINDS = (
         "system",
         link="/system#storage",
         counts_repeats=False,
+        lasting=True,
         reportable=False,
     ),
     NoticeKind("action_log_changed", NoticeSeverity.error, "system", reportable=False),
@@ -161,6 +177,14 @@ _KINDS = (
         "action_log_checkpoint_missing",
         NoticeSeverity.warning,
         "system",
+        reportable=False,
+    ),
+    # settings in the file that the program does not follow
+    NoticeKind(
+        "settings_ignored",
+        NoticeSeverity.error,
+        "system",
+        counts_repeats=False,
         reportable=False,
     ),
     # one row per release, so muting it lasts until the next release
