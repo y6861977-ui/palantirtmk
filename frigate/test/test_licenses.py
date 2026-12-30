@@ -57,6 +57,17 @@ class TestLicenseFiles(unittest.TestCase):
                         component.get("archives") or component.get("source_incomplete")
                     )
 
+    def test_the_kit_variant_is_the_main_image(self):
+        dockerfile = (REPO / "docker/main/Dockerfile").read_text("utf-8")
+        variant = load_collector().KIT_VARIANT
+        self.assertIn(f"ENV FRIGATE_IMAGE_VARIANT={variant}\n", dockerfile)
+
+    def test_versions_inside_packages_are_checked(self):
+        for component in self.components:
+            if "in the Python packages" in component["where"]:
+                with self.subTest(component=component["id"]):
+                    self.assertTrue(component.get("python_packages"))
+
     def test_module_changes_come_only_from_the_shared_patch(self):
         script = (REPO / "docker/main/build_nginx.sh").read_text("utf-8")
         self.assertIn('< "${VOD_MODULE_PATCH}"', script)
@@ -101,6 +112,12 @@ class TestLicenseCollector(unittest.TestCase):
         (self.root / "texts/python").mkdir(parents=True)
         (self.root / "texts/Apache-2.0.txt").write_text("apache", "utf-8")
         (self.root / "components.json").write_text("[]", "utf-8")
+        self.set_variant("standard")
+
+    def set_variant(self, variant):
+        environment = patch.dict("os.environ", {"FRIGATE_IMAGE_VARIANT": variant})
+        environment.start()
+        self.addCleanup(environment.stop)
 
     def make_package(self, name, license_name, files):
         site = self.app / "site"
@@ -225,6 +242,115 @@ class TestLicenseCollector(unittest.TestCase):
             packages = self.collector.collect_debian(self.root)
         self.assertEqual(
             [item["source"] for item in packages], ["bash 5.2", "glibc 2.36-9"]
+        )
+
+    def make_unnamed(self, name, text):
+        package = self.make_package(name, "", [f"{name}-1.0.dist-info/LICENSE"])
+        info = self.app / "site" / f"{name}-1.0.dist-info"
+        (info / "LICENSE").write_text(text, "utf-8")
+        (info / "METADATA").write_text(f"Name: {name}\nVersion: 1.0\n", "utf-8")
+        return package
+
+    def test_known_packages_get_the_name_their_text_shows(self):
+        mit = "Permission is hereby granted, free\nof charge, to any person"
+        found = self.collect(
+            self.make_unnamed("peewee", mit),
+            self.make_unnamed("setuptools", mit),
+            self.make_unnamed(
+                "namex", "Licensed under the Apache License, Version 2.0 (the"
+            ),
+        )
+        self.assertEqual(
+            {name: item["license"] for name, item in found.items()},
+            {
+                "peewee-1.0": "MIT",
+                "setuptools-1.0": "MIT",
+                "namex-1.0": "Apache-2.0",
+            },
+        )
+        self.assertTrue(
+            self.collector.write_index(self.root).rstrip().endswith("nothing")
+        )
+
+    def test_known_package_with_another_text_is_still_reported(self):
+        found = self.collect(self.make_unnamed("peewee", "All rights reserved"))
+        self.assertEqual(found["peewee-1.0"]["license"], "")
+        self.assertIn(
+            "read its text: peewee-1.0", self.collector.write_index(self.root)
+        )
+
+    def test_broken_packages_are_reported_and_do_not_stop_the_build(self):
+        package = self.make_package("broken", "MIT", [])
+        info = self.app / "site/broken-1.0.dist-info"
+        (info / "METADATA").write_text("Version: 1.0\n", "utf-8")
+        empty = self.app / "site/empty-1.0.dist-info"
+        empty.mkdir()
+        found = self.collect(
+            package,
+            self.collector.importlib.metadata.Distribution.at(empty),
+            self.make_package("fine", "MIT", []),
+        )
+        self.assertIn("fine-1.0", found)
+        self.assertEqual(len(found), 3)
+
+        listing = "libc6\t2.36-9\tglibc\t2.36-9\nodd\t1.0\n"
+        with patch.object(
+            self.collector.subprocess,
+            "run",
+            return_value=SimpleNamespace(stdout=listing),
+        ):
+            self.collector.collect_debian(self.root)
+
+        report = self.collector.write_index(self.root)
+        self.assertIn("broken-1.0.dist-info", report)
+        self.assertIn("empty-1.0.dist-info", report)
+        self.assertIn("odd", report)
+
+    def test_changed_package_versions_are_reported(self):
+        entry = {
+            "name": "Library inside",
+            "version": "1",
+            "license": "MIT",
+            "source": "https://example.com",
+            "texts": ["MIT.txt"],
+        }
+        for version, reported in (("1.0", False), ("2.0", True)):
+            with self.subTest(version=version):
+                (self.root / "components.json").write_text(
+                    json.dumps(
+                        [{**entry, "python_packages": {f"wheel{version[0]}": version}}]
+                    ),
+                    "utf-8",
+                )
+                self.collect(self.make_package(f"wheel{version[0]}", "MIT", []))
+                self.assertEqual(
+                    "out of date: Library inside"
+                    in self.collector.write_index(self.root),
+                    reported,
+                )
+
+    def test_only_the_standard_image_gets_a_kit(self):
+        for variant in ("tensorrt-jp6", "rocm", ""):
+            with self.subTest(variant=variant):
+                self.set_variant(variant)
+                self.assertIn("not for sale", self.collector.write_index(self.root))
+                with self.assertRaisesRegex(SystemExit, "No kit for the image"):
+                    self.collector.export(self.root, io.BytesIO())
+
+    def test_debian_packages_without_a_text_use_ours(self):
+        (self.root / "components.json").write_text(
+            json.dumps([{"texts": ["maker.txt"], "debian_packages": ["ptmk-maker"]}]),
+            "utf-8",
+        )
+        listing = "ptmk-maker\t1\tptmk-maker\t1\nptmk-other\t1\tptmk-other\t1\n"
+        with patch.object(
+            self.collector.subprocess,
+            "run",
+            return_value=SimpleNamespace(stdout=listing),
+        ):
+            packages = self.collector.collect_debian(self.root)
+        self.assertEqual(
+            [item["texts"] for item in packages], [["../texts/maker.txt"], []]
         )
 
     def test_export_refuses_an_incomplete_image(self):

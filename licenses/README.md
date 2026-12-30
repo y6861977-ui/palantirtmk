@@ -32,6 +32,10 @@ docker run --rm --network none --entrypoint python3 IMAGE \
 python3 licenses/collect.py sources KIT/licenses/source
 ```
 
+Only the `standard` image gets a kit. The other variants contain parts that
+`components.json` does not list, for example the FFmpeg with GPL code that the Jetson
+image builds for itself, so `export` refuses them.
+
 The first command fills `KIT/licenses` and needs no network. The second downloads
 the source archives of the other GPL and LGPL parts, writes their checksums to
 `SOURCES.txt` and names in `MISSING.txt` what has to be added by hand.
@@ -39,4 +43,6 @@ the source archives of the other GPL and LGPL parts, writes their checksums to
 ## When you change a version
 
 Change `components.json` too. `frigate/test/test_licenses.py` fails if the build
-scripts and the list name different versions.
+scripts and the list name different versions. For libraries inside Python packages
+the image build compares `python_packages` with what is installed and writes a changed
+version to the last section of `INDEX.txt`.

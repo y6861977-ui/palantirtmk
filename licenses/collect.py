@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import importlib.metadata
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -33,6 +34,17 @@ STRONG_COPYLEFT = re.compile(
     r"(?<!L)(?<!Lesser )(\bA?GPL|GNU (Affero )?General Public)", re.IGNORECASE
 )
 
+# Packages that ship a license text but do not name the license. The name counts
+# only while the shipped text still contains the words next to it.
+LICENSE_BY_TEXT = {
+    "peewee": ("MIT", "Permission is hereby granted, free of charge"),
+    "namex": ("Apache-2.0", "Licensed under the Apache License, Version 2.0"),
+    "setuptools": ("MIT", "Permission is hereby granted, free of charge"),
+}
+# components.json describes only this image. The others contain more, for example
+# the FFmpeg with GPL parts that the Jetson image builds for itself.
+KIT_VARIANT = "standard"
+
 
 def declared_license(metadata: Any) -> str:
     """Return the license a Python package names in its metadata."""
@@ -53,6 +65,22 @@ def declared_license(metadata: Any) -> str:
     return lines[0][:80] if lines else ""
 
 
+def license_by_text(name: str, texts: list[Path]) -> str:
+    """Return the license of a known package that does not name it."""
+    license_name, words = LICENSE_BY_TEXT.get(name.lower(), ("", ""))
+    if not license_name:
+        return ""
+    found = any(
+        words in " ".join(text.read_text("utf-8", "replace").split()) for text in texts
+    )
+    return license_name if found else ""
+
+
+def image_variant() -> str:
+    """Return which image this is, as set by its Dockerfile."""
+    return os.environ.get("FRIGATE_IMAGE_VARIANT") or "unknown"
+
+
 def is_license_file(path: Any) -> bool:
     """Tell whether a file of a Python package is a license text."""
     if CODE_FILE.search(path.name):
@@ -71,22 +99,37 @@ def collect_python(root: Path) -> list[dict[str, Any]]:
     packages: dict[str, dict[str, Any]] = {}
 
     for package in importlib.metadata.distributions():
-        name = package.metadata["Name"]
-        folder = f"{name}-{package.version}"
-        if not name or folder in packages:
+        metadata: Any = package.metadata
+        name = metadata.get("Name") if metadata else None
+        version = metadata.get("Version") if metadata else None
+        if not name or not version:
+            # report it in the index instead of failing the whole image build
+            broken = f"unreadable package {getattr(package, '_path', '')}".strip()
+            packages[broken] = {"id": broken, "license": "", "texts": []}
             continue
 
-        license_name = declared_license(package.metadata)
+        folder = f"{name}-{version}"
+        if folder in packages:
+            continue
+
+        license_name = declared_license(metadata)
         sources: list[tuple[Path, str]] = []
         for file in package.files or []:
             location = Path(str(package.locate_file(file)))
             if is_license_file(file) and location.is_file():
                 sources.append((location, "_".join(file.parts[-3:])))
 
+        if not license_name:
+            license_name = license_by_text(name, [source for source, _ in sources])
+
         if not sources:
             spare = root / "texts" / "python" / f"{name}.txt"
             if spare.is_file():
                 sources.append((spare, "LICENSE.txt"))
+            elif (DOC_DIR / f"python3-{name.lower()}" / "copyright").is_file():
+                # installed by Debian, which keeps the text with its package
+                debian_text = DOC_DIR / f"python3-{name.lower()}" / "copyright"
+                sources.append((debian_text, "LICENSE.txt"))
             elif license_name.startswith("Apache"):
                 sources.append((root / "texts" / "Apache-2.0.txt", "LICENSE.txt"))
 
@@ -119,9 +162,23 @@ def collect_debian(root: Path) -> list[dict[str, Any]]:
         text=True,
     ).stdout
 
+    # packages of the makers often carry no text, ours comes from components.json
+    spare = {
+        package: [f"../texts/{text}" for text in item["texts"]]
+        for item in read_json(root / "components.json")
+        for package in item.get("debian_packages", [])
+    }
+
     packages = []
     for line in sorted(set(listing.splitlines())):
-        name, version, source, source_version = line.split("\t")
+        fields = line.split("\t")
+        if len(fields) != 4 or not all(fields):
+            packages.append(
+                {"id": f"unreadable package {line!r}", "source": "", "texts": []}
+            )
+            continue
+
+        name, version, source, source_version = fields
         packages.append(
             {
                 "id": f"{name} {version}",
@@ -129,7 +186,7 @@ def collect_debian(root: Path) -> list[dict[str, Any]]:
                 "source_url": f"https://snapshot.debian.org/package/{source}/{source_version}/",
                 "texts": [str(DOC_DIR / name / "copyright")]
                 if (DOC_DIR / name / "copyright").is_file()
-                else [],
+                else spare.get(name, []),
             }
         )
 
@@ -147,6 +204,20 @@ def write_json(path: Path, value: Any) -> None:
 def read_json(path: Path) -> list[dict[str, Any]]:
     """Read a list written by this script, or an empty list if there is none."""
     return json.loads(path.read_text("utf-8")) if path.is_file() else []
+
+
+def changed_versions(
+    components: list[dict[str, Any]], python: list[dict[str, Any]]
+) -> list[str]:
+    """Name the entries whose Python package is not the one they describe."""
+    installed = dict(item["id"].rsplit("-", 1) for item in python if "-" in item["id"])
+    return [
+        f"{item['name']}: {package} {version} expected, "
+        f"{installed.get(package) or 'not installed'}"
+        for item in components
+        for package, version in item.get("python_packages", {}).items()
+        if installed.get(package) != version
+    ]
 
 
 def write_index(root: Path) -> str:
@@ -183,13 +254,18 @@ def write_index(root: Path) -> str:
         if not item["license"] or "SEE LICENSE" in item["license"].upper()
     ]
     incomplete = [item["name"] for item in components if item.get("source_incomplete")]
+    changed = changed_versions(components, python)
+    variant = image_variant()
 
     lines += ["", "To check before a sale", ""]
     lines += [f"no license text: {name}" for name in missing]
     lines += [f"license not named, read its text: {name}" for name in unclear]
     lines += [f"source to hand over is not complete: {name}" for name in incomplete]
     lines += [f"GPL or AGPL inside our own program: {name}" for name in strong]
-    if not missing + strong + unclear + incomplete:
+    lines += [f"components.json is out of date: {text}" for text in changed]
+    if variant != KIT_VARIANT:
+        lines.append(f"not for sale, parts of this image are not listed: {variant}")
+    elif not missing + strong + unclear + incomplete + changed:
         lines.append("nothing")
 
     text = "\n".join(lines) + "\n"
@@ -199,6 +275,12 @@ def write_index(root: Path) -> str:
 
 def export(root: Path, stream: BinaryIO) -> None:
     """Write the folder for the installation kit as a tar archive."""
+    if image_variant() != KIT_VARIANT:
+        raise SystemExit(
+            f"No kit for the image variant '{image_variant()}': components.json "
+            "lists only the parts of the standard image"
+        )
+
     with tarfile.open(fileobj=stream, mode="w|", dereference=True) as archive:
         archive.add(root, "licenses")
         for path, name in (
@@ -211,6 +293,9 @@ def export(root: Path, stream: BinaryIO) -> None:
             archive.add(path, name)
         for item in read_json(root / "debian" / "index.json"):
             for text in item["texts"]:
+                # our own texts are already in licenses/texts
+                if text.startswith("../"):
+                    continue
                 archive.add(text, f"licenses/debian/{Path(text).parent.name}.txt")
 
 

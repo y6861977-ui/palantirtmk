@@ -221,6 +221,9 @@
     "name": "GEOS inside the shapely package",
     "version": "3.14.1",
     "license": "LGPL-2.1-or-later",
+    "python_packages": {
+      "shapely": "2.2.0"
+    },
     "where": "shapely.libs in the Python packages",
     "source": "https://libgeos.org",
     "texts": [
@@ -230,13 +233,16 @@
     "archives": [
       "https://download.osgeo.org/geos/geos-3.14.1.tar.bz2"
     ],
-    "note": "Version seen in the package on 2026-12-30, check it after a new build."
+    "note": "Version seen in the package on 2026-12-30."
   },
   {
     "id": "soxr",
     "name": "libsoxr inside the soxr package",
     "version": "0.1.3-28-g88eeb1a, soxr 1.2.0",
     "license": "LGPL-2.1-or-later",
+    "python_packages": {
+      "soxr": "1.2.0"
+    },
     "where": "soxr in the Python packages",
     "source": "https://github.com/dofuuz/python-soxr",
     "texts": [
@@ -251,6 +257,10 @@
     "name": "FFmpeg and Qt inside the OpenCV packages",
     "version": "libavcodec 59.37.100, Qt 5.15.16",
     "license": "LGPL-2.1-or-later, LGPL-3.0-only (Qt)",
+    "python_packages": {
+      "opencv-python-headless": "4.11.0.86",
+      "opencv-contrib-python": "4.11.0.86"
+    },
     "where": "opencv_*.libs in the Python packages",
     "source": "https://github.com/opencv/opencv-python",
     "texts": [
@@ -267,6 +277,9 @@
     "name": "FFmpeg, x264 and x265 inside the av package",
     "version": "libavcodec 62.28.103, av 18.1.1",
     "license": "GPL-3.0-or-later",
+    "python_packages": {
+      "av": "18.1.1"
+    },
     "where": "av.libs in the Python packages",
     "source": "https://github.com/PyAV-Org/pyav-ffmpeg",
     "texts": [
@@ -452,6 +465,12 @@
     "name": "Intel graphics compiler",
     "version": "2.32.7 and 1.0.17537.24",
     "license": "MIT, with LLVM under Apache-2.0",
+    "debian_packages": [
+      "intel-igc-core",
+      "intel-igc-core-2",
+      "intel-igc-opencl",
+      "intel-igc-opencl-2"
+    ],
     "where": "/usr/local/lib",
     "source": "https://github.com/intel/intel-graphics-compiler",
     "texts": [
@@ -474,6 +493,9 @@
     "name": "oneAPI Level Zero",
     "version": "1.28.2",
     "license": "MIT",
+    "debian_packages": [
+      "level-zero"
+    ],
     "where": "/usr/lib/x86_64-linux-gnu",
     "source": "https://github.com/oneapi-src/level-zero/tree/v1.28.2",
     "texts": [
@@ -492,6 +514,10 @@
     "name": "Intel NPU driver",
     "version": "1.19.0",
     "license": "MIT",
+    "debian_packages": [
+      "intel-driver-compiler-npu",
+      "intel-level-zero-npu"
+    ],
     "where": "/usr/lib/x86_64-linux-gnu",
     "source": "https://github.com/intel/linux-npu-driver/tree/v1.19.0",
     "texts": [
@@ -510,6 +536,9 @@
     "name": "Intel NPU firmware",
     "version": "1.19.0",
     "license": "Intel firmware license, unchanged copies only",
+    "debian_packages": [
+      "intel-fw-npu"
+    ],
     "where": "/lib/firmware",
     "source": "https://github.com/intel/linux-npu-driver/tree/v1.19.0/firmware",
     "texts": [
