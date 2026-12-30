@@ -628,7 +628,11 @@ class TestStorageNotices(unittest.TestCase):
         self.config = FrigateConfig(
             **{
                 "mqtt": {"host": "mqtt"},
-                "record": {"continuous": {"days": 7}},
+                "record": {
+                    "continuous": {"days": 7},
+                    "alerts": {"retain": {"days": 7}},
+                    "detections": {"retain": {"days": 7}},
+                },
                 "cameras": {
                     "front_door": {
                         "ffmpeg": {
@@ -1013,6 +1017,8 @@ class TestStorageMaintainerDiskFailures(unittest.TestCase):
                             "enabled": True,
                             "continuous": {"days": 0},
                             "motion": {"days": 5},
+                            "alerts": {"retain": {"days": 2}},
+                            "detections": {"retain": {"days": 2}},
                         },
                     },
                     "events_only": {

@@ -61,7 +61,11 @@ class StorageMaintainer(threading.Thread):
         """Return the stream types the camera is currently recording."""
         camera_config = self.config.cameras.get(camera)
 
-        if camera_config is None or not camera_config.record.enabled:
+        if (
+            camera_config is None
+            or not camera_config.enabled
+            or not camera_config.record.enabled
+        ):
             return ()
 
         if camera_config.record.sub.enabled:
@@ -251,13 +255,31 @@ class StorageMaintainer(threading.Thread):
         return free_mb < float(hourly_bandwidth)
 
     def configured_retention_days(self) -> float:
-        """The longest continuous-retention setting among recording cameras."""
+        """The longest retention any recording camera asks of the disk.
+
+        Continuous and motion retention keep every matching segment; alerts
+        and detections keep the segments of their events. The disk must hold
+        whichever of them runs longest, or video is deleted before its time.
+        """
         days = [
-            camera.record.continuous.days
+            max(
+                camera.record.continuous.days,
+                camera.record.motion.days,
+                camera.record.alerts.retain.days,
+                camera.record.detections.retain.days,
+            )
             for camera in self.config.cameras.values()
             if camera.record.enabled
         ]
-        return max(days, default=self.config.record.continuous.days)
+        return max(
+            days,
+            default=max(
+                self.config.record.continuous.days,
+                self.config.record.motion.days,
+                self.config.record.alerts.retain.days,
+                self.config.record.detections.retain.days,
+            ),
+        )
 
     def _update_storage_notices(self, free_mb: float, hourly_bandwidth: float) -> None:
         """Raise or resolve the disk space and retention fit warnings.
@@ -307,59 +329,38 @@ class StorageMaintainer(threading.Thread):
         deleted_segments_size = 0
         hourly_bandwidth = self.expected_hourly_bandwidth()
 
-        deleted_recordings = []
-
-        # the rows are consumed in keyset pages: leaving the loop early must
-        # not leave a query open, or the next cleanup keeps seeing that
-        # snapshot and deletes nothing new while the disk fills up
-        last_start = None
-        last_id = None
-        while deleted_segments_size <= hourly_bandwidth:
-            query = (
-                Recordings.select(
-                    Recordings.id,
-                    Recordings.camera,
-                    Recordings.start_time,
-                    Recordings.end_time,
-                    Recordings.segment_size,
-                    Recordings.path,
-                )
-                .order_by(Recordings.start_time, Recordings.id)
-                .limit(1000)
+        recordings = (
+            Recordings.select(
+                Recordings.id,
+                Recordings.camera,
+                Recordings.start_time,
+                Recordings.end_time,
+                Recordings.segment_size,
+                Recordings.path,
             )
-            if last_start is not None:
-                query = query.where(
-                    (Recordings.start_time > last_start)
-                    | (
-                        (Recordings.start_time == last_start)
-                        & (Recordings.id > last_id)
-                    )
-                )
-            recordings = list(query.namedtuples())
-            if not recordings:
+            .order_by(Recordings.start_time.asc())
+            .namedtuples()
+            .iterator()
+        )
+
+        deleted_recordings = []
+        for recording in recordings:
+            # check if 1 hour of storage has been reclaimed
+            if deleted_segments_size > hourly_bandwidth:
                 break
 
-            for recording in recordings:
-                # check if 1 hour of storage has been reclaimed
-                if deleted_segments_size > hourly_bandwidth:
-                    break
-
-                last_start, last_id = recording.start_time, recording.id
-                try:
-                    clear_and_unlink(Path(recording.path), missing_ok=False)
-                    deleted_recordings.append(recording)
-                    deleted_segments_size += recording.segment_size
-                except FileNotFoundError:
-                    # this file was not found so we must assume no space was cleaned up
-                    pass
-                except OSError as e:
-                    # a read-only or failing disk must not kill the maintainer
-                    # thread; without it nothing would ever be cleaned up again
-                    logger.error(f"Unable to delete recording {recording.path}: {e}")
-                    break
-            else:
-                continue
-            break
+            try:
+                clear_and_unlink(Path(recording.path), missing_ok=False)
+                deleted_recordings.append(recording)
+                deleted_segments_size += recording.segment_size
+            except FileNotFoundError:
+                # this file was not found so we must assume no space was cleaned up
+                pass
+            except OSError as e:
+                # a read-only or failing disk must not kill the maintainer
+                # thread; without it nothing would ever be cleaned up again
+                logger.error(f"Unable to delete recording {recording.path}: {e}")
+                break
 
         if deleted_segments_size < hourly_bandwidth:
             logger.error(
@@ -417,7 +418,9 @@ class StorageMaintainer(threading.Thread):
                         f"Updated has_clip to False for {len(events_to_update)} events"
                     )
                 except DATABASE_ERRORS as e:
-                    logger.error(f"Unable to update events of deleted recordings: {e}")
+                    logger.error(
+                        f"Unable to update events of deleted recordings: {e}"
+                    )
 
         deleted_recordings_list = [r.id for r in deleted_recordings]
         try:
@@ -429,7 +432,9 @@ class StorageMaintainer(threading.Thread):
             # the files are gone; a database that refuses the delete must not
             # kill the maintainer thread. the rows are revisited next cycle:
             # their files are already missing, so they cost one pass each
-            logger.error(f"Unable to remove deleted recordings from the database: {e}")
+            logger.error(
+                f"Unable to remove deleted recordings from the database: {e}"
+            )
 
     def run(self) -> None:
         """Check every 5 minutes if storage needs to be cleaned up."""
