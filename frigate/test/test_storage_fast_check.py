@@ -8,6 +8,8 @@ from unittest.mock import MagicMock, patch
 from frigate.config import FrigateConfig
 from frigate.const import RECORD_DIR, STREAM_TYPE_MAIN
 from frigate.storage import (
+    EARLY_CLEANUP_LIMIT,
+    EARLY_CLEANUP_WINDOW,
     MAINTENANCE_INTERVAL,
     SPACE_CHECK_INTERVAL,
     StorageMaintainer,
@@ -93,6 +95,10 @@ class TestStorageFastCheck(unittest.TestCase):
             self.free += self.freed
 
         storage.reduce_storage_consumption = MagicMock(side_effect=cleanup)
+
+        recordings = patch("frigate.storage.Recordings.select").start()
+        recordings.return_value.scalar.return_value = 100 * 1024
+        self.recordings_query = recordings
 
         with patch("frigate.storage.time.monotonic", clock.monotonic):
             storage.run()
@@ -185,6 +191,64 @@ class TestStorageFastCheck(unittest.TestCase):
 
         self._run(100, plug_in)
         self.assertEqual(self.cleanups, [50])
+
+    def _fill_always(self, now: float) -> None:
+        self.free = 0
+
+    def test_brake_leaves_only_regular_runs(self) -> None:
+        self.free = 0
+
+        with self.assertLogs("frigate.storage", "ERROR") as logs:
+            self._run(1000, self._fill_always)
+
+        self.assertEqual(self.cleanups, [0, 10, 20, 30, 330, 630, 930])
+        self.assertEqual(len(logs.output), 1, logs.output)
+        self.assertIn("Something other than recordings", logs.output[0])
+        self.assertIn("only 100.0 GB are recordings", logs.output[0])
+        self.recordings_query.assert_called_once()
+
+    def test_brake_is_released_after_an_hour(self) -> None:
+        self.free = 0
+        last_early = (EARLY_CLEANUP_LIMIT - 1) * SPACE_CHECK_INTERVAL
+        release = last_early + EARLY_CLEANUP_WINDOW
+
+        with self.assertLogs("frigate.storage", "ERROR") as logs:
+            self._run(release + 100, self._fill_always)
+
+        paused = [t for t in self.cleanups if last_early < t < release]
+        gaps = {b - a for a, b in zip(paused, paused[1:])}
+        self.assertEqual(gaps, {MAINTENANCE_INTERVAL})
+        self.assertEqual(
+            [t for t in self.cleanups if t >= release],
+            [release + i * SPACE_CHECK_INTERVAL for i in range(EARLY_CLEANUP_LIMIT)],
+        )
+        # reported once for each time the brake is reached
+        self.assertEqual(len(logs.output), 2, logs.output)
+
+    def test_permanent_writer_costs_at_most_fifteen_cleanups_an_hour(self) -> None:
+        self.free = 0
+        self._run(24 * 3600, self._fill_always)
+
+        for start in self.cleanups:
+            in_an_hour = [t for t in self.cleanups if start <= t < start + 3600]
+            self.assertLessEqual(len(in_an_hour), 15)
+
+    def test_early_cleanups_spread_over_hours_do_not_reach_the_brake(self) -> None:
+        fills = [1000 * i for i in range(1, 11)]
+
+        def fill(now: float) -> None:
+            if now in fills:
+                self.free = 0
+
+        with self.assertNoLogs("frigate.storage", "ERROR"):
+            self._run(11000, fill)
+
+        self.assertEqual(self.cleanups, fills)
+
+    def test_stops_while_the_brake_is_on(self) -> None:
+        storage = self._run(100, self._fill_always)
+        self.assertTrue(storage.early_cleanups_paused)
+        storage.config_subscriber.stop.assert_called_once()
 
     def test_nothing_is_cleaned_while_no_camera_records(self) -> None:
         self.config.cameras["front_door"].record.enabled = False

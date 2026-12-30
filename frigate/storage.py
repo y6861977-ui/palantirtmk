@@ -37,6 +37,11 @@ BANDWIDTH_SAMPLE_TARGET = 50
 MAINTENANCE_INTERVAL = 300  # seconds between regular maintenance runs
 SPACE_CHECK_INTERVAL = 10  # seconds between checks for a nearly full disk
 
+# Regular runs keep an hour free, so an early cleanup means that something other
+# than recording fills the disk. Without a limit it could use up the archive
+EARLY_CLEANUP_LIMIT = 4
+EARLY_CLEANUP_WINDOW = 3600  # seconds
+
 
 class StorageMaintainer(threading.Thread):
     """Maintain frigates recording storage."""
@@ -49,6 +54,10 @@ class StorageMaintainer(threading.Thread):
 
         # read by stats; true while maintenance has to delete retained recordings
         self.retention_unmet = False
+
+        # when the latest early cleanups ran, and whether they hit the limit
+        self.early_cleanups: list[float] = []
+        self.early_cleanups_paused = False
         self.config_subscriber = CameraConfigUpdateSubscriber(
             self.config,
             self.config.cameras,
@@ -375,11 +384,14 @@ class StorageMaintainer(threading.Thread):
             if not nearly_full:
                 cleanup_fell_short = False
 
-            run_early = nearly_full and not cleanup_fell_short
+            run_early = (
+                nearly_full and not cleanup_fell_short and self._early_cleanup_allowed()
+            )
 
             if run_early or time.monotonic() >= next_run:
                 if run_early:
                     logger.warning("Less than 5 minutes of recording space left")
+                    self.early_cleanups.append(time.monotonic())
 
                 self._maintain_once()
                 next_run = time.monotonic() + MAINTENANCE_INTERVAL
@@ -398,6 +410,52 @@ class StorageMaintainer(threading.Thread):
 
         self.config_subscriber.stop()
         logger.info("Exiting storage maintainer...")
+
+    def _early_cleanup_allowed(self) -> bool:
+        """Return if another early cleanup may run, and report the first refusal.
+
+        Once the limit is reached, only the regular runs clean up until the
+        whole window has passed without an early cleanup.
+        """
+        window_start = time.monotonic() - EARLY_CLEANUP_WINDOW
+
+        if self.early_cleanups_paused:
+            if self.early_cleanups[-1] > window_start:
+                return False
+
+            self.early_cleanups_paused = False
+
+        self.early_cleanups = [t for t in self.early_cleanups if t > window_start]
+
+        if len(self.early_cleanups) < EARLY_CLEANUP_LIMIT:
+            return True
+
+        self.early_cleanups_paused = True
+        self._report_disk_filled_by_others()
+        return False
+
+    def _report_disk_filled_by_others(self) -> None:
+        """Tell the admin that something other than recordings fills the disk."""
+        # answered from the index on camera and segment_size
+        recordings_mb = Recordings.select(fn.SUM(Recordings.segment_size)).scalar() or 0
+
+        try:
+            used_mb = shutil.disk_usage(RECORD_DIR).used / pow(2, 20)
+        except OSError:
+            used_mb = 0
+
+        params = {
+            "recordings_gb": round(recordings_mb / 1024, 1),
+            "used_gb": round(used_mb / 1024, 1),
+        }
+        logger.error(
+            "Something other than recordings is filling the recordings disk: "
+            "%(used_gb)s GB are used, but only %(recordings_gb)s GB are recordings. "
+            "To protect older video, space is now freed only every 5 minutes for "
+            "about an hour, and recording can have gaps. Remove the other files or "
+            "stop the program that writes them",
+            params,
+        )
 
     def _is_nearly_full(self) -> bool:
         """Return if less than 5 minutes of recording space is left.
