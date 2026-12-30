@@ -1,3 +1,4 @@
+import { brandTranslations, PRODUCT_NAME } from "@/branding";
 import i18n, { t } from "i18next";
 import { initReactI18next } from "react-i18next";
 import HttpBackend from "i18next-http-backend";
@@ -35,6 +36,7 @@ i18n
     fallbackLng: { tk: ["ru", "en"], default: ["en"] },
 
     backend: {
+      parse: (data: string) => brandTranslations(JSON.parse(data)),
       loadPath: `${baseUrl}locales/{{lng}}/{{ns}}.json?v=${import.meta.env.VITE_GIT_COMMIT_HASH || "unknown"}`,
     },
 
@@ -88,6 +90,7 @@ i18n
       ],
     },
     interpolation: {
+      defaultVariables: { productName: PRODUCT_NAME },
       escapeValue: false, // react already safes from xss
     },
     keySeparator: ".",

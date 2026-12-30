@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import Heading from "@/components/ui/heading";
 import { FrigateConfig, SearchModelSize } from "@/types/frigateConfig";
 import useSWR from "swr";
@@ -10,7 +11,6 @@ import { Switch } from "@/components/ui/switch";
 import { Toaster } from "@/components/ui/sonner";
 import { toast } from "sonner";
 import { Separator } from "@/components/ui/separator";
-import { Link } from "react-router-dom";
 import { LuExternalLink } from "react-icons/lu";
 import { StatusBarMessagesContext } from "@/context/statusbar-context";
 import {
@@ -257,15 +257,15 @@ export default function EnrichmentsSettingsView({
             <p>{t("enrichments.semanticSearch.desc")}</p>
 
             <div className="flex items-center text-primary">
-              <Link
-                to={getLocaleDocUrl("configuration/semantic_search")}
+              <ExternalLink
+                href={getLocaleDocUrl("configuration/semantic_search")}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline"
               >
                 {t("readTheDocumentation", { ns: "common" })}
                 <LuExternalLink className="ml-2 inline-flex size-3" />
-              </Link>
+              </ExternalLink>
             </div>
           </div>
         </div>
@@ -401,15 +401,15 @@ export default function EnrichmentsSettingsView({
               <p>{t("enrichments.faceRecognition.desc")}</p>
 
               <div className="flex items-center text-primary">
-                <Link
-                  to={getLocaleDocUrl("configuration/face_recognition")}
+                <ExternalLink
+                  href={getLocaleDocUrl("configuration/face_recognition")}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline"
                 >
                   {t("readTheDocumentation", { ns: "common" })}
                   <LuExternalLink className="ml-2 inline-flex size-3" />
-                </Link>
+                </ExternalLink>
               </div>
             </div>
           </div>
@@ -500,8 +500,8 @@ export default function EnrichmentsSettingsView({
               <p>{t("enrichments.licensePlateRecognition.desc")}</p>
 
               <div className="flex items-center text-primary">
-                <Link
-                  to={getLocaleDocUrl(
+                <ExternalLink
+                  href={getLocaleDocUrl(
                     "configuration/license_plate_recognition",
                   )}
                   target="_blank"
@@ -510,7 +510,7 @@ export default function EnrichmentsSettingsView({
                 >
                   {t("readTheDocumentation", { ns: "common" })}
                   <LuExternalLink className="ml-2 inline-flex size-3" />
-                </Link>
+                </ExternalLink>
               </div>
             </div>
           </div>
@@ -546,15 +546,15 @@ export default function EnrichmentsSettingsView({
               <p>{t("enrichments.birdClassification.desc")}</p>
 
               <div className="flex items-center text-primary">
-                <Link
-                  to={getLocaleDocUrl("configuration/bird_classification")}
+                <ExternalLink
+                  href={getLocaleDocUrl("configuration/bird_classification")}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline"
                 >
                   {t("readTheDocumentation", { ns: "common" })}
                   <LuExternalLink className="ml-2 inline-flex size-3" />
-                </Link>
+                </ExternalLink>
               </div>
             </div>
           </div>

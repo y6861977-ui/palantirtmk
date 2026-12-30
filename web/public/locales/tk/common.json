@@ -217,7 +217,7 @@
       "hr": "Hrvatski (horwat dili)",
       "bs": "Bosanski (bosniýa dili)",
       "sr": "Српски (serb dili)",
-      "srLatn": "Srpski (serb dili, latyn elipbiýi)",
+      "srLatn": "Serbçe (latyn)",
       "sl": "Slovenščina (slowen dili)",
       "lt": "Lietuvių (litwa dili)",
       "bg": "Български (bolgar dili)",
@@ -306,7 +306,7 @@
     "title": "Rol",
     "admin": "Administrator",
     "viewer": "Gözegçi",
-    "desc": "Administratorlar Frigate-iň ähli mümkinçiliklerini ulanyp bilýär. Gözegçiler diňe kameralary, wakalary we öňki ýazgylary görüp bilýär."
+    "desc": "Kameralar, arhiw, gözleg we wideo ýüklemek elýeterli. Ulgam we ulanyjy sazlamalary diňe administrator üçin."
   },
   "pagination": {
     "label": "sahypalar",
@@ -376,6 +376,18 @@
     }
   },
   "product": {
-    "name": "Wideogözegçilik"
+    "name": "{{productName}}",
+    "about": "Programma barada",
+    "basedOn": "{{upstream}} esasynda",
+    "license": "MIT ygtyýarnamasy",
+    "modelService": "Model hyzmaty"
+  },
+  "apiErrors": {
+    "actionLogUnavailable": "Hereketler žurnaly elýeterli däl. Hereket ýatyryldy.",
+    "passwordEmpty": "Paroly giriziň.",
+    "passwordWeak": "Bu paroly çaklamak aňsat. Has ygtybarly parol saýlaň.",
+    "passwordProduct": "Parolda programmanyň ady bolmaly däl.",
+    "passwordUsername": "Parolda ulanyjynyň ady bolmaly däl.",
+    "passwordLength": "Iň azyndan {{length}} nyşan ulanyň."
   }
 }

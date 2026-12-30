@@ -1,9 +1,7 @@
 import {
   LuActivity,
-  LuGithub,
   LuLanguages,
   LuLayers,
-  LuLifeBuoy,
   LuList,
   LuMenu,
   LuLogOut,
@@ -78,7 +76,6 @@ import { Badge } from "@/components/ui/badge";
 import { useTranslation } from "react-i18next";
 import { supportedLanguageKeys } from "@/lib/const";
 
-import { useDocDomain } from "@/hooks/use-doc-domain";
 import { MdCategory } from "react-icons/md";
 
 type GeneralSettingsProps = {
@@ -87,7 +84,6 @@ type GeneralSettingsProps = {
 
 export default function GeneralSettings({ className }: GeneralSettingsProps) {
   const { t } = useTranslation(["common", "views/settings"]);
-  const { getLocaleDocUrl } = useDocDomain();
   const { data: profile } = useSWR("profile");
   const { data: config } = useSWR<FrigateConfig>("config");
   const { data: profilesData, mutate: updateProfiles } =
@@ -742,35 +738,11 @@ export default function GeneralSettings({ className }: GeneralSettingsProps) {
                 </SubItemContent>
               </Portal>
             </SubItem>
-            <DropdownMenuLabel className={isDesktop ? "mt-3" : "mt-1"}>
-              {t("menu.help")}
-            </DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            <a href={getLocaleDocUrl("/")} target="_blank">
-              <MenuItem
-                className={
-                  isDesktop ? "cursor-pointer" : "flex items-center p-2 text-sm"
-                }
-                aria-label={t("menu.documentation.label")}
-              >
-                <LuLifeBuoy className="mr-2 size-4" />
-                <span>{t("menu.documentation.title")}</span>
-              </MenuItem>
-            </a>
-            <a
-              href="https://github.com/blakeblackshear/frigate"
-              target="_blank"
-            >
-              <MenuItem
-                className={
-                  isDesktop ? "cursor-pointer" : "flex items-center p-2 text-sm"
-                }
-                aria-label="Frigate Github"
-              >
-                <LuGithub className="mr-2 size-4" />
-                <span>GitHub</span>
-              </MenuItem>
-            </a>
+            {isAdmin && (
+              <Link to="/about">
+                <MenuItem>{t("product.about")}</MenuItem>
+              </Link>
+            )}
             {isAdmin && (
               <>
                 <DropdownMenuSeparator

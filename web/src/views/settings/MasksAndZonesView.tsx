@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import { CameraConfig, FrigateConfig } from "@/types/frigateConfig";
 import useSWR from "swr";
 import ActivityIndicator from "@/components/indicators/activity-indicator";
@@ -26,7 +27,6 @@ import ZoneEditPane from "@/components/settings/ZoneEditPane";
 import MotionMaskEditPane from "@/components/settings/MotionMaskEditPane";
 import ObjectMaskEditPane from "@/components/settings/ObjectMaskEditPane";
 import PolygonItem from "@/components/settings/PolygonItem";
-import { Link } from "react-router-dom";
 import { isDesktop } from "react-device-detect";
 
 import { useSearchEffect } from "@/hooks/use-overlay-state";
@@ -799,15 +799,15 @@ export default function MasksAndZonesView({
                             <div className="my-2 flex flex-col gap-2 text-sm text-primary-variant">
                               <p>{t("masksAndZones.zones.desc.title")}</p>
                               <div className="flex items-center text-primary">
-                                <Link
-                                  to={getLocaleDocUrl("configuration/zones")}
+                                <ExternalLink
+                                  href={getLocaleDocUrl("configuration/zones")}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="inline"
                                 >
                                   {t("readTheDocumentation", { ns: "common" })}
                                   <LuExternalLink className="ml-2 inline-flex size-3" />
-                                </Link>
+                                </ExternalLink>
                               </div>
                             </div>
                           </HoverCardContent>
@@ -877,8 +877,8 @@ export default function MasksAndZonesView({
                             <div className="my-2 flex flex-col gap-2 text-sm text-primary-variant">
                               <p>{t("masksAndZones.motionMasks.desc.title")}</p>
                               <div className="flex items-center text-primary">
-                                <Link
-                                  to={getLocaleDocUrl(
+                                <ExternalLink
+                                  href={getLocaleDocUrl(
                                     "configuration/masks#motion-masks",
                                   )}
                                   target="_blank"
@@ -887,7 +887,7 @@ export default function MasksAndZonesView({
                                 >
                                   {t("readTheDocumentation", { ns: "common" })}
                                   <LuExternalLink className="ml-2 inline-flex size-3" />
-                                </Link>
+                                </ExternalLink>
                               </div>
                             </div>
                           </HoverCardContent>
@@ -959,8 +959,8 @@ export default function MasksAndZonesView({
                             <div className="my-2 flex flex-col gap-2 text-sm text-primary-variant">
                               <p>{t("masksAndZones.objectMasks.desc.title")}</p>
                               <div className="flex items-center text-primary">
-                                <Link
-                                  to={getLocaleDocUrl(
+                                <ExternalLink
+                                  href={getLocaleDocUrl(
                                     "configuration/masks#object-filter-masks",
                                   )}
                                   target="_blank"
@@ -969,7 +969,7 @@ export default function MasksAndZonesView({
                                 >
                                   {t("readTheDocumentation", { ns: "common" })}
                                   <LuExternalLink className="ml-2 inline-flex size-3" />
-                                </Link>
+                                </ExternalLink>
                               </div>
                             </div>
                           </HoverCardContent>

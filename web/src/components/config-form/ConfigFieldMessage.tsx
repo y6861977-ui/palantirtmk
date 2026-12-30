@@ -1,5 +1,5 @@
+import ExternalLink from "@/components/ExternalLink";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   LuInfo,
@@ -58,15 +58,15 @@ export function ConfigFieldMessage({
         <div className="flex flex-col gap-1">
           <span>{t(messageKey, values ?? {})}</span>
           {docLink && (
-            <Link
-              to={getLocaleDocUrl(docLink)}
+            <ExternalLink
+              href={getLocaleDocUrl(docLink)}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center underline"
             >
               {t("readTheDocumentation", { ns: "common" })}
               <LuExternalLink className="ml-2 inline-flex size-3" />
-            </Link>
+            </ExternalLink>
           )}
         </div>
       </AlertDescription>

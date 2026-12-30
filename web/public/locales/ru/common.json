@@ -55,31 +55,31 @@
     "second_other": "{{time}} секунды",
     "formattedTimestamp2": {
       "24hour": "d MMM HH:mm:ss",
-      "12hour": "dd/MM h:mm:ssa"
+      "12hour": "d MMM HH:mm:ss"
     },
     "formattedTimestamp": {
-      "12hour": "d MMM, h:mm:ss aaa",
+      "12hour": "d MMM, HH:mm:ss",
       "24hour": "d MMM, HH:mm:ss"
     },
     "formattedTimestampHourMinuteSecond": {
-      "12hour": "h:mm:ss aaa",
+      "12hour": "HH:mm:ss",
       "24hour": "HH:mm:ss"
     },
     "formattedTimestampFilename": {
       "24hour": "dd-MM-yy-HH-mm-ss",
-      "12hour": "dd-MM-yy-h-mm-ss-a"
+      "12hour": "dd-MM-yy-HH-mm-ss"
     },
     "formattedTimestampMonthDayHourMinute": {
-      "12hour": "d MMM, h:mm aaa",
+      "12hour": "d MMM, HH:mm",
       "24hour": "d MMM, HH:mm"
     },
     "formattedTimestampMonthDayYearHourMinute": {
-      "12hour": "d MMM yyyy, h:mm aaa",
+      "12hour": "d MMM yyyy, HH:mm",
       "24hour": "d MMM yyyy, HH:mm"
     },
     "formattedTimestampMonthDay": "d MMM",
     "formattedTimestampHourMinute": {
-      "12hour": "h:mm aaa",
+      "12hour": "HH:mm",
       "24hour": "HH:mm"
     },
     "formattedTimestampMonthDayYear": {
@@ -119,7 +119,7 @@
     "close": "Закрыть",
     "copy": "Скопировать",
     "back": "Назад",
-    "history": "История",
+    "history": "Архив",
     "off": "Выкл",
     "exitFullscreen": "Выйти из полноэкранного режима",
     "unsuspended": "Возобновить",
@@ -229,7 +229,8 @@
       "zhHant": "繁體中文 (Традиционный Китайский)",
       "hr": "Hrvatski (Хорватский)",
       "bs": "Bosanski (Боснийский)",
-      "be": "Белорусский"
+      "be": "Белорусский",
+      "srLatn": "Сербский (латиница)"
     },
     "darkMode": {
       "withSystem": {
@@ -263,10 +264,11 @@
         "count_one": "{{count}} камера",
         "count_few": "{{count}} камеры",
         "count_many": "{{count}} камер",
-        "title": "Камеры"
+        "title": "Камеры",
+        "count_other": "{{count}} камеры"
       }
     },
-    "review": "Обзор событий",
+    "review": "Архив",
     "export": "Экспортировать",
     "uiPlayground": "Среда тестирования интерфейсов",
     "faceLibrary": "Библиотека лиц",
@@ -332,7 +334,7 @@
     "title": "Роль",
     "admin": "Администратор",
     "viewer": "Наблюдатель",
-    "desc": "Администраторы имеют полный доступ ко всем функциям в интерфейсе Frigate. Наблюдатели ограничены просмотром камер, элементов обзора и архивных записей."
+    "desc": "Доступны камеры, архив, поиск и выгрузка видео. Настройки системы и пользователей доступны только администратору."
   },
   "readTheDocumentation": "Читать документацию",
   "information": {
@@ -388,6 +390,18 @@
     }
   },
   "product": {
-    "name": "Видеонаблюдение"
+    "name": "{{productName}}",
+    "about": "О программе",
+    "basedOn": "На основе {{upstream}}",
+    "license": "Лицензия MIT",
+    "modelService": "Сервис моделей"
+  },
+  "apiErrors": {
+    "actionLogUnavailable": "Журнал действий недоступен. Действие отменено.",
+    "passwordEmpty": "Введите пароль.",
+    "passwordWeak": "Этот пароль легко угадать. Придумайте более надёжный пароль.",
+    "passwordProduct": "Пароль не должен содержать название программы.",
+    "passwordUsername": "Пароль не должен содержать имя пользователя.",
+    "passwordLength": "Используйте не менее {{length}} символов."
   }
 }

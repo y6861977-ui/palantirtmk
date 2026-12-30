@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import { Event } from "@/types/event";
 import { FrigateConfig } from "@/types/frigateConfig";
 import axios from "axios";
@@ -5,7 +6,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import { throttle } from "lodash";
 import { LuExternalLink, LuMinus, LuPlus } from "react-icons/lu";
-import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import useSWR from "swr";
 import { Button } from "@/components/ui/button";
@@ -210,8 +210,8 @@ export function AnnotationSettingsPane({
         <div className="text-sm text-secondary-foreground">
           {t("trackingDetails.annotationSettings.offset.tips")}
           <div className="mt-2 flex items-center text-primary-variant">
-            <Link
-              to={getLocaleDocUrl(
+            <ExternalLink
+              href={getLocaleDocUrl(
                 "troubleshooting/dummy-camera#annotation-offset",
               )}
               target="_blank"
@@ -220,7 +220,7 @@ export function AnnotationSettingsPane({
             >
               {t("readTheDocumentation", { ns: "common" })}
               <LuExternalLink className="ml-2 inline-flex size-3" />
-            </Link>
+            </ExternalLink>
           </div>
         </div>
 

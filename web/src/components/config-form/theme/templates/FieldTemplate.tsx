@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 // Field Template - wraps each form field with label and description
 import { FieldTemplateProps, StrictRJSFSchema, UiSchema } from "@rjsf/utils";
 import {
@@ -14,7 +15,6 @@ import { useTranslation } from "react-i18next";
 import { isNullableUnionSchema } from "../fields/nullableUtils";
 import { getTranslatedLabel } from "@/utils/i18n";
 import { ConfigFormContext } from "@/types/configForm";
-import { Link } from "react-router-dom";
 import { LuExternalLink } from "react-icons/lu";
 import { useDocDomain } from "@/hooks/use-doc-domain";
 import { requiresRestartForFieldPath } from "@/utils/configUtil";
@@ -474,15 +474,15 @@ export function FieldTemplate(props: FieldTemplateProps) {
           className,
         )}
       >
-        <Link
-          to={fieldDocsUrl}
+        <ExternalLink
+          href={fieldDocsUrl}
           target="_blank"
           rel="noopener noreferrer"
           className="inline"
         >
           {t("readTheDocumentation", { ns: "common" })}
           <LuExternalLink className="ml-2 inline-flex size-3" />
-        </Link>
+        </ExternalLink>
       </div>
     );
   };

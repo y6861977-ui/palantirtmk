@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import {
   useEmbeddingsReindexProgress,
   useTrackedObjectUpdate,
@@ -18,7 +19,6 @@ import { isMobileOnly } from "react-device-detect";
 import { useTranslation } from "react-i18next";
 import { LuCheck, LuExternalLink, LuX } from "react-icons/lu";
 import { TbExclamationCircle } from "react-icons/tb";
-import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import useSWR from "swr";
 import useSWRInfinite from "swr/infinite";
@@ -523,15 +523,15 @@ export default function Explore() {
                   {t("exploreIsUnavailable.downloadingModels.tips.context")}
                 </div>
                 <div className="flex items-center text-primary-variant">
-                  <Link
-                    to={getLocaleDocUrl("configuration/semantic_search")}
+                  <ExternalLink
+                    href={getLocaleDocUrl("configuration/semantic_search")}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline"
                   >
                     {t("readTheDocumentation", { ns: "common" })}
                     <LuExternalLink className="ml-2 inline-flex size-3" />
-                  </Link>
+                  </ExternalLink>
                 </div>
               </>
             )}

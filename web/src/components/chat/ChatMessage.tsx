@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import { useState, useEffect, useRef, useCallback } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -243,9 +244,9 @@ export function MessageBubble({
                   ),
                 a: ({ node: _n, href, ...props }) =>
                   isSameOrigin(href) ? (
-                    <a href={href} {...props} />
+                    <ExternalLink href={href} {...props} />
                   ) : (
-                    <a
+                    <ExternalLink
                       href={href}
                       target="_blank"
                       rel="noopener noreferrer"
