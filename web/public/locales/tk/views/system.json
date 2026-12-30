@@ -181,7 +181,8 @@
         "fetchingLogsFailed": "Žurnaly alyp bolmady: {{errorMessage}}",
         "whileStreamingLogs": "Žurnal gelýän wagty ýalňyşlyk ýüze çykdy: {{errorMessage}}"
       }
-    }
+    },
+    "title": "Žurnal ýazgysynyň jikme-jiklikleri"
   },
   "general": {
     "title": "Umumy",

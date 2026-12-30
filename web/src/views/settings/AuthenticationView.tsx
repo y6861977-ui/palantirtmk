@@ -434,8 +434,8 @@ export default function AuthenticationView({
       <div className="mb-6 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="scrollbar-container flex-1 overflow-hidden rounded-lg border border-border bg-background_alt md:mr-3">
           <div className="h-full overflow-auto">
-            <Table>
-              <TableHeader className="sticky top-0 bg-muted/50">
+            <Table className="max-sm:block [&_tbody]:max-sm:block [&_td:last-child]:max-sm:col-span-2 [&_td]:max-sm:min-w-0 [&_td]:max-sm:break-words [&_th]:max-sm:w-auto [&_tr]:max-sm:grid [&_tr]:max-sm:grid-cols-2">
+              <TableHeader className="sticky top-0 bg-muted/50 max-sm:sr-only">
                 <TableRow>
                   <TableHead className="w-[250px]">
                     {t("users.table.username")}
@@ -457,7 +457,7 @@ export default function AuthenticationView({
                   users.map((user) => (
                     <TableRow key={user.username} className="group">
                       <TableCell className="font-medium">
-                        <div className="flex items-center gap-2">
+                        <div className="flex min-w-0 items-center gap-2 break-all">
                           {user.username === "admin" ? (
                             <LuShield className="size-4 text-primary" />
                           ) : (
@@ -491,7 +491,7 @@ export default function AuthenticationView({
                                   <Button
                                     size="sm"
                                     variant="outline"
-                                    className="h-8 px-2"
+                                    className="min-h-10 px-2"
                                     onClick={() => {
                                       setSelectedUser(user.username);
                                       setSelectedUserRole(
@@ -501,7 +501,7 @@ export default function AuthenticationView({
                                     }}
                                   >
                                     <LuUserCog className="size-3.5" />
-                                    <span className="ml-1.5 hidden sm:inline-block">
+                                    <span className="ml-1.5">
                                       {t("role.title", { ns: "common" })}
                                     </span>
                                   </Button>
@@ -518,14 +518,14 @@ export default function AuthenticationView({
                                   <Button
                                     size="sm"
                                     variant="outline"
-                                    className="h-8 px-2"
+                                    className="min-h-10 px-2"
                                     onClick={() => {
                                       setShowSetPassword(true);
                                       setSelectedUser(user.username);
                                     }}
                                   >
                                     <FaUserEdit className="size-3.5" />
-                                    <span className="ml-1.5 hidden sm:inline-block">
+                                    <span className="ml-1.5">
                                       {t("users.table.password")}
                                     </span>
                                   </Button>
@@ -542,14 +542,14 @@ export default function AuthenticationView({
                                   <Button
                                     size="sm"
                                     variant="destructive"
-                                    className="h-8 px-2"
+                                    className="min-h-10 px-2"
                                     onClick={() => {
                                       setShowDelete(true);
                                       setSelectedUser(user.username);
                                     }}
                                   >
                                     <HiTrash className="size-3.5" />
-                                    <span className="ml-1.5 hidden sm:inline-block">
+                                    <span className="ml-1.5">
                                       {t("button.delete", { ns: "common" })}
                                     </span>
                                   </Button>
@@ -698,7 +698,7 @@ export default function AuthenticationView({
                                       <Button
                                         size="sm"
                                         variant="outline"
-                                        className="h-8 px-2"
+                                        className="min-h-10 px-2"
                                         onClick={() => {
                                           setSelectedRole(roleData.name);
                                           setCurrentRoleCameras(
@@ -709,7 +709,7 @@ export default function AuthenticationView({
                                         disabled={roleData.name === "admin"}
                                       >
                                         <LuPencil className="size-3.5" />
-                                        <span className="ml-1.5 hidden sm:inline-block">
+                                        <span className="ml-1.5">
                                           {t("roles.table.editCameras")}
                                         </span>
                                       </Button>
@@ -724,7 +724,7 @@ export default function AuthenticationView({
                                       <Button
                                         size="sm"
                                         variant="destructive"
-                                        className="h-8 px-2"
+                                        className="min-h-10 px-2"
                                         onClick={() => {
                                           setSelectedRoleForDelete(
                                             roleData.name,
@@ -734,7 +734,7 @@ export default function AuthenticationView({
                                         disabled={roleData.name === "admin"}
                                       >
                                         <HiTrash className="size-3.5" />
-                                        <span className="ml-1.5 hidden sm:inline-block">
+                                        <span className="ml-1.5">
                                           {t("button.delete", {
                                             ns: "common",
                                           })}

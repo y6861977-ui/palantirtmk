@@ -13,7 +13,7 @@ import { useTranslation } from "react-i18next";
 const variants = {
   // top bar
   primary: {
-    base: "h-11 shrink-0 gap-2 rounded-lg px-3 text-base font-medium focus-visible:ring-inset",
+    base: "h-11 shrink-0 gap-1 rounded-lg px-2 text-sm lg:gap-2 lg:px-3 lg:text-base font-medium focus-visible:ring-inset",
     active: "bg-accent font-semibold text-foreground",
     inactive: "text-foreground hover:bg-muted",
   },

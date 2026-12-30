@@ -96,6 +96,11 @@ export default function SetupRecording({
         />
       </div>
 
+      {!enabled && (
+        <p role="alert" className="text-danger">
+          {t("cameraWizard.recordingOff", { ns: "views/settings" })}
+        </p>
+      )}
       {enabled && (
         <>
           <div className="flex flex-col gap-2">

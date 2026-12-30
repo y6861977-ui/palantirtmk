@@ -76,7 +76,10 @@
   "recording": {
     "enable": "Enable Recording",
     "disable": "Disable Recording",
-    "disabledInConfig": "Recording must first be enabled in Settings for this camera."
+    "disabledInConfig": "Recording must first be enabled in Settings for this camera.",
+    "offWarning": "Recording is off. Video is not being saved.",
+    "configure": "Enable recording in settings",
+    "enableFailed": "Could not enable recording. Check camera settings and try again."
   },
   "snapshots": {
     "enable": "Enable Snapshots",
@@ -284,5 +287,9 @@
     "statusInfo": "About camera status",
     "allOff": "All cameras are turned off",
     "group": "Online: {{online}} of {{total}}"
+  },
+  "motion": {
+    "offWarning": "Motion detection is off. It will stay off after a restart.",
+    "enable": "Enable motion detection"
   }
 }

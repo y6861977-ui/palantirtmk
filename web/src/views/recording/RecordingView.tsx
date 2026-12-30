@@ -903,7 +903,7 @@ export function RecordingView({
                 <ToggleGroupItem
                   className={`${timelineType == "detail" ? "" : "text-muted-foreground"}`}
                   value="detail"
-                  aria-label="Detail Stream"
+                  aria-label={t("detailStream", { ns: "views/recording" })}
                 >
                   <div className="">{t("detail.label")}</div>
                 </ToggleGroupItem>

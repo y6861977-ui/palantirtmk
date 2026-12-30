@@ -1,3 +1,4 @@
+import CameraDisabledNotice from "@/components/camera/CameraDisabledNotice";
 import { useFrigateReviews } from "@/api/ws";
 import Brand from "@/components/Brand";
 import AccountSettings from "@/components/menu/AccountSettings";
@@ -577,6 +578,11 @@ export default function LiveDashboardView({
           </div>
         )}
 
+        <div className="space-y-2 empty:hidden">
+          {cameras.map((camera) => (
+            <CameraDisabledNotice key={camera.name} camera={camera} />
+          ))}
+        </div>
         {cameras.length == 0 && !includeBirdseye ? (
           <NoCameraView cameraGroup={cameraGroup} />
         ) : (

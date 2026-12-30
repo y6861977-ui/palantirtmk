@@ -7,10 +7,10 @@
   "twoWayTalk": {
     "enable": "Ikitaraplaýyn sesi açmak",
     "disable": "Ikitaraplaýyn sesi öçürmek",
-    "requiresWebRTC": "Ikitaraplaýyn ses üçin WebRTC gerek, ol häzir elýeterli däl",
+    "requiresWebRTC": "Kamera bilen gepleşmek üçin WebRTC gerek.",
     "error": {
-      "microphone": "Mikrofona girip bolmady",
-      "refused": "Ikitaraplaýyn ses açylmady. Jikme-jik maglumat brauzeriň konsolynda."
+      "microphone": "Mikrofona giriş ýok. Brauzeriň rugsatlaryny barlaň.",
+      "refused": "Kamera gepleşik birikmesini ret etdi."
     }
   },
   "cameraAudio": {
@@ -76,7 +76,10 @@
   "recording": {
     "enable": "Ýazgyny açmak",
     "disable": "Ýazgyny öçürmek",
-    "disabledInConfig": "Ilki sazlamalarda bu kamera üçin ýazgyny açyň."
+    "disabledInConfig": "Ilki sazlamalarda bu kamera üçin ýazgyny açyň.",
+    "offWarning": "Ýazgy öçürilen. Wideo ýatda saklanmaýar.",
+    "configure": "Sazlamalarda ýazgyny açmak",
+    "enableFailed": "Ýazgyny açyp bolmady. Kameranyň sazlamalaryny barlaň we gaýtadan synanyşyň."
   },
   "snapshots": {
     "enable": "Suratlary açmak",
@@ -133,16 +136,16 @@
   "stream": {
     "title": "Akym",
     "auto": {
-      "label": "Awtomatik",
-      "tips": "Akymy internet birikmäňize görä çalşyrýar",
-      "selected": "Awtomatik · {{stream}}",
-      "floorLabel": "Haýal internet",
-      "retry": "Iň ýokary hili synap görmek",
+      "label": "Awtomatiki",
+      "tips": "Birikmäniň hiline görä akymy saýlaýar",
+      "selected": "Awtomatiki · {{stream}}",
+      "floorLabel": "Pes hil",
+      "retry": "Ýokary hili synap görmek",
       "reason": {
-        "bandwidth": "Tor ýokary hili çekip bilmänsoň, {{stream}} görkezilýär",
-        "codec": "Bu brauzer ýokary hili açyp bilmänsoň, {{stream}} görkezilýär",
-        "saveData": "Trafik tygşytlamak açyk bolansoň, {{stream}} görkezilýär",
-        "floor": "Tor hiç bir akymy çekip bilmänsoň, iň pes hil görkezilýär"
+        "bandwidth": "{{stream}} saýlandy: birikme has ýokary hil üçin ýeterlik däl",
+        "codec": "{{stream}} saýlandy: brauzer has ýokary hilli akymy goldamaýar",
+        "saveData": "{{stream}} saýlandy: maglumat tygşytlamak açyk",
+        "floor": "Pes hil açyldy: birikme beýleki akymlar üçin ýeterlik däl"
       }
     },
     "audio": {
@@ -154,7 +157,7 @@
     },
     "debug": {
       "picker": "Barlag görnüşinde akymy saýlap bolmaýar. Barlag görnüşi hemişe «detect» roly berlen akymy ulanýar.",
-      "technology": "Barlag görnüşinde ýaýlymyň tehnologiýasyny saýlap bolmaýar."
+      "technology": "Barlag tertibinde wideo geçiriş usulyny saýlap bolmaýar."
     },
     "twoWayTalk": {
       "tips": "Ikitaraplaýyn ses üçin enjamyňyz bu mümkinçiligi goldamaly we WebRTC sazlanan bolmaly.",
@@ -165,8 +168,8 @@
       "tips": "Şekil haýal ýüklenýändigi ýa-da akymda ýalňyşlyk bolandygy üçin göni ýaýlym haýal internet tertibine geçdi.",
       "resetStream": "Akymy täzeden açmak",
       "force": {
-        "label": "Hemişe haýal internet tertibi",
-        "desc": "Saýlanan akymyň ýerine hemişe Frigate-iň pes hilli akymyny oýnatmak. Islendik internetde işleýär, ýöne hili pes we sesi ýok."
+        "label": "Hemişe pes hili ulanmak",
+        "desc": "Sessi bolmadyk pes hilli içerki akymy ulanmak. Haýal birikme üçin amatly."
       }
     },
     "playInBackground": {
@@ -174,11 +177,11 @@
       "tips": "Pleýer gizlenende-de ýaýlymy dowam etdirmek."
     },
     "metadata": {
-      "loading": "Akym barada maglumat alynýar…"
+      "loading": "Akym maglumatlary alynýar…"
     },
-    "mode": "Ýaýlymyň tehnologiýasy",
+    "mode": "Wideo geçiriş usuly",
     "technology": {
-      "description": "Ýaýlymyň tehnologiýasyny saýlaň. Oýnatmakda ýa-da torda ýalňyşlyk bolsa, Frigate haýal internet tertibine geçip biler.",
+      "description": "Wideo geçiriş usulyny saýlaň. Tor ýa-da görkeziliş ýalňyşlygynda hil awtomatiki peseldilip bilner.",
       "name": {
         "mse": "MSE",
         "webrtc": "WebRTC",
@@ -186,17 +189,17 @@
         "debug": "Barlag"
       },
       "tips": {
-        "mse": "Maslahat berilýär: köp enjamda işleýär we şekil bökdençsiz",
-        "webrtc": "Goşmaça sazlama gerek, ähli enjamda işlemeýär"
+        "mse": "Maslahat berilýär: enjamlaryň köpüsi bilen işleýär, wideo tekiz görkezilýär",
+        "webrtc": "Sazlamak gerek, ähli enjamlar goldamaýar"
       },
       "unavailable": {
-        "browser": "Brauzeriňiz WebRTC-ni goldamaýar.",
-        "not-configured": "Açmak üçin go2rtc → webrtc → candidates bölümine şu serweriň IP:8555 salgysyny goşuň.",
-        "notConfiguredOptional": "Hökmany däl: göni ýaýlym onsuz hem işleýär. WebRTC esasan ikitaraplaýyn ses üçin gerek.",
-        "unreachable": "WebRTC birigip bilmedi. 8555 portunyň açykdygyny we STUN/TURN serweriniň dogrudygyny barlaň.",
-        "video-codec": "Bu akymyň wideo kodegini şu brauzerde WebRTC goldamaýar.",
-        "audio-codec": "Bu akymyň ses kodegini WebRTC goldamaýar. go2rtc arkaly sesi opus ýa-da G.711 görnüşine öwrüň.",
-        "checking": "WebRTC barlanýar…"
+        "browser": "Brauzer WebRTC-ni goldamaýar.",
+        "not-configured": "Serwerde WebRTC sazlanmadyk.",
+        "notConfiguredOptional": "Bu görkeziliş usuly üçin WebRTC sazlanmaly.",
+        "unreachable": "WebRTC birikmesi başa barmady. Tory we serweriň sazlamalaryny barlaň.",
+        "video-codec": "Brauzer bu akymyň wideo kodegini WebRTC arkaly goldamaýar.",
+        "audio-codec": "WebRTC akymyň ses kodegini goldamaýar. go2rtc arkaly opus ýa-da G.711 görnüşine öwürmek gerek.",
+        "checking": "WebRTC elýeterliligi barlanýar…"
       }
     }
   },
@@ -251,21 +254,22 @@
     "list": "Hatarda bir kamera"
   },
   "cameraStatus": {
-    "working": "Işleýär",
-    "offline": "Jogap bermeýär",
+    "working": "Aragatnaşyk bar",
+    "offline": "Aragatnaşyk ýok",
     "off": "Öçük",
-    "unknown": "Birikdirilýär"
+    "unknown": "Maglumat ýok",
+    "stale": "Maglumat köneldi"
   },
   "summary": {
     "title": "Kameralar",
-    "all_one": "{{count}} kamera işleýär",
-    "all_other": "Ähli kameralar işleýär: {{count}}",
-    "some_one": "Işleýän kamera: {{count}} / {{total}}",
-    "some_other": "Işleýän kamera: {{count}} / {{total}}",
-    "none": "Hiç bir kamera işlemeýär",
+    "all_one": "Ähli kameralar bilen aragatnaşyk bar: {{count}}",
+    "all_other": "Ähli kameralar bilen aragatnaşyk bar: {{count}}",
+    "some_one": "{{total}} kameradan {{count}} kamera bilen aragatnaşyk bar",
+    "some_other": "{{total}} kameradan {{count}} kamera bilen aragatnaşyk bar",
+    "none": "Hiç bir kamera bilen aragatnaşyk ýok",
     "quoted": "«{{name}}»",
-    "offline_one": "Jogap bermeýär: {{names}}",
-    "offline_other": "Jogap bermeýär: {{names}}",
+    "offline_one": "Aragatnaşyk ýok: {{names}}",
+    "offline_other": "Aragatnaşyk ýok: {{names}}",
     "offlineMore_one": "we ýene {{count}}",
     "offlineMore_other": "we ýene {{count}}",
     "addCamera": "Kamera goşmak",
@@ -277,7 +281,17 @@
       "restart": "Kamerany elektrikden aýryň, 10 sekunt garaşyň we ýene dakyň. Ol bir-iki minutdan işläp başlar.",
       "admin": "Kömek etmese, ulgamyň ýagdaýy sahypasyny açyň.",
       "health": "Ulgamyň ýagdaýy",
-      "callAdmin": "Kömek etmese, administratora ýüz tutuň."
-    }
+      "callAdmin": "Kömek etmese, administratora ýüz tutuň.",
+      "source": "Serwer kameradan wideo alýar. Ýazgynyň alnyp barylýandygyny Arhiwden barlaň.",
+      "statusInfo": "Kamera ýagdaýy barada"
+    },
+    "source": "Serwer kameradan wideo alýar. Ýazgynyň alnyp barylýandygyny Arhiwden barlaň.",
+    "group": "Aragatnaşyk bar: {{online}} / {{total}}",
+    "allOff": "Ähli kameralar öçürilen",
+    "statusInfo": "Kamera ýagdaýy barada"
+  },
+  "motion": {
+    "offWarning": "Hereketi anyklamak öçürilen. Täzeden başladylandan soň hem öçük galar.",
+    "enable": "Hereketi anyklamagy açmak"
   }
 }

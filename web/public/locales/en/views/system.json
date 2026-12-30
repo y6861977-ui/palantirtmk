@@ -181,7 +181,8 @@
         "fetchingLogsFailed": "Error fetching logs: {{errorMessage}}",
         "whileStreamingLogs": "Error while streaming logs: {{errorMessage}}"
       }
-    }
+    },
+    "title": "Log details"
   },
   "general": {
     "title": "General",

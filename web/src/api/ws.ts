@@ -59,14 +59,26 @@ export function resetWsStore() {
 // Parse and apply a raw WS message synchronously.
 // Called directly from WsProvider's onmessage handler.
 export function processWsMessage(raw: string) {
-  const data: Update = JSON.parse(raw);
-  if (!data) return;
+  let data: Update;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  if (!data || typeof data.topic !== "string") return;
 
   const { topic, payload } = data;
   if (topic === "stats") {
-    recordStatsReceipt(
-      typeof payload === "string" ? JSON.parse(payload) : payload,
-    );
+    try {
+      const sample = typeof payload === "string" ? JSON.parse(payload) : payload;
+      if (!sample || typeof sample.service !== "object" || !sample.service ||
+          typeof sample.cameras !== "object" || !sample.cameras) return;
+      recordStatsReceipt(sample);
+    } catch {
+      // Ignore this damaged sample; retain the last known state and continue
+      // processing subsequent camera and system messages.
+      return;
+    }
   }
 
   if (topic === "camera_activity") {

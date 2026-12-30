@@ -57,7 +57,7 @@ const wizardReducer = (
       return { ...state, shouldNavigateNext: false };
     case "RESET_ALL":
       return {
-        wizardData: { streams: [] },
+        wizardData: { streams: [], recordingEnabled: true },
         shouldNavigateNext: false,
       };
     default:
@@ -89,7 +89,7 @@ export default function CameraWizardDialog({
   const [currentStep, setCurrentStep] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const [state, dispatch] = useReducer(wizardReducer, {
-    wizardData: { streams: [] },
+    wizardData: { streams: [], recordingEnabled: true },
     shouldNavigateNext: false,
   });
 
@@ -175,7 +175,7 @@ export default function CameraWizardDialog({
   const handleSave = useCallback(
     (wizardData: WizardFormData) => {
       if (!wizardData.cameraName || !wizardData.streams) {
-        toast.error("Invalid wizard data");
+        toast.error(t("cameraWizard.save.invalid"));
         return;
       }
 
@@ -196,6 +196,7 @@ export default function CameraWizardDialog({
         cameras: {
           [finalCameraName]: {
             enabled: true,
+            record: { enabled: wizardData.recordingEnabled !== false },
             ...(friendlyName && { friendly_name: friendlyName }),
             ffmpeg: {
               ...(appleCompatibility && { apple_compatibility: true }),
@@ -208,12 +209,26 @@ export default function CameraWizardDialog({
                   return {
                     path: `rtsp://127.0.0.1:8554/${go2rtcStreamName}`,
                     input_args: "preset-rtsp-restream",
-                    roles: stream.roles,
+                    roles:
+                      wizardData.recordingEnabled !== false &&
+                      !wizardData.streams?.some((s) =>
+                        s.roles.includes("record"),
+                      ) &&
+                      stream.roles.includes("detect")
+                        ? [...stream.roles, "record"]
+                        : stream.roles,
                   };
                 } else {
                   return {
                     path: stream.url,
-                    roles: stream.roles,
+                    roles:
+                      wizardData.recordingEnabled !== false &&
+                      !wizardData.streams?.some((s) =>
+                        s.roles.includes("record"),
+                      ) &&
+                      stream.roles.includes("detect")
+                        ? [...stream.roles, "record"]
+                        : stream.roles,
                   };
                 }
               }),

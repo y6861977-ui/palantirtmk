@@ -27,7 +27,7 @@ function Topbar() {
   return (
     <header
       data-testid="topbar"
-      className="absolute inset-x-0 top-0 z-10 flex h-[var(--topbar-height)] items-center gap-4 border-b border-secondary-highlight bg-background_alt px-4 xl:px-6"
+      className="absolute inset-x-0 top-0 z-10 flex h-[var(--topbar-height)] items-center gap-1 border-b border-secondary-highlight bg-background_alt px-1 md:gap-4 md:px-4 xl:px-6"
     >
       <Link
         to="/"
@@ -38,7 +38,7 @@ function Topbar() {
       </Link>
       <nav
         aria-label={t("menu.nav.label")}
-        className="no-scrollbar flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1 xl:justify-center"
+        className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1 xl:justify-center"
       >
         {[...mainItems, SETTINGS_ITEM].map((item) => (
           <NavItem key={item.id} item={item} Icon={item.icon} labelled />
@@ -47,7 +47,7 @@ function Topbar() {
           <NavItem key={item.id} item={item} Icon={item.icon} />
         ))}
       </nav>
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1 md:gap-2">
         <GeneralSettings />
         <AccountSettings />
       </div>

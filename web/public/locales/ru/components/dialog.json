@@ -152,7 +152,7 @@
       "title_few": "Экспорт {{count}} обзоров событий",
       "title_many": "Экспорт {{count}} обзоров событий",
       "title_other": "Экспорт {{count}} обзоров событий",
-      "exportButton_one": "Экспортировать {{count}} обзор событий",
+      "exportButton_one": "Экспортировать {{count}} архив",
       "exportButton_few": "Экспортировать {{count}} обзора событий",
       "exportButton_many": "Экспортировать {{count}} обзоров событий",
       "exportButton_other": "Экспортировать {{count}} обзора событий"

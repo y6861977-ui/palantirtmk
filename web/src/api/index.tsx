@@ -1,4 +1,5 @@
 import { recordStatsReceipt } from "./stats-receipt";
+import { translateApiMessage } from "./error-message";
 import { baseUrl } from "./baseUrl";
 import { SWRConfig } from "swr";
 import { WsProvider } from "./WsProvider";
@@ -11,6 +12,16 @@ import {
 } from "./auth-redirect";
 
 axios.defaults.baseURL = `${baseUrl}api/`;
+axios.interceptors.response.use(undefined, (error: unknown) => {
+  if (axios.isAxiosError(error) && error.response?.data) {
+    for (const field of ["message", "detail"]) {
+      error.response.data[field] = translateApiMessage(
+        error.response.data[field],
+      );
+    }
+  }
+  return Promise.reject(error);
+});
 
 type ApiProviderType = {
   children?: ReactNode;

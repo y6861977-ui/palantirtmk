@@ -1,3 +1,5 @@
+import CameraDisabledNotice from "@/components/camera/CameraDisabledNotice";
+import ExternalLink from "@/components/ExternalLink";
 import {
   useAudioLiveTranscription,
   useAudioState,
@@ -89,7 +91,7 @@ import {
   MdPersonSearch,
   MdPhotoCamera,
 } from "react-icons/md";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { TransformWrapper, TransformComponent } from "react-zoom-pan-pinch";
 import useSWR from "swr";
 import { cn } from "@/lib/utils";
@@ -676,6 +678,7 @@ export default function LiveCameraView({
             : `flex size-full flex-col p-2 ${isMobile ? "landscape:flex-row landscape:gap-1" : ""}`
         }
       >
+        {!fullscreen && <CameraDisabledNotice camera={camera} />}
         <div
           className={
             fullscreen
@@ -1399,15 +1402,15 @@ function FrigateCameraFeatures({
                             ns: "components/dialog",
                           })}
                           <div className="mt-2 flex items-center text-primary">
-                            <Link
-                              to={getLocaleDocUrl("configuration/live")}
+                            <ExternalLink
+                              href={getLocaleDocUrl("configuration/live")}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="inline"
                             >
                               {t("readTheDocumentation", { ns: "common" })}
                               <LuExternalLink className="ml-2 inline-flex size-3" />
-                            </Link>
+                            </ExternalLink>
                           </div>
                         </PopoverContent>
                       </Popover>
@@ -1470,8 +1473,8 @@ function FrigateCameraFeatures({
                                   <PopoverContent className="w-80 text-xs">
                                     {t("stream.audio.tips.title")}
                                     <div className="mt-2 flex items-center text-primary">
-                                      <Link
-                                        to={getLocaleDocUrl(
+                                      <ExternalLink
+                                        href={getLocaleDocUrl(
                                           "configuration/live",
                                         )}
                                         target="_blank"
@@ -1482,7 +1485,7 @@ function FrigateCameraFeatures({
                                           ns: "common",
                                         })}
                                         <LuExternalLink className="ml-2 inline-flex size-3" />
-                                      </Link>
+                                      </ExternalLink>
                                     </div>
                                   </PopoverContent>
                                 </Popover>
@@ -1516,8 +1519,8 @@ function FrigateCameraFeatures({
                                   <PopoverContent className="w-80 text-xs">
                                     {t("stream.twoWayTalk.tips")}
                                     <div className="mt-2 flex items-center text-primary">
-                                      <Link
-                                        to={getLocaleDocUrl(
+                                      <ExternalLink
+                                        href={getLocaleDocUrl(
                                           "configuration/live/#webrtc-extra-configuration",
                                         )}
                                         target="_blank"
@@ -1528,7 +1531,7 @@ function FrigateCameraFeatures({
                                           ns: "common",
                                         })}
                                         <LuExternalLink className="ml-2 inline-flex size-3" />
-                                      </Link>
+                                      </ExternalLink>
                                     </div>
                                   </PopoverContent>
                                 </Popover>
@@ -1733,15 +1736,15 @@ function FrigateCameraFeatures({
                           ns: "components/dialog",
                         })}
                         <div className="mt-2 flex items-center text-primary">
-                          <Link
-                            to={getLocaleDocUrl("configuration/live")}
+                          <ExternalLink
+                            href={getLocaleDocUrl("configuration/live")}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline"
                           >
                             {t("readTheDocumentation", { ns: "common" })}
                             <LuExternalLink className="ml-2 inline-flex size-3" />
-                          </Link>
+                          </ExternalLink>
                         </div>
                       </PopoverContent>
                     </Popover>
@@ -1803,8 +1806,10 @@ function FrigateCameraFeatures({
                                 <PopoverContent className="w-52 text-xs">
                                   {t("stream.audio.tips.title")}
                                   <div className="mt-2 flex items-center text-primary">
-                                    <Link
-                                      to={getLocaleDocUrl("configuration/live")}
+                                    <ExternalLink
+                                      href={getLocaleDocUrl(
+                                        "configuration/live",
+                                      )}
                                       target="_blank"
                                       rel="noopener noreferrer"
                                       className="inline"
@@ -1813,7 +1818,7 @@ function FrigateCameraFeatures({
                                         ns: "common",
                                       })}
                                       <LuExternalLink className="ml-2 inline-flex size-3" />
-                                    </Link>
+                                    </ExternalLink>
                                   </div>
                                 </PopoverContent>
                               </Popover>
@@ -1847,8 +1852,8 @@ function FrigateCameraFeatures({
                                 <PopoverContent className="w-52 text-xs">
                                   {t("stream.twoWayTalk.tips")}
                                   <div className="mt-2 flex items-center text-primary">
-                                    <Link
-                                      to={getLocaleDocUrl(
+                                    <ExternalLink
+                                      href={getLocaleDocUrl(
                                         "configuration/live/#webrtc-extra-configuration",
                                       )}
                                       target="_blank"
@@ -1859,7 +1864,7 @@ function FrigateCameraFeatures({
                                         ns: "common",
                                       })}
                                       <LuExternalLink className="ml-2 inline-flex size-3" />
-                                    </Link>
+                                    </ExternalLink>
                                   </div>
                                 </PopoverContent>
                               </Popover>

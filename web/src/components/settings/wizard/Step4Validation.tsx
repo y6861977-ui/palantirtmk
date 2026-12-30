@@ -251,6 +251,24 @@ export default function Step4Validation({
 
   return (
     <div className="space-y-6">
+      <label className="flex items-center justify-between gap-3 rounded-lg border p-3">
+        {t("recording.enable", { ns: "views/live" })}
+        <Switch
+          checked={wizardData.recordingEnabled !== false}
+          onCheckedChange={(recordingEnabled) => onUpdate({ recordingEnabled })}
+        />
+      </label>
+      {wizardData.recordingEnabled === false && (
+        <p role="alert" className="text-danger">
+          {t("cameraWizard.recordingOff")}
+        </p>
+      )}
+      {wizardData.recordingEnabled !== false &&
+        !streams.some((s) => s.roles.includes("record")) && (
+          <p className="text-sm text-muted-foreground">
+            {t("cameraWizard.autoRecordStream")}
+          </p>
+        )}
       <div className="text-sm text-muted-foreground">
         {t("cameraWizard.step4.description")}
       </div>

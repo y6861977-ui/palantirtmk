@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -37,7 +38,6 @@ import {
   LuEye,
   LuEyeOff,
 } from "react-icons/lu";
-import { Link } from "react-router-dom";
 import { useDocDomain } from "@/hooks/use-doc-domain";
 import { cn } from "@/lib/utils";
 import {
@@ -694,32 +694,40 @@ export default function Step3StreamConfig({
                         </div>
                         <div className="space-y-1 text-muted-foreground">
                           <div>
-                            <strong>detect</strong> -{" "}
-                            {t("cameraWizard.step3.rolesPopover.detect")}
+                            <strong>
+                              {t("cameraWizard.roleLabels.detect")}
+                            </strong>{" "}
+                            - {t("cameraWizard.step3.rolesPopover.detect")}
                           </div>
                           <div>
-                            <strong>record</strong> -{" "}
-                            {t("cameraWizard.step3.rolesPopover.record")}
+                            <strong>
+                              {t("cameraWizard.roleLabels.record")}
+                            </strong>{" "}
+                            - {t("cameraWizard.step3.rolesPopover.record")}
                           </div>
                           <div>
-                            <strong>record_sub</strong> -{" "}
-                            {t("cameraWizard.step3.rolesPopover.record_sub")}
+                            <strong>
+                              {t("cameraWizard.roleLabels.record_sub")}
+                            </strong>{" "}
+                            - {t("cameraWizard.step3.rolesPopover.record_sub")}
                           </div>
                           <div>
-                            <strong>audio</strong> -{" "}
-                            {t("cameraWizard.step3.rolesPopover.audio")}
+                            <strong>
+                              {t("cameraWizard.roleLabels.audio")}
+                            </strong>{" "}
+                            - {t("cameraWizard.step3.rolesPopover.audio")}
                           </div>
                         </div>
                         <div className="mt-3 flex items-center text-primary">
-                          <Link
-                            to={getLocaleDocUrl("configuration/cameras")}
+                          <ExternalLink
+                            href={getLocaleDocUrl("configuration/cameras")}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline"
                           >
                             {t("readTheDocumentation", { ns: "common" })}
                             <LuExternalLink className="ml-2 inline-flex size-3" />
-                          </Link>
+                          </ExternalLink>
                         </div>
                       </div>
                     </PopoverContent>
@@ -742,7 +750,9 @@ export default function Step3StreamConfig({
                             key={role}
                             className="flex w-full items-center justify-between"
                           >
-                            <span className="text-sm capitalize">{role}</span>
+                            <span className="text-sm capitalize">
+                              {t(`cameraWizard.roleLabels.${role}`)}
+                            </span>
                             <Switch
                               checked={isChecked}
                               onCheckedChange={() =>
@@ -780,8 +790,8 @@ export default function Step3StreamConfig({
                           {t("cameraWizard.step3.featuresPopover.description")}
                         </div>
                         <div className="mt-3 flex items-center text-primary">
-                          <Link
-                            to={getLocaleDocUrl(
+                          <ExternalLink
+                            href={getLocaleDocUrl(
                               "configuration/restream#reduce-connections-to-camera",
                             )}
                             target="_blank"
@@ -790,7 +800,7 @@ export default function Step3StreamConfig({
                           >
                             {t("readTheDocumentation", { ns: "common" })}
                             <LuExternalLink className="ml-2 inline-flex size-3" />
-                          </Link>
+                          </ExternalLink>
                         </div>
                       </div>
                     </PopoverContent>

@@ -744,3 +744,29 @@
 ### Звуки: нет слова, которое подтверждено словарем или текстом (191)
 
 Babbling, Bellow, Whoop, Snicker, Yodeling, Chant, Mantra, Humming, Grunt, Wheeze, Gasp, Pant, Snort, Stomach Rumble, Hiccup, Fart, Finger Snapping, Heart Murmur, Chatter, Yip, Hiss, Caterwaul, Squawk, Coo, Patter, Cricket, Rattle, Plucked String Instrument, Electric Guitar, Steel Guitar, Tapping, Strum, Banjo, Sitar, Zither, Ukulele, Hammond Organ, Sampler, Harpsichord, Drum Machine, Snare Drum, Rimshot, Drum Roll, Timpani, Tabla, Cymbal, Hi-Hat, Wood Block, Tambourine, Maraca, Gong, Tubular Bells, Mallet Percussion, Marimba, Glockenspiel, Vibraphone, Steelpan, Brass Instrument, French Horn, Trumpet, Trombone, Bowed String Instrument, String Section, Pizzicato, Cello, Jingle Bell, Tuning Fork, Chime, Wind Chime, Harmonica, Bagpipes, Didgeridoo, Theremin, Singing Bowl, Scratching, Beatboxing, Heavy Metal, Punk Rock, Grunge, Progressive Rock, Rock and Roll, Psychedelic Rock, Rhythm and Blues, Soul Music, Reggae, Swing Music, Bluegrass, Funk, House Music, Techno, Dubstep, Drum and Bass, Electronica, Ambient Music, Trance Music, Salsa Music, Flamenco, Blues, New Age Music, A Capella, Afrobeat, Gospel Music, Carnatic Music, Music of Bollywood, Ska, Independent Music, Theme Music, Jingle, Rustling Leaves, Rain on Surface, Gurgling, Toot, Air Horn, Propeller, Fixed-Wing Aircraft, Skateboard, Dental Drill, Engine Knocking, Ding-Dong, Tap, Squeak, Drawer Open or Close, Blender, Sink, Zipper, Buzzer, Foghorn, Steam Whistle, Ratchet, Tick, Tick-Tock, Gears, Pulleys, Single-Lens Reflex Camera, Jackhammer, Filing, Sanding, Firecracker, Burst, Eruption, Chop, Splinter, Crack, Chink, Static, White Noise, Pink Noise, Field Recording, Chird, Change Ringing, Shofar, Slosh, Squish, Trickle, Gush, Sonar, Whoosh, Thump, Thunk, Electronic Tuner, Effects Unit, Chorus Effect, Bang, Whack, Smash, Bouncing, Flap, Scratch, Scrape, Crumpling, Ping, Ding, Clang, Squeal, Rustle, Whir, Clatter, Sizzle, Clicking, Clickety Clack, Plop, Zing, Boing, Crunch, Sine Wave, Harmonic, Chirp Tone, Pulse, Sidetone, Cacophony, Throbbing.
+
+
+## Simple, часть 2 (30.12.2026)
+
+Новые тексты `product.*`, `apiErrors.*`, `views/live:motion.*`, предупреждения записи,
+роли потоков и незаполненные ранее ключи `stream.*` переведены как черновик.
+Проверить: «Hereketi anyklamak» (определение движения), «Jikme-jik şkala»
+(подробная шкала), «Pes hil» (низкое качество), «Goşmaça ýazgy» (дополнительная запись),
+а также формулировки ошибок кодека и WebRTC. Переменные и технические названия сохранены.
+Туркменский язык остаётся скрытым до проверки владельцем.
+
+
+### Статусы камер после замечания M1
+
+| Ключ `views/live` | Предложенный текст | Значение |
+| --- | --- | --- |
+| `cameraStatus.working` | Aragatnaşyk bar | На связи |
+| `cameraStatus.offline` | Aragatnaşyk ýok | Нет связи |
+| `cameraStatus.unknown` | Maglumat ýok | Нет данных |
+| `cameraStatus.stale` | Maglumat köneldi | Данные устарели |
+| `summary.source`, `summary.help.source` | Serwer kameradan wideo alýar. Ýazgynyň alnyp barylýandygyny Arhiwden barlaň. | Сервер получает видео, запись нужно проверять в архиве |
+| `summary.statusInfo`, `summary.help.statusInfo` | Kamera ýagdaýy barada | О статусе камер |
+
+Также обновлены формы `summary.all_*`, `summary.some_*`, `summary.offline_*`,
+`summary.none`, `summary.group`, `summary.allOff`. Проверить формулировку
+«Aragatnaşyk bar» и порядок числа камер; наличие связи не означает наличие записи.
