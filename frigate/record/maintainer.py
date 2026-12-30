@@ -2,9 +2,11 @@
 
 import asyncio
 import datetime
+import errno
 import logging
 import os
 import random
+import shutil
 import string
 import threading
 import time
@@ -41,8 +43,10 @@ from frigate.const import (
     SUB_CACHE_TAG,
 )
 from frigate.models import Recordings, ReviewSegment
-from frigate.notices import raise_notice
+from frigate.notices import raise_notice, resolve_notice
+from frigate.record.disk import RecordingDisk
 from frigate.review.types import SeverityEnum
+from frigate.types import RecordingErrorReason
 from frigate.util.media import REMUX_FFMPEG_PATH, get_playback_index
 from frigate.util.ownership import chown_to_runtime
 from frigate.util.services import get_video_properties
@@ -166,12 +170,42 @@ class SegmentInfo:
         return not keep
 
 
+MIN_SYSTEM_DISK_RESERVE = 5 * 2**30  # bytes
+
+# a failure without a known cause is reported after this many seconds in which
+# no segment of the camera was stored, because one broken segment proves nothing
+UNKNOWN_ERROR_DELAY = 30
+
+# errors of a disk that was unplugged, is failing or lost its network share
+DISK_ERRNOS = {
+    getattr(errno, name): text
+    for name, text in (
+        ("EIO", "Input/output error"),
+        ("ENODEV", "No such device"),
+        ("ENXIO", "No such device or address"),
+        ("ENOTCONN", "Transport endpoint is not connected"),
+        ("ESTALE", "Stale file handle"),
+    )
+    if hasattr(errno, name)
+}
+
+
+def system_disk_reserve(total_bytes: int) -> int:
+    """Bytes to keep free on the system disk: 5 GB or 5%, whichever is larger."""
+    return max(MIN_SYSTEM_DISK_RESERVE, total_bytes // 20)
+
+
 class RecordingMaintainer(threading.Thread):
     # move_files replaces this per cycle: an asyncio primitive binds to the
     # first event loop that contends it, and every cycle runs in a new loop
     probe_semaphore = asyncio.Semaphore(MAX_CONCURRENT_SEGMENT_PROBES)
 
-    def __init__(self, config: FrigateConfig, stop_event: MpEvent):
+    def __init__(
+        self,
+        config: FrigateConfig,
+        stop_event: MpEvent,
+        camera_metrics: Any | None = None,
+    ):
         super().__init__(name="recording_maintainer")
         self.config = config
 
@@ -180,12 +214,25 @@ class RecordingMaintainer(threading.Thread):
         self.config_subscriber = CameraConfigUpdateSubscriber(
             self.config,
             self.config.cameras,
-            [CameraConfigUpdateEnum.add, CameraConfigUpdateEnum.record],
+            [
+                CameraConfigUpdateEnum.add,
+                CameraConfigUpdateEnum.enabled,
+                CameraConfigUpdateEnum.record,
+                CameraConfigUpdateEnum.remove,
+            ],
         )
         self.detection_subscriber = DetectionSubscriber(DetectionTypeEnum.all.value)
         self.recordings_publisher = RecordingsDataPublisher()
 
         self.stop_event = stop_event
+        self.camera_metrics = camera_metrics or {}
+        self.recording_disk = RecordingDisk()
+        # camera -> why its recordings are not reaching the archive disk. A
+        # camera is absent until its first segment, when its notice may still
+        # be one of the previous run
+        self.recording_errors: dict[str, RecordingErrorReason] = {}
+        # camera -> monotonic time of its first failure since a stored segment
+        self.failing_since: dict[str, float] = {}
         self.object_recordings_info: dict[str, list] = defaultdict(list)
         self.audio_recordings_info: dict[str, list] = defaultdict(list)
         # cache_path -> (end_time, duration, has_audio, audio_rate,
@@ -210,6 +257,98 @@ class RecordingMaintainer(threading.Thread):
         # length of each (camera, stream_type)'s current run of segments
         # with almost no audio
         self.audio_dropout_seconds: dict[tuple[str, str], float] = {}
+
+    def _system_disk_below_reserve(self) -> bool:
+        """Whether the disk recordings would land on has less than the reserve.
+
+        When the answer cannot be measured, writing video there is paused: the
+        system disk holds the database and the settings, which must keep
+        working even while the archive disk is missing.
+        """
+        try:
+            usage = shutil.disk_usage(RECORD_DIR)
+        except OSError:
+            return True
+        return usage.free < system_disk_reserve(usage.total)
+
+    def _classify_recording_error(
+        self, exc: BaseException | None, stderr: bytes | None
+    ) -> RecordingErrorReason:
+        """Map a failed segment move to the reason a user can act on."""
+        if self.recording_disk.is_missing():
+            return RecordingErrorReason.disk_missing
+
+        code = exc.errno if isinstance(exc, OSError) else None
+        text = (stderr or b"").decode(errors="replace")
+
+        if code == errno.ENOSPC or "No space left on device" in text:
+            return RecordingErrorReason.disk_full
+        if code == errno.EROFS or "Read-only file system" in text:
+            return RecordingErrorReason.disk_read_only
+        if code in DISK_ERRNOS or any(t in text for t in DISK_ERRNOS.values()):
+            return RecordingErrorReason.disk_error
+
+        # a missing file says nothing about the disk: it can be the cached
+        # segment that is gone
+        return RecordingErrorReason.other
+
+    def _set_recording_error(self, camera: str, reason: RecordingErrorReason) -> None:
+        """Mark a camera's recordings as failing and raise its notice once."""
+        failing_since = self.failing_since.setdefault(camera, time.monotonic())
+
+        if (
+            reason == RecordingErrorReason.other
+            and time.monotonic() - failing_since < UNKNOWN_ERROR_DELAY
+        ):
+            return
+
+        if self.recording_errors.get(camera) == reason:
+            return
+
+        self.recording_errors[camera] = reason
+        metrics = self.camera_metrics.get(camera)
+
+        if metrics is not None:
+            if metrics.record_error.value == int(RecordingErrorReason.none):
+                metrics.record_error_since.value = time.time()
+
+            metrics.record_error.value = int(reason)
+
+        raise_notice("recording_failed", scope=camera, params={"reason": reason.name})
+
+    def _clear_recording_error(self, camera: str) -> None:
+        """Mark a camera's recordings as healthy and drop its notice.
+
+        The first call for a camera also drops a notice of the previous run.
+        """
+        self.failing_since.pop(camera, None)
+
+        if self.recording_errors.get(camera) == RecordingErrorReason.none:
+            return
+
+        self.recording_errors[camera] = RecordingErrorReason.none
+        metrics = self.camera_metrics.get(camera)
+
+        if metrics is not None:
+            metrics.record_error.value = int(RecordingErrorReason.none)
+            metrics.record_error_since.value = 0
+
+        resolve_notice("recording_failed", camera)
+
+    def _clear_errors_of_idle_cameras(self) -> None:
+        """Drop the errors of cameras that are not supposed to record.
+
+        They store no segment that would clear the error.
+        """
+        for name, camera in self.config.cameras.items():
+            if not camera.enabled or not camera.record.enabled:
+                self._clear_recording_error(name)
+
+        # their notices are dropped when the camera is deleted
+        for name in list(self.recording_errors):
+            if name not in self.config.cameras:
+                del self.recording_errors[name]
+                self.failing_since.pop(name, None)
 
     def _get_last_segment_end(self, camera: str, stream_type: str) -> float | None:
         """Return the last known capture end time for a camera stream.
@@ -1013,6 +1152,23 @@ class RecordingMaintainer(threading.Thread):
     ) -> dict[str, Any] | None:
         path_time = segment_path_time(cache_path) or start_time
 
+        # the archive disk is gone and the reserve on the disk recordings now
+        # land on is reached: drop the segment instead of risking the system
+        # disk, which holds the database and the settings
+        if self.recording_disk.is_missing() and self._system_disk_below_reserve():
+            if (
+                self.recording_errors.get(camera)
+                != RecordingErrorReason.system_disk_reserve
+            ):
+                logger.error(
+                    f"Not storing recordings of {camera}: the disk for recordings "
+                    "is missing and the system disk has too little space left"
+                )
+
+            self._set_recording_error(camera, RecordingErrorReason.system_disk_reserve)
+            self.drop_segment(cache_path)
+            return None
+
         # directory will be in utc due to path_time being in utc
         # sub segments get a tagged directory to avoid filename collisions
         directory = os.path.join(
@@ -1021,12 +1177,20 @@ class RecordingMaintainer(threading.Thread):
             camera if stream_type == STREAM_TYPE_MAIN else f"{camera}{SUB_CACHE_TAG}",
         )
 
-        os.makedirs(directory, exist_ok=True)
-        # own every level makedirs creates so the host user can prune recordings
-        level = directory
-        while level != RECORD_DIR:
-            chown_to_runtime(level)
-            level = os.path.dirname(level)
+        try:
+            os.makedirs(directory, exist_ok=True)
+            # own every level makedirs creates so the host user can prune recordings
+            level = directory
+            while level != RECORD_DIR:
+                chown_to_runtime(level)
+                level = os.path.dirname(level)
+        except OSError as e:
+            # a full or read-only disk often fails first on the folder of a
+            # new hour. The segment stays in the cache and is tried again, so
+            # nothing is lost if the cleanup makes room in time
+            logger.error(f"Unable to create recording directory {directory}: {e}")
+            self._set_recording_error(camera, self._classify_recording_error(e, None))
+            return None
 
         # file will be in utc due to path_time being in utc
         file_name = f"{path_time.strftime('%M.%S.mp4')}"
@@ -1059,8 +1223,12 @@ class RecordingMaintainer(threading.Thread):
 
                 if p.returncode != 0:
                     logger.error(f"Unable to convert {cache_path} to {file_path}")
-                    if p.stderr:
-                        logger.error((await p.stderr.read()).decode("ascii"))
+                    stderr = await p.stderr.read() if p.stderr else b""
+                    if stderr:
+                        logger.error(stderr.decode("ascii", errors="replace"))
+                    self._set_recording_error(
+                        camera, self._classify_recording_error(None, stderr)
+                    )
                     Path(file_path).unlink(missing_ok=True)
                     return None
                 else:
@@ -1069,6 +1237,12 @@ class RecordingMaintainer(threading.Thread):
                     )
 
                 chown_to_runtime(file_path)
+                if self.recording_disk.is_missing():
+                    # the move succeeded but not onto the archive disk, so
+                    # recordings are landing on the system disk
+                    self._set_recording_error(camera, RecordingErrorReason.disk_missing)
+                else:
+                    self._clear_recording_error(camera)
 
                 try:
                     # get the segment size of the cache file
@@ -1107,8 +1281,17 @@ class RecordingMaintainer(threading.Thread):
                     Recordings.keyframes.name: keyframes,
                     Recordings.audio_duration.name: audio_duration,
                 }
-        except Exception:
+        except Exception as e:
             logger.exception(f"Unable to store recording segment {cache_path}")
+            self._set_recording_error(camera, self._classify_recording_error(e, None))
+
+        else:
+            # the segment is already stored, so recording is healthy unless
+            # it is landing on the wrong disk
+            if self.recording_disk.is_missing():
+                self._set_recording_error(camera, RecordingErrorReason.disk_missing)
+            else:
+                self._clear_recording_error(camera)
 
         self.drop_segment(cache_path)
         return None
@@ -1126,6 +1309,7 @@ class RecordingMaintainer(threading.Thread):
 
             # check if there is an updated config
             self.config_subscriber.check_for_updates()
+            self._clear_errors_of_idle_cameras()
 
             stale_frame_count = 0
             stale_frame_count_threshold = 10

@@ -1,0 +1,2 @@
+#!/bin/bash
+echo mnt-ptmk\\x2darchive.mount

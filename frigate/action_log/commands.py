@@ -185,7 +185,7 @@ class CommandLog:
             )
             stored = self._write_first(entry, "ptz")
             if stored:
-                self._finishes.watch()
+                self._finishes.watch(entry)
             # in a known group too nothing moves without a working log, but a
             # camera that already moves can always be stopped
             stops = command.details.get("value") == "STOP"
@@ -201,7 +201,7 @@ class CommandLog:
             return True
         if self._append(entry):
             return True
-        self._grouping.cancel(key)
+        self._grouping.cancel(key, entry=entry)
         return False
 
     def _append(self, entry: NewActionLogEntry) -> bool:

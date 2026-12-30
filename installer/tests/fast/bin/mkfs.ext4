@@ -1,0 +1,4 @@
+#!/bin/bash
+dev="${*: -1}"; ! grep -q "^$dev " /fake/mounts || { echo "$dev is mounted" >&2; exit 1; }
+echo "mkfs $dev" >> /fake/writes; printf 'SIG ext4\0' | dd of="$dev" conv=notrunc status=none
+mkdir -p /fake/uuid; cat /proc/sys/kernel/random/uuid > "/fake/uuid/${dev##*/}"; rm -rf "/fake/content/${dev##*/}"

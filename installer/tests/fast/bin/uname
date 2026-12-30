@@ -1,0 +1,2 @@
+#!/bin/bash
+[ "$1" = -m ] && cat /fake/arch || exec /usr/bin/uname "$@"

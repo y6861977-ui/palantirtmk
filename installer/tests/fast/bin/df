@@ -1,0 +1,4 @@
+#!/bin/bash
+# Fake df: /fake/free is the free space of the archive disk in MB.
+case "${*: -1}" in "$PTMK_ARCHIVE"*) if [ -e /fake/free ]; then printf 'head\nx 1 1 %s 1%% /\n' "$(cat /fake/free)"; exit; fi ;; esac
+exec /usr/bin/df "$@"
