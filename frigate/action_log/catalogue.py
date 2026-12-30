@@ -20,10 +20,10 @@ MILD = "mild"  # М: executed, the entry follows
 
 # route is logged by a dedicated handler instead of the generic dependency:
 # "auth" (login/logout live in frigate/api/auth.py),
-# "part3" (the /auth subrequest, logged with file downloads),
+# "nginx" (files nginx serves, logged in frigate/action_log/media_auth.py),
 # "part5" (chat, VLM monitoring, WebSocket, MQTT)
 SPECIAL_AUTH = "auth"
-SPECIAL_PART3 = "part3"
+SPECIAL_NGINX = "nginx"
 SPECIAL_PART5 = "part5"
 
 # records that know the camera of an id, see ActionSpec.camera_from
@@ -99,8 +99,7 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
     # sign-in and sign-out are written inside the auth handlers
     ("/login", ActionSpec("auth.login", methods=POST, special=SPECIAL_AUTH)),
     ("/logout", ActionSpec("auth.logout", methods=GET, special=SPECIAL_AUTH)),
-    # the nginx auth subrequest is logged with downloads in part 3
-    ("/auth", ActionSpec("access.check", methods=GET, special=SPECIAL_PART3)),
+    ("/auth", ActionSpec("access.check", methods=GET, special=SPECIAL_NGINX)),
     # chat and VLM monitoring arrive with part 5
     ("/chat/tools", ActionSpec("chat.tools", methods=GET, special=SPECIAL_PART5)),
     (

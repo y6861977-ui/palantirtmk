@@ -445,6 +445,13 @@ async def action_log_dependency(request: Request) -> None:
     if spec is None:
         return
 
+    if (
+        spec.action.startswith("download.")
+        and request.headers.get("x-original-method") == "HEAD"
+    ):
+        # nginx sends only the headers, so nothing leaves the system
+        return
+
     if spec.special is not None:
         # logged by a dedicated handler, or deferred to a later part; never
         # a generic denial entry here
@@ -699,5 +706,7 @@ def setup_action_log(
     """Attach the log and its in-memory state to the app."""
     app.action_log = log  # type: ignore[attr-defined]
     app.state.action_log_grouping = ViewGrouping()
+    # files a person got recently, so a later part of one is no new download
+    app.state.action_log_downloads = ViewGrouping()
     app.state.action_log_failed_logins = FailedLoginGrouping()
     app.state.action_log_rights_check = rights_check

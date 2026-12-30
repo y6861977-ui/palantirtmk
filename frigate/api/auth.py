@@ -28,6 +28,7 @@ from frigate.action_log.api import (
     log_nameless_logout,
     set_finish_details,
 )
+from frigate.action_log.media_auth import log_media_denial, log_media_download
 from frigate.api.defs.request.app_body import (
     AppPostLoginBody,
     AppPostUsersBody,
@@ -675,6 +676,24 @@ def resolve_role(
 
 
 # Endpoints
+
+
+def _deny_media_request(request: Request, user: str, role: str) -> int | None:
+    """Check and log a request for a file nginx serves itself.
+
+    Returns the status to refuse with, None when nginx may go on. Runs before
+    nginx sends a byte, so a download that cannot be logged is refused.
+    """
+    deny_status = deny_response_for_media_uri(
+        request.headers.get("x-original-url"), role, request.app.frigate_config
+    )
+    if deny_status is not None:
+        log_media_denial(request, actor_kind="user", actor=user, role=role)
+        return deny_status
+
+    return log_media_download(request, actor_kind="user", actor=user, role=role)
+
+
 @router.get(
     "/auth",
     dependencies=[Depends(allow_public())],
@@ -742,6 +761,12 @@ def auth(request: Request):
         if deny_status is not None:
             return Response("", status_code=deny_status)
 
+        deny_status = log_media_download(
+            request, actor_kind="internal_port", actor=None, role=None
+        )
+        if deny_status is not None:
+            return Response("", status_code=deny_status)
+
         success_response.headers["remote-user"] = "anonymous"
         success_response.headers["remote-role"] = "admin"
         return success_response
@@ -755,8 +780,6 @@ def auth(request: Request):
     ):
         logger.debug("X-Proxy-Secret header does not match configured secret value")
         return fail_response
-
-    frigate_config = request.app.frigate_config
 
     # if auth is disabled, just apply the proxy header map and return success
     if not auth_config.enabled:
@@ -779,7 +802,9 @@ def auth(request: Request):
 
         success_response.headers["remote-role"] = role
 
-        deny_status = deny_response_for_media_uri(original_url, role, frigate_config)
+        deny_status = _deny_media_request(
+            request, success_response.headers["remote-user"], role
+        )
         if deny_status is not None:
             return Response("", status_code=deny_status)
 
@@ -876,7 +901,7 @@ def auth(request: Request):
         success_response.headers["remote-user"] = user
         success_response.headers["remote-role"] = role
 
-        deny_status = deny_response_for_media_uri(original_url, role, frigate_config)
+        deny_status = _deny_media_request(request, user, role)
         if deny_status is not None:
             return Response("", status_code=deny_status)
 
