@@ -62,6 +62,7 @@
         "action_log_changed": "Hereketler žurnaly programmanyň daşynda üýtgedildi ýa-da çalşyryldy, ýa-da onuň faýly zaýalandy. Jikme-jiklikler hereketler žurnalynda",
         "action_log_entries_lost": "Hereketler žurnaly ýazylmaýarka ýitirilen ýazgylar: {{count}}",
         "action_log_checkpoint_missing": "Hereketler žurnalynyň barlag belgisi ýok. Ýazgylar diski çalşylandan soň bu kadaly ýagdaý; başga ýagdaýda ony biri pozan bolup biler",
+        "settings_ignored": "Sazlama faýlyndaky şu sazlamalar işlemeýär: {{settings}}. Olar hereketler žurnalyna barýar ýa-da programma bilen gelmedik FFmpeg-i görkezýär. Kameralar ýazýar; faýly düzediň",
         "update_available": "Frigate {{version}} çykdy",
         "analytics_prompt": "Işläp düzüjilere Frigate-i gowulandyrmaga kömek etmek üçin anonim ulanyş maglumatyny paýlaşyp bilersiňiz"
       },

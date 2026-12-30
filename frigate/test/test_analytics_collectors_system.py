@@ -62,14 +62,15 @@ class TestInstallCollector(unittest.TestCase):
     def test_ffmpeg_source_follows_path_resolution(self):
         with (
             patch.object(install, "DEFAULT_FFMPEG_VERSION", "8.0"),
-            patch.object(install, "INCLUDED_FFMPEG_VERSIONS", ["8.0", "7.0"]),
+            patch("frigate.util.config.DEFAULT_FFMPEG_VERSION", "8.0"),
+            patch("frigate.util.config.INCLUDED_FFMPEG_VERSIONS", ["8.0", "7.0"]),
         ):
             self.assertEqual(install.ffmpeg_source("default"), FfmpegSource.default)
             self.assertEqual(install.ffmpeg_source("8.0"), FfmpegSource.default)
             self.assertEqual(install.ffmpeg_source("4.4"), FfmpegSource.default)
             self.assertEqual(install.ffmpeg_source("7.0"), FfmpegSource.bundled)
             self.assertEqual(
-                install.ffmpeg_source("/config/custom-ffmpeg"), FfmpegSource.custom
+                install.ffmpeg_source("/config/custom-ffmpeg"), FfmpegSource.default
             )
             self.assertEqual(
                 install.ffmpeg_source("/config/a b; rm"), FfmpegSource.default

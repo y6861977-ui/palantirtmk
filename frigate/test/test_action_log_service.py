@@ -233,6 +233,48 @@ class TestOutage(ServiceTestCase):
         self.assertLess(durations[10], 0.1)
         self.assertLess(durations[-1], 1)
 
+    def test_a_short_lock_does_not_refuse_a_strict_action(self) -> None:
+        with mock.patch.object(storage_module, "BUSY_TIMEOUT_SECONDS", 5):
+            log = self.make()
+            log.append(entry("auth.login"))
+            with (
+                mock.patch.object(service_module, "BUSY_TIMEOUT_SECONDS", 5),
+                ThreadPoolExecutor(5) as pool,
+            ):
+                lock = self.lock_from_outside()
+                waiting = [pool.submit(log.append, strict()) for _ in range(5)]
+                time.sleep(service_module.LOCK_WAIT_SECONDS / 2)
+                lock.execute("ROLLBACK")
+                self.assertTrue(all(item.result().seq for item in waiting))
+        self.assertEqual(self.rows("log.gap"), [])
+
+    def test_a_long_lock_refuses_all_after_one_wait(self) -> None:
+        with (
+            mock.patch.object(storage_module, "BUSY_TIMEOUT_SECONDS", 5),
+            mock.patch.object(service_module, "BUSY_TIMEOUT_SECONDS", 5),
+            mock.patch.object(service_module, "LOCK_WAIT_SECONDS", 0.5),
+            mock.patch.object(service_module, "REFUSE_SECONDS", 2),
+        ):
+            log = self.make()
+            log.append(entry("auth.login"))
+            lock = self.lock_from_outside()
+
+            def refused(_: int) -> float:
+                started = time.monotonic()
+                with self.assertRaises(ActionLogWriteError) as raised:
+                    log.append(strict())
+                self.assertEqual(raised.exception.cause, ActionLogCause.LOCKED)
+                return time.monotonic() - started
+
+            with ThreadPoolExecutor(10) as pool:
+                durations = list(pool.map(refused, range(10)))
+            # nobody waits again after the first one has found the lock
+            self.assertLess(max(durations), 0.9)
+            lock.execute("ROLLBACK")
+            self.wait_for(lambda: log.writable)
+        (gap,) = self.rows("log.gap")
+        self.assertEqual(gap["details"]["refused"], {"video.delete": 10})
+
     def test_an_invalid_entry_keeps_the_whole_batch_out(self) -> None:
         log = self.make()
         self.lock_from_outside()
