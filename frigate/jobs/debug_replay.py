@@ -16,6 +16,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Optional, cast
 
+from frigate.action_log.own_reads import own_read
 from frigate.config import FrigateConfig
 from frigate.config.camera.updater import CameraConfigUpdatePublisher
 from frigate.const import (
@@ -345,15 +346,18 @@ class DebugReplayJobRunner(threading.Thread):
                 self._broadcast()
 
             try:
-                returncode, stderr = run_ffmpeg_with_progress(
-                    ffmpeg_cmd,
-                    expected_duration_seconds=max(
-                        0.0, self.job.end_ts - self.job.start_ts
-                    ),
-                    on_progress=_on_progress,
-                    process_started=self._record_proc,
-                    use_low_priority=True,
-                )
+                with own_read(
+                    self.job.source_camera, self.job.start_ts, self.job.end_ts
+                ):
+                    returncode, stderr = run_ffmpeg_with_progress(
+                        ffmpeg_cmd,
+                        expected_duration_seconds=max(
+                            0.0, self.job.end_ts - self.job.start_ts
+                        ),
+                        on_progress=_on_progress,
+                        process_started=self._record_proc,
+                        use_low_priority=True,
+                    )
             finally:
                 with self._proc_lock:
                     self._active_process = None

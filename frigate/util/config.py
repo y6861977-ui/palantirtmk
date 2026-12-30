@@ -13,6 +13,7 @@ from typing import Any
 
 from ruamel.yaml import YAML
 
+from frigate.action_log.guard import REFUSAL, find_action_log_setting
 from frigate.const import (
     BASE_DIR,
     CACHE_DIR,
@@ -1208,6 +1209,10 @@ def apply_section_update(camera_config, section: str, update: dict) -> str | Non
         RuntimeFilterConfig,
         RuntimeMotionConfig,
     )
+
+    found = find_action_log_setting(update, section)
+    if found is not None:
+        return f"{found} {REFUSAL}"
 
     current = getattr(camera_config, section, None)
     if current is None:

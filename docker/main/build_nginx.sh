@@ -2,7 +2,12 @@
 
 set -euxo pipefail
 
-NGINX_VERSION="1.30.7"
+NGINX_VERSION="1.30.9"
+# sha256 of the official https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz.
+# Verified against the PGP signature (nginx-${NGINX_VERSION}.tar.gz.asc) signed by
+# the nginx release key published at https://nginx.org/keys/arut.key
+# (Roman Arutyunyan, 4338 7825 DDB1 BB97 EC36  BA5D 007C 8D7C 15D8 7369).
+NGINX_SHA256="ac9d2bdee6da1f98e12eedf25775048dab2ca2253a4979f54f0402eaaf414039"
 VOD_MODULE_VERSION="v1.11.3"
 SET_MISC_MODULE_VERSION="v0.33"
 NGX_DEVEL_KIT_VERSION="v0.3.3"
@@ -27,6 +32,7 @@ export PATH="/usr/lib/ccache:$PATH"
 
 mkdir /tmp/nginx
 wget -nv https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz
+echo "${NGINX_SHA256}  nginx-${NGINX_VERSION}.tar.gz" | sha256sum -c -
 tar -zxf nginx-${NGINX_VERSION}.tar.gz -C /tmp/nginx --strip-components=1
 rm nginx-${NGINX_VERSION}.tar.gz
 mkdir /tmp/nginx-vod-module

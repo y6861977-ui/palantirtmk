@@ -18,6 +18,7 @@ from pydantic import (
 )
 from ruamel.yaml import YAML
 
+from frigate.action_log.guard import REFUSAL, find_action_log_setting
 from frigate.const import REGEX_JSON
 from frigate.detectors import ModelConfig
 from frigate.detectors.detector_config import DEFAULT_SCENE
@@ -35,7 +36,12 @@ from frigate.util.config import (
     get_relative_coordinates,
     migrate_frigate_config,
 )
-from frigate.util.env import EnvVars, candidate_env_vars, reload_sources
+from frigate.util.env import (
+    EnvVars,
+    candidate_env_vars,
+    reload_sources,
+    substitute_frigate_vars,
+)
 from frigate.util.image import create_mask
 from frigate.util.live_streams import (
     default_transcode_source,
@@ -537,6 +543,21 @@ def verify_lpr_and_face(
         )
 
 
+def _with_env_vars(value: Any) -> Any:
+    """Return a copy of a raw config with its {FRIGATE_*} placeholders filled in."""
+    if isinstance(value, str):
+        try:
+            return substitute_frigate_vars(value)
+        except ValueError:
+            # reported by the field that uses it
+            return value
+    if isinstance(value, Mapping):
+        return {key: _with_env_vars(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_with_env_vars(item) for item in value]
+    return value
+
+
 class FrigateConfig(FrigateBaseModel):
     version: str | None = Field(
         default=None,
@@ -1027,6 +1048,20 @@ class FrigateConfig(FrigateBaseModel):
             DEFAULT_SCENE,
         )
         return default
+
+    @model_validator(mode="before")
+    @classmethod
+    def refuse_action_log_paths(cls, data: Any) -> Any:
+        """Refuse settings that would let a program reach the action log."""
+        if isinstance(data, Mapping):
+            found = find_action_log_setting(data)
+            if found is None:
+                # the same with the placeholders filled in
+                with candidate_env_vars(data.get("environment_vars")):
+                    found = find_action_log_setting(_with_env_vars(data))
+            if found is not None:
+                raise ValueError(f"{found} {REFUSAL}")
+        return data
 
     @model_validator(mode="before")
     @classmethod

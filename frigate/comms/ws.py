@@ -8,7 +8,7 @@ import socket
 import struct
 import threading
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from wsgiref.simple_server import make_server
 
 from ws4py.server.wsgirefserver import (
@@ -19,6 +19,7 @@ from ws4py.server.wsgirefserver import (
 from ws4py.server.wsgiutils import WebSocketWSGIApplication
 from ws4py.websocket import WebSocket as WebSocket_
 
+from frigate.action_log.commands import CommandLog
 from frigate.comms.base_communicator import Communicator
 from frigate.config import FrigateConfig
 from frigate.const import (
@@ -43,7 +44,13 @@ from frigate.output.ws_auth import ws_has_camera_access
 from frigate.util.builtin import scope_stats_for_non_admin
 from frigate.util.origin import origin_allowed
 
+if TYPE_CHECKING:
+    from frigate.comms.dispatcher import Dispatcher
+
 logger = logging.getLogger(__name__)
+
+# the dispatcher takes a topic with one of these endings for a command
+_COMMAND_ENDINGS = ("set", "ptz", "suspend")
 
 # Internal IPC topics — NEVER allowed from WebSocket, regardless of role
 _WS_BLOCKED_TOPICS = frozenset(
@@ -580,6 +587,12 @@ class WebSocketClient(Communicator):
     def __init__(self, config: FrigateConfig) -> None:
         self.config = config
         self.websocket_server: WSGIServer | None = None
+        # set by FrigateApp; without a log no command is carried out
+        self.command_log = CommandLog()
+        self._command_router: Dispatcher | None = None
+
+    def attach_dispatcher(self, dispatcher: "Dispatcher") -> None:
+        self._command_router = dispatcher
 
     def subscribe(self, receiver: Callable) -> None:
         self._dispatcher = receiver
@@ -600,12 +613,14 @@ class WebSocketClient(Communicator):
                         "payload": json_message.get("payload"),
                     }
                 except Exception:
-                    logger.warning(
-                        f"Unable to parse websocket message as valid json: {message.data.decode('utf-8')}"
-                    )
+                    # not the text: it can hold anything
+                    logger.warning("Unable to parse websocket message as valid json")
                     return
 
                 topic = json_message["topic"]
+                if not isinstance(topic, str):
+                    logger.warning("Ignoring websocket message without a topic")
+                    return
 
                 # Authorization check (skip when environ is None — direct internal connection)
                 role_header = (
@@ -614,6 +629,11 @@ class WebSocketClient(Communicator):
                 # Read the config on every message: runtime updates (such as
                 # role edits) rebind client.config without a restart.
                 config = client.config
+                is_command = (
+                    client._command_router is not None
+                    and client._command_router.is_command_topic(topic)
+                    and topic != "onConnect"
+                )
                 if self.environ is not None and not _check_ws_authorization(
                     topic,
                     role_header,
@@ -626,13 +646,31 @@ class WebSocketClient(Communicator):
                         topic,
                         role_header,
                     )
+                    client.command_log.refuse_websocket(
+                        config, self.environ, topic if is_command else None
+                    )
+                    return
+
+                if not is_command and topic.endswith(_COMMAND_ENDINGS):
+                    # the dispatcher would guess what is meant, and the action
+                    # log could not say what was done
+                    logger.warning("Ignoring unknown websocket command")
+                    return
+
+                if is_command and not client.command_log.allow_websocket(
+                    config, self.environ, topic, json_message["payload"]
+                ):
                     return
 
                 logger.debug(f"Publishing mqtt message from websockets at {topic}.")
-                self.receiver(
-                    topic,
-                    json_message["payload"],
-                )
+                # a raise here would end the connection
+                try:
+                    self.receiver(
+                        topic,
+                        json_message["payload"],
+                    )
+                except Exception:
+                    logger.exception("Error handling websocket message")
 
         # start a websocket server on 5002
         WebSocketWSGIHandler.http_version = "1.1"
