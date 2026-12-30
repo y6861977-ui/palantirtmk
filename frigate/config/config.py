@@ -12,6 +12,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -110,6 +111,59 @@ DEFAULT_MODEL = {
 }
 NEW_CONFIG_MODELS = [{"devices": ["openvino:CPU"], **DEFAULT_MODEL}]
 DEFAULT_DETECT_DIMENSIONS = {"width": 1280, "height": 720}
+
+# Models whose original licence is non-commercial (InsightFace, jina-clip-v2)
+# or unclear (FaceNet weights, YOLOv9 plate weights, iNaturalist-trained
+# bird model). They must not run while the product is sold unless the
+# operator sets allow_restricted_models: true. See docs/product/model-licenses.md.
+RESTRICTED_MODEL_FEATURES = {
+    "semantic_search": "smart search model jinav2 (jina-clip-v2, CC-BY-NC-4.0, no commercial use)",
+    "face_recognition": "face recognition (InsightFace/FaceNet weights, non-commercial or unclear licence)",
+    "bird": "bird classification (iNaturalist-trained model, unclear licence)",
+    "lpr": "license plate recognition (YOLOv9 weights, unclear licence)",
+}
+
+
+def _raw_section(raw: dict[str, Any], key: str) -> dict[str, Any]:
+    section = raw.get(key)
+    return section if isinstance(section, dict) else {}
+
+
+def restricted_models_in_raw_config(raw: dict[str, Any]) -> list[str]:
+    """Names of restricted features that a raw config switches on."""
+    restricted = []
+
+    if _raw_section(raw, "semantic_search").get("model") == "jinav2" and _raw_section(
+        raw, "semantic_search"
+    ).get("enabled", True):
+        restricted.append("semantic_search")
+
+    if _raw_section(raw, "face_recognition").get("enabled", False):
+        restricted.append("face_recognition")
+
+    if _raw_section(_raw_section(raw, "classification"), "bird").get("enabled", False):
+        restricted.append("bird")
+
+    if _raw_section(raw, "lpr").get("enabled", False):
+        restricted.append("lpr")
+
+    return restricted
+
+
+def disable_restricted_models(raw: dict[str, Any]) -> list[str]:
+    """Switch restricted features off in a raw config; returns what changed."""
+    disabled = restricted_models_in_raw_config(raw)
+
+    if "semantic_search" in disabled:
+        raw["semantic_search"]["enabled"] = False
+    if "face_recognition" in disabled:
+        raw["face_recognition"]["enabled"] = False
+    if "bird" in disabled:
+        raw.setdefault("classification", {}).setdefault("bird", {})["enabled"] = False
+    if "lpr" in disabled:
+        raw["lpr"]["enabled"] = False
+
+    return [RESTRICTED_MODEL_FEATURES[name] for name in disabled]
 
 
 def _render_default_yaml(data: dict) -> str:
@@ -538,6 +592,16 @@ def verify_lpr_and_face(
 
 
 class FrigateConfig(FrigateBaseModel):
+    # features switched off at startup because they use a model with a
+    # non-commercial or unclear licence and allow_restricted_models is off;
+    # set by load(), read by the app to raise a notice
+    _restricted_models_disabled: list[str] = PrivateAttr(default_factory=list)
+
+    @property
+    def restricted_models_disabled(self) -> list[str]:
+        """Human-readable names of features switched off by the model policy."""
+        return self._restricted_models_disabled
+
     version: str | None = Field(
         default=None,
         title="Current config version",
@@ -710,6 +774,16 @@ class FrigateConfig(FrigateBaseModel):
         default_factory=LicensePlateRecognitionConfig,
         title="License Plate Recognition",
         description="License plate recognition settings including detection thresholds, formatting, and known plates.",
+    )
+
+    allow_restricted_models: bool = Field(
+        default=False,
+        title="Allow restricted models",
+        description=(
+            "Allow models with a non-commercial or unclear licence (jina-clip-v2, "
+            "face recognition, bird classification, license plate recognition). "
+            "Off by default; enable only with explicit permission."
+        ),
     )
 
     camera_groups: dict[str, CameraGroupConfig] = Field(
@@ -1061,6 +1135,30 @@ class FrigateConfig(FrigateBaseModel):
 
         # set notifications state
         self.notifications.enabled_in_config = self.notifications.enabled
+
+        # while the product is sold, models with a non-commercial or unclear
+        # licence need an explicit opt-in; without it, refuse with a clear text
+        if not self.allow_restricted_models:
+            restricted = []
+            if (
+                self.semantic_search.enabled
+                and self.semantic_search.model == SemanticSearchModelEnum.jinav2
+            ):
+                restricted.append(RESTRICTED_MODEL_FEATURES["semantic_search"])
+            if self.face_recognition.enabled:
+                restricted.append(RESTRICTED_MODEL_FEATURES["face_recognition"])
+            if self.classification.bird.enabled:
+                restricted.append(RESTRICTED_MODEL_FEATURES["bird"])
+            if self.lpr.enabled:
+                restricted.append(RESTRICTED_MODEL_FEATURES["lpr"])
+            if restricted:
+                raise ValueError(
+                    "Models with a non-commercial or unclear licence are not "
+                    "allowed while the product is sold: "
+                    + "; ".join(restricted)
+                    + ". To allow them expressly, set allow_restricted_models: "
+                    "true in config.yml. See docs/product/model-licenses.md."
+                )
 
         default_role = (self.proxy.default_role or "").lower()
         if default_role != "none" and default_role not in {
@@ -1538,7 +1636,30 @@ class FrigateConfig(FrigateBaseModel):
                 )
 
             f.seek(0)
-            return FrigateConfig.parse(f, **kwargs)
+            raw_content = f.read()
+
+        # recovery mode goes through the normal parse untouched
+        if kwargs.get("safe_load"):
+            return cls.parse(raw_content, **kwargs)
+
+        reload_sources()
+
+        raw_config = yaml.load(raw_content)
+        if not isinstance(raw_config, dict):
+            raw_config = {}
+
+        # an existing config that already uses a restricted model starts
+        # normally with the feature switched off and a notice, never a crash
+        disabled = []
+        if not raw_config.get("allow_restricted_models", False):
+            disabled = disable_restricted_models(raw_config)
+
+        config = cls.parse_object(
+            raw_config,
+            **{k: v for k, v in kwargs.items() if k in ("plus_api", "install")},
+        )
+        config._restricted_models_disabled = disabled
+        return config
 
     @classmethod
     def parse(cls, config, *, is_json=None, safe_load=False, **context):

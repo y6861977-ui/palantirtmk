@@ -76,7 +76,7 @@ from frigate.models import (
     Trigger,
     User,
 )
-from frigate.notices import install_registry
+from frigate.notices import install_registry, raise_notice
 from frigate.notices.registry import NoticeRegistry
 from frigate.object_detection.base import ObjectDetectProcess
 from frigate.object_detection.util import create_detection_input_shm
@@ -751,6 +751,13 @@ class FrigateApp:
         self.dispatcher.restore_runtime_state()
 
         self.init_auth()
+
+        # features switched off at startup by the model licence policy
+        if self.config.restricted_models_disabled:
+            raise_notice(
+                "restricted_models_disabled",
+                params={"models": ", ".join(self.config.restricted_models_disabled)},
+            )
 
         try:
             uvicorn.run(

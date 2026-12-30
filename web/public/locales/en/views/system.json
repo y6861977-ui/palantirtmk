@@ -59,7 +59,8 @@
         "failed_login_other": "Failed login attempts for {{user}}",
         "update_available": "Frigate {{version}} is available",
         "analytics_prompt": "Consider sharing anonymous usage statistics to help the developers improve Frigate",
-        "models_missing": "Smart search, faces and plates need the model files for {{model}} ({{files}}), which are not on this machine and cannot be downloaded. Connect the machine to the internet once, or copy the files from the installer USB drive"
+        "models_missing": "Smart search, faces and plates need the model files for {{model}} ({{files}}), which are not on this machine and cannot be downloaded. Connect the machine to the internet once, or copy the files from the installer USB drive",
+        "restricted_models_disabled": "Switched off because of the model licence: {{models}}. These models may not be sold or their licence is unclear, so they stay off until allow_restricted_models is set to true in config.yml"
       },
       "streamPrefix": "Stream {{index}}: {{message}}",
       "streamPrefixRestream": "Stream {{index}} (via go2rtc): {{message}}",

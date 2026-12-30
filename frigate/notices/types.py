@@ -89,6 +89,15 @@ _KINDS = (
         link="/settings?page=systemModels",
         counts_repeats=False,
     ),
+    # a feature was switched off at startup because its model has a
+    # non-commercial or unclear licence and it is not expressly allowed
+    NoticeKind(
+        "restricted_models_disabled",
+        NoticeSeverity.warning,
+        "system",
+        link="/settings",
+        counts_repeats=False,
+    ),
     NoticeKind(
         "object_processing_behind",
         NoticeSeverity.warning,
