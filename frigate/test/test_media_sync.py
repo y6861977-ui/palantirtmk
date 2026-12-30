@@ -1,14 +1,46 @@
 """Tests for media sync orphan cleanup."""
 
+import json
 import os
 import tempfile
+import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from peewee import SqliteDatabase
 
+from frigate.config import FrigateConfig
+from frigate.jobs.manager import clear_current_job
+from frigate.jobs.media_sync import (
+    MediaSyncJob,
+    MediaSyncRunner,
+    get_media_sync_job_by_id,
+    start_media_sync_job,
+)
 from frigate.models import Export, ExportCase
 from frigate.util.media import sync_exports
+
+
+def job_state_config() -> FrigateConfig:
+    """A config whose camera carries credentials, like a customer system."""
+    return FrigateConfig(
+        **{
+            "mqtt": {"host": "mqtt"},
+            "cameras": {
+                "front_door": {
+                    "ffmpeg": {
+                        "inputs": [
+                            {
+                                "path": "rtsp://admin:secret123@10.0.0.1:554/video",
+                                "roles": ["detect", "record"],
+                            }
+                        ]
+                    },
+                    "detect": {"height": 1080, "width": 1920, "fps": 5},
+                }
+            },
+        }
+    )
 
 
 class TestSyncExports(unittest.TestCase):
@@ -59,6 +91,51 @@ class TestSyncExports(unittest.TestCase):
         self.assertEqual(sorted(result.orphan_paths), sorted([orphan_jpg, orphan_webp]))
         self.assertEqual(result.orphans_deleted, 2)
         self.assertEqual(sorted(os.listdir(self.thumb_dir)), ["0.webp", "1.jpg"])
+
+
+class TestMediaSyncJobState(unittest.TestCase):
+    """The job state goes to every subscriber, so it holds no camera data."""
+
+    def test_the_job_dictionary_has_no_camera_data_and_serializes(self):
+        # the runner thread is not started; only the job state is examined
+        with patch.object(MediaSyncRunner, "start", lambda self: None):
+            job_id = start_media_sync_job(
+                dry_run=True,
+                media_types=["recordings"],
+                cameras=job_state_config().cameras,
+            )
+
+        self.assertIsNotNone(job_id)
+        self.addCleanup(clear_current_job, "media_sync", job_id)
+        job = get_media_sync_job_by_id(job_id)
+        self.assertIsNotNone(job)
+
+        for status in ("queued", "running", "success"):
+            with self.subTest(status=status):
+                job.status = status
+                if status != "queued":
+                    job.start_time = time.time()
+                if status == "success":
+                    job.end_time = time.time()
+                    job.results = {
+                        "recordings": {"orphans_found": 0, "orphans_deleted": 0}
+                    }
+
+                state = job.to_dict()
+                self.assertNotIn("cameras", state)
+                json.dumps(state)
+
+    def test_the_runner_hands_the_camera_configs_to_the_sync(self):
+        config = job_state_config()
+        job = MediaSyncJob()
+        runner = MediaSyncRunner(job, cameras=config.cameras)
+        runner.requestor = MagicMock()
+
+        with patch("frigate.jobs.media_sync.sync_all_media") as sync:
+            sync.return_value = MagicMock()
+            runner.run()
+
+        self.assertIs(sync.call_args.kwargs["cameras"], config.cameras)
 
 
 if __name__ == "__main__":
