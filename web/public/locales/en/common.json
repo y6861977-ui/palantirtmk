@@ -279,6 +279,16 @@
       "anonymous": "anonymous",
       "logout": "Logout",
       "setPassword": "Set Password"
+    },
+    "nav": {
+      "label": "Main menu",
+      "cameras": "Cameras",
+      "archive": "Archive",
+      "search": "Search",
+      "downloads": "Downloads",
+      "more": "More",
+      "moreTooltip": "Language, appearance, system",
+      "problems": "Problems"
     }
   },
   "toast": {
@@ -364,5 +374,8 @@
     "action": {
       "toggleTheme": "Toggle light and dark mode"
     }
+  },
+  "product": {
+    "name": "Video Surveillance"
   }
 }

@@ -85,21 +85,20 @@ export default function AccountSettings({ className }: AccountSettingsProps) {
       <Tooltip>
         <Trigger asChild>
           <TooltipTrigger asChild>
-            <div
+            <button
+              type="button"
+              aria-label={t("menu.user.account", { ns: "common" })}
               className={cn(
-                "flex flex-col items-center justify-center",
-                isDesktop
-                  ? "cursor-pointer rounded-lg bg-secondary text-secondary-foreground hover:bg-muted"
-                  : "text-secondary-foreground",
+                "flex size-11 items-center justify-center rounded-lg text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 className,
               )}
             >
-              <VscAccount className="size-5 md:m-[6px]" />
-            </div>
+              <VscAccount className="size-6" aria-hidden />
+            </button>
           </TooltipTrigger>
         </Trigger>
         <TooltipPortal>
-          <TooltipContent side="right" sideOffset={5}>
+          <TooltipContent side="bottom">
             <p>{t("menu.user.account", { ns: "common" })}</p>
           </TooltipContent>
         </TooltipPortal>

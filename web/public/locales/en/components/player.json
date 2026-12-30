@@ -58,5 +58,6 @@
       "playRecordingsFailed": "Failed to play recordings (error {{code}}): {{message}}"
     }
   },
-  "videoUnavailable": "Video not available"
+  "videoUnavailable": "Video not available",
+  "openCamera": "Open camera {{cameraName}}"
 }

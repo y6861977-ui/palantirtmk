@@ -145,8 +145,11 @@ class TestCleanupCursors(unittest.TestCase):
         self._insert_recordings(0, 1000)
 
         with patch("frigate.storage.clear_and_unlink", side_effect=PermissionError):
-            self._storage_maintainer().reduce_storage_consumption()
+            with self.assertLogs("frigate.storage", "ERROR") as logs:
+                self._storage_maintainer().reduce_storage_consumption()
 
+        # an error without a text still has to say what it was
+        self.assertIn("PermissionError", logs.output[0])
         self.assertFalse(self._query_is_open())
 
     def test_storage_cleanup_skips_a_file_it_cannot_delete(self) -> None:

@@ -20,11 +20,13 @@ import useSWR from "swr";
 
 import { FaCheck } from "react-icons/fa";
 import { MdCircle } from "react-icons/md";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 
 export default function Statusbar() {
   const { t } = useTranslation(["views/system"]);
   const isAdmin = useIsAdmin();
+  const location = useLocation();
+  const liveDashboard = location.pathname === "/" && !location.hash;
 
   const messages = useStatusMessages();
 
@@ -157,13 +159,16 @@ export default function Statusbar() {
             <FaCheck className="size-3 text-green-500" />
             {t("stats.healthy")}
           </Link>
-        ) : messages.length === 1 ? (
+        ) : messages.length === 1 && !liveDashboard ? (
           <StatusMessageItem
             message={messages[0]}
             className="whitespace-nowrap"
           />
         ) : (
-          <StatusMessagesPopover messages={messages} />
+          <StatusMessagesPopover
+            messages={messages}
+            countOnly={liveDashboard}
+          />
         )}
         {isAdmin && <StatusBarNotices />}
       </div>
@@ -173,10 +178,14 @@ export default function Statusbar() {
 
 type StatusMessagesPopoverProps = {
   messages: StatusMessage[];
+  countOnly?: boolean;
 };
 
 /** The most severe message and a count of the rest, which open the full list. */
-function StatusMessagesPopover({ messages }: StatusMessagesPopoverProps) {
+function StatusMessagesPopover({
+  messages,
+  countOnly,
+}: StatusMessagesPopoverProps) {
   const { t } = useTranslation(["views/system"]);
   const [open, setOpen] = useState(false);
   const [first, ...rest] = messages;
@@ -188,13 +197,26 @@ function StatusMessagesPopover({ messages }: StatusMessagesPopoverProps) {
           type="button"
           className="flex items-center gap-2 text-sm hover:underline"
         >
-          <StatusMessageItem
-            message={{ ...first, link: undefined }}
-            className="whitespace-nowrap"
-          />
-          <span className="shrink-0 rounded-full bg-secondary px-1.5 text-xs text-secondary-foreground">
-            {t("stats.moreMessages", { count: rest.length })}
-          </span>
+          {countOnly ? (
+            <span
+              className={cn(
+                "whitespace-nowrap",
+                first.severity === "error" && "text-danger",
+              )}
+            >
+              {t("stats.statusMessages", { count: messages.length })}
+            </span>
+          ) : (
+            <>
+              <StatusMessageItem
+                message={{ ...first, link: undefined }}
+                className="whitespace-nowrap"
+              />
+              <span className="shrink-0 rounded-full bg-secondary px-1.5 text-xs text-secondary-foreground">
+                {t("stats.moreMessages", { count: rest.length })}
+              </span>
+            </>
+          )}
         </button>
       </PopoverTrigger>
       <PopoverContent side="top" align="end" className="w-auto max-w-md">
