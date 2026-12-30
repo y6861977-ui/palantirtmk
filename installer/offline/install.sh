@@ -702,7 +702,8 @@ copy_settings() {
   [ "$(free_mb "$PTMK_ROOT")" -ge $((size * 3 + 200)) ] || { warn "мало места для копии настроек"; return 1; }
   rm -rf "$part"
   mkdir -p "$part"
-  tar -czpf "$part/config.tgz" -C "$PTMK_ROOT" config || return 1
+  # the reserve is random data that the program makes again
+  tar -czpf "$part/config.tgz" --exclude=config/action_log/reserve.bin -C "$PTMK_ROOT" config || return 1
   finish_copy "$part" || { warn "копия настроек не прошла проверку, база данных может быть повреждена"; return 1; }
   mv -T "$part" "$BACKUP"
 }
@@ -857,10 +858,10 @@ ask_old_settings() {
     say "  Журнала действий в этой копии нет, он начнётся заново."
   else
     say "  Журнал действий вернётся вместе с ними, по день и час копии. Того, что"
-    say "  было записано в него позже, в копии нет, и программа может об этом предупредить."
+    say "  было записано в него позже, в копии нет, и программа отметит это в журнале."
   fi
   say "  Если ответить «нет», старые записи не будут видны в программе, а журнал"
-  say "  начнётся заново. Прежний журнал останется в копии на диске архива."
+  say "  начнётся заново, с отметкой о потере. Прежний останется в копии на диске архива."
   if ask_yes "Вернуть настройки?"; then RESTORE="$last"; fi
 }
 

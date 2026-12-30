@@ -17,6 +17,8 @@ import sys
 
 DATABASE = "frigate.db"
 LOG = os.path.join("action_log", "action_log.db")
+# 64 MB of random data that the program sets aside for a full disk and makes again
+RESERVE = os.path.join("action_log", "reserve.bin")
 SIDECARS = ("-wal", "-shm", "-journal")
 
 
@@ -85,7 +87,7 @@ def snapshot(source, target):
         for name in files:
             path = os.path.join(folder, name)
             base = next((name.removesuffix(s) for s in SIDECARS if name.endswith(s)), None)
-            if name in done or base in done:
+            if name in done or base in done or os.path.relpath(path, source) == RESERVE:
                 continue
             if os.path.islink(path) or os.path.isfile(path):
                 copy_plain(path, os.path.join(there, name))

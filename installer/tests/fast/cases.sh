@@ -37,6 +37,17 @@ os._exit(0)" "$1"; }
 intact() { PYTHONPATH=/app python3 -c "
 from storage import ActionLog
 result = ActionLog.open('$R/config/action_log/action_log.db').verify(); print(result); raise SystemExit(not result.valid)"; }
+# the mark on the recordings disk (checkpoint.py) names the last entry; does the
+# program find a loss when it compares the log with it?
+mark() { PYTHONPATH=/app python3 -c "
+from storage import ActionLog
+print(*ActionLog.open('$R/config/action_log/action_log.db').head())"; }
+loss() { PYTHONPATH=/app python3 -c "
+import sys
+from storage import ActionLog
+log = ActionLog.open('$R/config/action_log/action_log.db')
+found = ActionLog._find_loss(log._conn, log.head()[0], (int(sys.argv[1]), sys.argv[2]))
+print(found['reason'] if found else 'none')" $1; }
 no_password() { refuse "$1" grep -qE 'пароль: +[0-9a-f]{32}' /tmp/log; }
 break_database() { dd if=/dev/urandom of=$R/config/frigate.db bs=4096 seek=1 count=1 conv=notrunc status=none; }
 SETTINGS=$A/ptmk-settings
@@ -183,8 +194,8 @@ refuse "the first copy is unchanged" bash -c "ls $R/backups/same | grep part"
 echo "--- action log"
 says_log() { check "$1" grep -qF "$2" <<<"$(actions)"; }
 # (the rollback above) version 3 wrote into the log, the last entry only in -wal
-fresh; run "yes\n1\nERASE\n4\n"; run "" /media/kit2; act before; touch $R/config/broken-3; run "" /media/kit3; act after-update
-ptmk "да\n" rollback; says "rollback says that the log stays" "Журнал действий назад не вернётся"
+fresh; run "yes\n1\nERASE\n4\n"; run "" /media/kit2; act before; touch $R/config/broken-3; run "" /media/kit3; act after-update; m=$(mark)
+ptmk "да\n" rollback; check "the program finds no loss after a rollback" test "$(loss "$m")" = none; says "rollback says that the log stays" "Журнал действий назад не вернётся"
 check "rollback keeps the newest log" test "$(actions)" = "start.1 start.2 before start.3 after-update start.2"
 check "and its chain is intact" intact
 act later; rm $R/config/broken-3 2>/dev/null; run "" /media/kit3; check "the next update goes on with it" test "$(actions)" = "start.1 start.2 before start.3 after-update start.2 later start.3"
@@ -245,11 +256,13 @@ says "full disk: refused" "мало места для копии"; check "the la
 umount $A; ptmk "" backup; says "no disk: refused" "диск записей не подключён"; check "nothing on the system disk" test -z "$(ls -A $A)"
 
 echo "--- system disk is lost"
-fresh; run "yes\n1\nERASE\n4\n"; echo "# customer change" >> $R/config/config.yml; act one; ptmk "" backup; act lost; echo x > $A/recordings/video.mp4
+fresh; run "yes\n1\nERASE\n4\n"; echo "# customer change" >> $R/config/config.yml; act one; head -c 300000 /dev/urandom > $R/config/action_log/reserve.bin; ptmk "" backup
+check "the reserve of the log is not copied" test "$(find "$SETTINGS" -name config.tgz -size +200k | wc -l)" = 0
+act lost; act lost; act lost; m=$(mark); echo x > $A/recordings/video.mp4
 new_system_disk; : > /fake/writes; run "yes\n1\nyes\nyes\n4\n"
 says "the log is named in the question" "Журнал действий вернётся вместе с ними, по день и час копии"
 check "settings are back" grep -q "customer change" $R/config/config.yml; check "users are back" test "$(users)" = 1
-check "log is back up to the copy" test "$(actions)" = "start.1 one start.1"; check "chain is intact" intact
+check "the program finds what is lost" test "$(loss "$m")" = rolled_back; check "log is back up to the copy" test "$(actions)" = "start.1 one start.1"; check "chain is intact" intact
 check "recordings are there, nothing was erased" bash -c "test -s $A/recordings/video.mp4 && ! test -s /fake/writes"; no_password "old password stays"
 echo x >> "$SETTINGS/$(ls $SETTINGS | tail -n 1)/config.tgz"
 new_system_disk; run "yes\n1\nyes\nyes\n4\n"; says "damaged newest copy: the older one is taken" "беру более старую"; check "and works" test "$(users)" = 1
