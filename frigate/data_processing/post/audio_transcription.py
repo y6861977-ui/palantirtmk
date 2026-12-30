@@ -1,7 +1,6 @@
 """Handle post-processing for audio transcription."""
 
 import logging
-import os
 import threading
 from typing import Any
 
@@ -11,12 +10,11 @@ from frigate.comms.inter_process import InterProcessRequestor
 from frigate.config import FrigateConfig
 from frigate.config.classification import AudioTranscriptionModelEnum
 from frigate.const import (
-    MODEL_CACHE_DIR,
     UPDATE_AUDIO_TRANSCRIPTION_STATE,
     UPDATE_EVENT_DESCRIPTION,
 )
-from frigate.data_processing.common.audio_transcription.whisper import (
-    load_faster_whisper,
+from frigate.data_processing.common.audio_transcription.model import (
+    load_whisper_model,
 )
 from frigate.data_processing.types import PostProcessDataEnum
 from frigate.embeddings.embeddings import Embeddings
@@ -40,7 +38,7 @@ class AudioTranscriptionPostProcessor(PostProcessorApi):
         self,
         config: FrigateConfig,
         requestor: InterProcessRequestor,
-        embeddings: Embeddings,
+        embeddings: Embeddings | None,
         metrics: DataProcessorMetrics,
         genai_manager: GenAIClientManager | None = None,
     ):
@@ -62,30 +60,12 @@ class AudioTranscriptionPostProcessor(PostProcessorApi):
             # downloads several hundred MB on first use
             return
 
-        # faster-whisper handles model downloading automatically
-        self.model_path = os.path.join(MODEL_CACHE_DIR, "whisper")
-        os.makedirs(self.model_path, exist_ok=True)
-
-        self.__build_recognizer()
-
-    def __build_recognizer(self) -> None:
-        try:
-            # Import dynamically to avoid crashes on systems without AVX support
-            faster_whisper = load_faster_whisper()
-
-            self.recognizer = faster_whisper.WhisperModel(
-                model_size_or_path="small",
-                device="cuda"
-                if self.config.audio_transcription.device == "GPU"
-                else "cpu",
-                download_root=self.model_path,
-                local_files_only=False,  # Allow downloading if not cached
-                compute_type="int8",
-            )
-            logger.debug("Audio transcription (recordings) initialized")
-        except Exception as e:
-            logger.error(f"Failed to initialize recordings audio transcription: {e}")
-            self.recognizer = None
+        self.recognizer = load_whisper_model(
+            "small",
+            device="cuda" if config.audio_transcription.device == "GPU" else "cpu",
+            compute_type="int8",
+        )
+        logger.debug("Audio transcription (recordings) initialized")
 
     def process_data(
         self, data: dict[str, Any], data_type: PostProcessDataEnum
@@ -155,7 +135,7 @@ class AudioTranscriptionPostProcessor(PostProcessorApi):
             )
 
             # Embed the description if semantic search is enabled
-            if self.config.semantic_search.enabled:
+            if self.config.semantic_search.enabled and self.embeddings is not None:
                 self.embeddings.embed_description(event_id, transcription)
 
         except DoesNotExist:
@@ -195,7 +175,7 @@ class AudioTranscriptionPostProcessor(PostProcessorApi):
             logger.debug("Recognizer not initialized")
             return None
 
-        try:  # type: ignore[unreachable]
+        try:
             # ffmpeg already decoded the recording, so whisper gets the samples
             # and never needs a decoder of its own
             samples = wav_to_float32(audio_data)

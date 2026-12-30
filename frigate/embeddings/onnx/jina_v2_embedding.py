@@ -3,7 +3,6 @@
 import io
 import logging
 import os
-import shutil
 import threading
 
 import numpy as np
@@ -51,48 +50,13 @@ class JinaV2Embedding(BaseEmbedding):
         self.requestor = requestor
         self.model_size = model_size
         self.device = device
-        self.download_path = os.path.join(MODEL_CACHE_DIR, self.model_name)
         self.tokenizer = None
         self.image_processor = None
-        self.runner = None
 
         # Lock to prevent concurrent calls (text and vision share this instance)
         self._call_lock = threading.Lock()
 
-        # download the model and tokenizer
-        files_names = list(self.download_urls.keys()) + [self.tokenizer_file]
-
-        # an interrupted download leaves the hub cache without the saved tokenizer
-        tokenizer_path = os.path.join(self.download_path, self.tokenizer_file)
-        if os.path.isdir(tokenizer_path) and not os.path.exists(
-            os.path.join(tokenizer_path, "tokenizer_config.json")
-        ):
-            shutil.rmtree(tokenizer_path)
-
-        if not all(
-            os.path.exists(os.path.join(self.download_path, n)) for n in files_names
-        ):
-            logger.debug(f"starting model download for {self.model_name}")
-            self.downloader = ModelDownloader(
-                model_name=self.model_name,
-                download_path=self.download_path,
-                file_names=files_names,
-                download_func=self._download_model,
-            )
-            self.downloader.ensure_model_files()
-            # Avoid lazy loading in worker threads: block until downloads complete
-            # and load the model on the main thread during initialization.
-            self._load_model_and_utils()
-        else:
-            self.downloader = None
-            ModelDownloader.mark_files_state(
-                self.requestor,
-                self.model_name,
-                files_names,
-                ModelStatusTypesEnum.downloaded,
-            )
-            self._load_model_and_utils()
-            logger.debug(f"models are already downloaded for {self.model_name}")
+        self._prepare_files()
 
     def _download_model(self, path: str):
         try:
@@ -131,9 +95,7 @@ class JinaV2Embedding(BaseEmbedding):
 
     def _load_model_and_utils(self):
         if self.runner is None:
-            if self.downloader:
-                self.downloader.wait_for_download()
-
+            self._loading = self.tokenizer_file
             tokenizer_path = os.path.join(
                 f"{MODEL_CACHE_DIR}/{self.model_name}/tokenizer"
             )
@@ -143,6 +105,7 @@ class JinaV2Embedding(BaseEmbedding):
                 clean_up_tokenization_spaces=True,
             )
 
+            self._loading = self.model_file
             self.runner = get_optimized_runner(
                 os.path.join(self.download_path, self.model_file),
                 self.device,
@@ -223,7 +186,7 @@ class JinaV2Embedding(BaseEmbedding):
                     "embedding_type must be specified either in __init__ or __call__"
                 )
 
-            self._load_model_and_utils()
+            self.load()
             processed = self._preprocess_inputs(inputs)
             batch_size = len(processed)
 

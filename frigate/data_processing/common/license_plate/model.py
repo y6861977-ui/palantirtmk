@@ -5,6 +5,7 @@ from frigate.embeddings.onnx.lpr_embedding import (
     PaddleOCRDetection,
     PaddleOCRRecognition,
 )
+from frigate.util.downloader import load_all
 
 from ...types import DataProcessorModelRunner
 
@@ -31,7 +32,9 @@ class LicensePlateModelRunner(DataProcessorModelRunner):
         )
 
         # Load all models once
-        self.detection_model._load_model_and_utils()
-        self.classification_model._load_model_and_utils()
-        self.recognition_model._load_model_and_utils()
-        self.yolov9_detection_model._load_model_and_utils()
+        load_all(
+            self.detection_model.load,
+            self.classification_model.load,
+            self.recognition_model.load,
+            self.yolov9_detection_model.load,
+        )

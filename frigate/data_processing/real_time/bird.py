@@ -14,7 +14,9 @@ from frigate.comms.event_metadata_updater import (
 from frigate.config import FrigateConfig
 from frigate.const import MODEL_CACHE_DIR
 from frigate.log import suppress_stderr_during
+from frigate.util.downloader import ModelDownloader, load_all, load_model
 from frigate.util.image import calculate_region
+from frigate.util.tflite import check_tflite_model
 
 from ..types import DataProcessorMetrics
 from .api import RealTimeProcessorApi
@@ -25,6 +27,8 @@ except ModuleNotFoundError:
     from ai_edge_litert.interpreter import Interpreter
 
 logger = logging.getLogger(__name__)
+
+BIRD_MODEL_DIR = os.path.join(MODEL_CACHE_DIR, "bird")
 
 
 class BirdRealTimeProcessor(RealTimeProcessorApi):
@@ -45,62 +49,64 @@ class BirdRealTimeProcessor(RealTimeProcessorApi):
         GITHUB_RAW_ENDPOINT = os.environ.get(
             "GITHUB_RAW_ENDPOINT", "https://raw.githubusercontent.com"
         )
-        download_path = os.path.join(MODEL_CACHE_DIR, "bird")
         self.model_files = {
             "bird.tflite": f"{GITHUB_RAW_ENDPOINT}/google-coral/test_data/master/mobilenet_v2_1.0_224_inat_bird_quant.tflite",
             "birdmap.txt": f"{GITHUB_RAW_ENDPOINT}/google-coral/test_data/master/inat_bird_labels.txt",
         }
 
         if not all(
-            os.path.exists(os.path.join(download_path, n))
-            for n in self.model_files.keys()
+            os.path.exists(os.path.join(BIRD_MODEL_DIR, n)) for n in self.model_files
         ):
-            # conditionally import ModelDownloader
-            from frigate.util.downloader import ModelDownloader
-
-            self.downloader = ModelDownloader(
+            downloader = ModelDownloader(
                 model_name="bird",
-                download_path=download_path,
+                download_path=BIRD_MODEL_DIR,
                 file_names=list(self.model_files.keys()),
                 download_func=self.__download_models,
-                complete_func=self.__build_detector,
             )
-            self.downloader.ensure_model_files()
-        else:
-            self.__build_detector()
+            downloader.ensure_model_files()
+            downloader.wait_for_download()
+
+        load_all(
+            lambda: load_model(
+                "bird", BIRD_MODEL_DIR, ["bird.tflite"], self.__build_detector
+            ),
+            lambda: load_model(
+                "bird", BIRD_MODEL_DIR, ["birdmap.txt"], self.__load_labels
+            ),
+        )
 
     def __download_models(self, path: str) -> None:
         try:
             file_name = os.path.basename(path)
-
-            # conditionally import ModelDownloader
-            from frigate.util.downloader import ModelDownloader
-
             ModelDownloader.download_from_url(self.model_files[file_name], path)
         except Exception as e:
             logger.error(f"Failed to download {path}: {e}")
 
     def __build_detector(self) -> None:
+        model_path = os.path.join(BIRD_MODEL_DIR, "bird.tflite")
+        check_tflite_model(model_path)
+
         # Suppress TFLite delegate creation messages that bypass Python logging
         with suppress_stderr_during("tflite_interpreter_init"):
             self.interpreter = Interpreter(
-                model_path=os.path.join(MODEL_CACHE_DIR, "bird/bird.tflite"),
+                model_path=model_path,
                 num_threads=2,
             )
             self.interpreter.allocate_tensors()
         self.tensor_input_details = self.interpreter.get_input_details()
         self.tensor_output_details = self.interpreter.get_output_details()
 
-        i = 0
+    def __load_labels(self) -> None:
+        with open(os.path.join(BIRD_MODEL_DIR, "birdmap.txt"), encoding="utf-8") as f:
+            for i, line in enumerate(f):
+                self.labelmap[i] = line[line.find("(") + 1 : line.find(")")]
 
-        with open(os.path.join(MODEL_CACHE_DIR, "bird/birdmap.txt")) as f:
-            line = f.readline()
-            while line:
-                start = line.find("(")
-                end = line.find(")")
-                self.labelmap[i] = line[start + 1 : end]
-                i += 1
-                line = f.readline()
+        # one name for every result of the model, a cut file has fewer
+        if (
+            self.tensor_output_details
+            and len(self.labelmap) < self.tensor_output_details[0]["shape"][-1]
+        ):
+            raise ValueError(f"only {len(self.labelmap)} names in the file")
 
     def process_frame(self, obj_data: dict[str, Any], frame: np.ndarray) -> None:
         if (

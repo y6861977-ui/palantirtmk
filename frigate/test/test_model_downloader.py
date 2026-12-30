@@ -1,23 +1,27 @@
 """Tests for the model download failure notice."""
 
-import os
+import shutil
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
 from frigate.util import downloader
-from frigate.util.downloader import ModelDownloader
+from frigate.util.downloader import (
+    ModelDownloader,
+    ModelUnavailableError,
+    load_model,
+)
 
 
 class TestModelDownloadNotice(unittest.TestCase):
+    """The function that needs the file has the notice, not the download."""
+
     def setUp(self):
         self.download_path = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.download_path, ignore_errors=True)
         downloader.last_download_error.clear()
-        raise_patch = patch("frigate.util.downloader.raise_notice")
         resolve_patch = patch("frigate.util.downloader.resolve_notice")
-        self.raise_notice = raise_patch.start()
         self.resolve_notice = resolve_patch.start()
-        self.addCleanup(raise_patch.stop)
         self.addCleanup(resolve_patch.stop)
 
     def _downloader(self, download_func) -> ModelDownloader:
@@ -26,80 +30,31 @@ class TestModelDownloadNotice(unittest.TestCase):
                 "facedet", self.download_path, ["facedet.onnx"], download_func
             )
 
-    def test_raising_download_reports_and_reraises(self):
+    def test_a_failure_leaves_its_reason_for_load_model(self):
         def failing(path: str) -> None:
             raise RuntimeError("HTTP 503 from upstream\nmore detail")
 
-        model_downloader = self._downloader(failing)
-
         with self.assertRaises(RuntimeError):
-            model_downloader._download_models()
+            self._downloader(failing)._download_models()
 
-        self.raise_notice.assert_called_once_with(
-            "model_download_failed",
-            scope="facedet/facedet.onnx",
-            params={
-                "file": "facedet.onnx",
-                "model": "facedet",
-                "error": "HTTP 503 from upstream",
-            },
-        )
+        with self.assertRaises(ModelUnavailableError) as caught:
+            load_model("facedet", self.download_path, ["facedet.onnx"], MagicMock())
+
+        self.assertIn("HTTP 503 from upstream", str(caught.exception))
+        self.assertNotIn("more detail", str(caught.exception))
         self.resolve_notice.assert_not_called()
 
-    def test_swallowing_download_that_leaves_no_file_reports(self):
-        target = os.path.join(self.download_path, "facedet.onnx")
-
-        def swallowing(path: str) -> None:
-            # mirrors the processors: download_from_url fails, they only log
-            with patch(
-                "frigate.util.downloader.requests.get", side_effect=OSError("dns")
-            ):
-                try:
-                    ModelDownloader.download_from_url("http://x/facedet.onnx", path)
-                except Exception:
-                    pass
-
-        model_downloader = self._downloader(swallowing)
-        model_downloader._download_models()
-
-        self.raise_notice.assert_called_once()
-        self.assertEqual(
-            self.raise_notice.call_args.kwargs["params"],
-            {"file": "facedet.onnx", "model": "facedet", "error": "dns"},
-        )
-        self.assertFalse(os.path.exists(target))
-
-    def test_success_resolves(self):
+    def test_success_removes_the_notice_of_an_earlier_version(self):
         def succeeding(path: str) -> None:
             with open(path, "w") as f:
                 f.write("model")
 
-        model_downloader = self._downloader(succeeding)
-        model_downloader._download_models()
+        self._downloader(succeeding)._download_models()
 
-        self.raise_notice.assert_not_called()
         self.resolve_notice.assert_called_once_with(
             "model_download_failed", "facedet/facedet.onnx"
         )
-
-    def test_a_sibling_downloader_only_resolves_its_own_files(self):
-        """PaddleOCR, facedet and jina each spread one model_name over several
-        downloaders, so a resolve must never reach a sibling's file."""
-
-        def succeeding(path: str) -> None:
-            with open(path, "w") as f:
-                f.write("model")
-
-        with patch("frigate.util.downloader.InterProcessRequestor"):
-            sibling = ModelDownloader(
-                "paddleocr-onnx", self.download_path, ["det.onnx"], succeeding
-            )
-
-        sibling._download_models()
-
-        self.resolve_notice.assert_called_once_with(
-            "model_download_failed", "paddleocr-onnx/det.onnx"
-        )
+        self.assertEqual(downloader.last_download_error, {})
 
 
 class TestModelDownloadState(unittest.TestCase):

@@ -9,6 +9,8 @@ services:
       - "44"  # video
       - "46"  # plugdev
     shm_size: "256mb"
+    # time to store the last recordings and close the database
+    stop_grace_period: 30s
     build:
       context: .
       dockerfile: docker/main/Dockerfile

@@ -145,13 +145,10 @@ class TestRecordingPath(unittest.TestCase):
             MagicMock(language="en", language_probability=1.0),
         )
 
-        with (
-            patch(
-                "frigate.data_processing.post.audio_transcription.load_faster_whisper"
-            ) as load,
-            patch("frigate.data_processing.post.audio_transcription.os.makedirs"),
+        with patch(
+            "frigate.data_processing.post.audio_transcription.load_whisper_model",
+            return_value=model,
         ):
-            load.return_value.WhisperModel.return_value = model
             processor = AudioTranscriptionPostProcessor(
                 config, MagicMock(), MagicMock(), MagicMock()
             )
