@@ -310,6 +310,10 @@ class CameraMaintainer(threading.Thread):
                         self.__start_camera_processor(camera, new_config, runtime=True)
                         self.__start_camera_capture(camera, new_config, runtime=True)
 
+        # tell all cameras at once, so that they stop side by side
+        for camera_stop_event in self.camera_stop_events.values():
+            camera_stop_event.set()
+
         # ensure the capture processes are done
         for camera in self.capture_processes.keys():
             self.__stop_camera_capture_process(camera)
