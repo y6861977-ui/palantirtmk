@@ -483,6 +483,31 @@ class TestFileDownloads(DownloadTestCase):
             ],
         )
 
+    def test_a_signed_out_session_gives_no_name(self) -> None:
+        url = self.add_file("/recordings/2025-12-28/20/cam1/00.00.mp4")
+        live = "/live/jsmpeg/cam1"
+        self.assertEqual([self.ask(url), self.ask(live)], [202, 202])
+
+        client = self.client_of("boss")
+        token = client.cookies["frigate_token"]
+        client.get("/logout", follow_redirects=False)
+        client.cookies.set("frigate_token", token)
+        self.assertEqual([self.ask(url), self.ask(live)], [401, 401])
+        self.assertEqual(self.ask(url, x_original_method="HEAD"), 401)
+
+        self.assertEqual(
+            [
+                (e["actor_kind"], e["actor"], e["role"], e["camera"], e["details"])
+                for e in self.entries("access.denied")
+            ],
+            [
+                ("unknown", None, None, None, '{"resource":"/recordings"}'),
+                ("unknown", None, None, None, '{"resource":"/live/jsmpeg"}'),
+            ],
+        )
+        self.assertEqual(len(self.entries("download.")), 1)
+        self.assertEqual(len(self.entries("view.live")), 1)
+
     def test_refusals_are_recorded_once_per_camera(self) -> None:
         urls = (
             "/recordings/2025-12-28/20/front-door/00.00.mp4",

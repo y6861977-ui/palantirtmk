@@ -2,6 +2,8 @@
 
 import base64
 import hashlib
+import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -26,6 +28,7 @@ from frigate.action_log.api import (
     log_auth_event,
     log_failed_login,
     log_nameless_logout,
+    mark_denied,
     set_finish_details,
 )
 from frigate.action_log.media_auth import log_media_denial, log_media_request
@@ -50,7 +53,7 @@ from frigate.const import (
     PASSWORD_HASH_ALGORITHM,
     REPLAY_CAMERA_PREFIX,
 )
-from frigate.models import User
+from frigate.models import RevokedToken, User
 from frigate.notices import raise_notice
 from frigate.util.live_streams import is_transcode_stream_name
 from frigate.util.origin import origin_allowed
@@ -357,6 +360,231 @@ class FailedLoginTracker:
 failed_logins = FailedLoginTracker()
 
 
+# Always-on protection against password guessing. An attempt takes a token from
+# every bucket it belongs to BEFORE the password is checked; with any of them
+# empty the password is not looked at. A device that never signed in as the user
+# draws on three buckets: address and username together, the username over all
+# addresses, and the address over all usernames. A known device (cookie below)
+# has a bucket of its own, so others guessing cannot use up its tokens.
+#
+# Each limit is (burst, tokens added per minute). The steady refill bounds the
+# checks per hour (burst + 60 * refill) without ever building up a longer wait:
+# an empty bucket has a token again after at most a minute. The username refills
+# faster than one address can drain it, so a single guesser cannot use up a
+# username for devices at other addresses.
+LOGIN_LIMIT_PAIR = (5, 1)
+LOGIN_LIMIT_USER = (10, 2)
+LOGIN_LIMIT_ADDR = (20, 4)
+LOGIN_LIMIT_KNOWN = (10, 2)
+
+# Names and addresses come from the request, so the buckets kept are capped.
+# Past the cap new keys share one bucket per scope: memory stays bounded and
+# filling the table does not switch the limit off.
+MAX_THROTTLE_KEYS = 8192
+
+TOO_MANY_ATTEMPTS_MESSAGE = "Too many failed attempts. Try again later."
+
+# (scope kind, key within that kind, (burst, tokens per minute))
+ThrottleScope = tuple[str, str, tuple[int, int]]
+
+
+class LoginThrottle:
+    """Token buckets for password checks, in memory (a restart refills them)."""
+
+    def __init__(self, max_keys: int = MAX_THROTTLE_KEYS) -> None:
+        self._lock = threading.Lock()
+        self._max_keys = max_keys
+
+        # (kind, key) -> (tokens, last update, limit)
+        self._buckets: dict[tuple[str, str], tuple[float, float, tuple[int, int]]] = {}
+
+    @staticmethod
+    def _refilled(bucket: tuple[float, float, tuple[int, int]], now: float) -> float:
+        tokens, updated, (burst, per_minute) = bucket
+        return min(burst, tokens + (now - updated) * per_minute / 60)
+
+    def _resolve(self, kind: str, key: str, now: float) -> tuple[str, str]:
+        """Return the bucket to use, the shared one if the table is full."""
+        if (kind, key) in self._buckets or len(self._buckets) < self._max_keys:
+            return (kind, key)
+
+        # a full bucket is the same as no bucket
+        self._buckets = {
+            k: b for k, b in self._buckets.items() if self._refilled(b, now) < b[2][0]
+        }
+
+        if len(self._buckets) < self._max_keys:
+            return (kind, key)
+
+        return (kind, "")
+
+    def reserve(
+        self, scopes: list[ThrottleScope], now: float | None = None
+    ) -> list[tuple[str, str]] | None:
+        """Take one token from every scope, or from none if any is empty.
+
+        Returns:
+            The buckets charged, for refund(), or None when over a limit
+        """
+        # monotonic, so correcting the wall clock neither blocks nor refills
+        now = time.monotonic() if now is None else now
+
+        with self._lock:
+            charged: dict[tuple[str, str], tuple[float, float, tuple[int, int]]] = {}
+
+            for kind, key, limit in scopes:
+                bucket_id = self._resolve(kind, key, now)
+                bucket = self._buckets.get(bucket_id, (float(limit[0]), now, limit))
+                tokens = self._refilled(bucket, now)
+
+                if tokens < 1:
+                    return None
+
+                charged[bucket_id] = (tokens - 1, now, limit)
+
+            self._buckets.update(charged)
+            return list(charged)
+
+    def refund(self, bucket_ids: list[tuple[str, str]]) -> None:
+        """Give back the tokens of an attempt whose password was right.
+
+        Only its own tokens: emptying the counters would let anyone with an
+        account of their own reset the limit for their address.
+        """
+        with self._lock:
+            for bucket_id in bucket_ids:
+                if bucket_id in self._buckets:
+                    tokens, updated, limit = self._buckets[bucket_id]
+                    self._buckets[bucket_id] = (
+                        min(limit[0], tokens + 1),
+                        updated,
+                        limit,
+                    )
+
+
+def login_scopes(
+    addr: str, username: str, device_id: str | None
+) -> list[ThrottleScope]:
+    """The buckets one password check draws on."""
+    user = username[:MAX_NOTICE_USERNAME]
+
+    if device_id is not None:
+        return [("known", f"{device_id}|{user}", LOGIN_LIMIT_KNOWN)]
+
+    return [
+        ("pair", f"{addr}|{user}", LOGIN_LIMIT_PAIR),
+        ("user", user, LOGIN_LIMIT_USER),
+        ("addr", addr, LOGIN_LIMIT_ADDR),
+    ]
+
+
+# "known device" cookie: a signed, HttpOnly marker a browser keeps after it has
+# signed in as a user. It never carries a password and never logs anyone in; it
+# only moves the request onto its own throttle scope so guessing by others from
+# the same address cannot starve the real user. It is bound to the user's
+# current password hash, so it stops selecting that scope the moment the
+# password changes.
+KNOWN_DEVICE_TTL_S = 400 * 24 * 3600
+
+
+def known_device_cookie_name(auth_config: AuthConfig) -> str:
+    return f"{auth_config.cookie_name}_known_device"
+
+
+def _known_device_binding(user: "User | None") -> str:
+    # Ties the cookie to the current password: changing the password changes the
+    # stored hash and so invalidates every known-device cookie for that user.
+    return (user.password_hash or "") if user is not None else ""
+
+
+def _sign_known_device(
+    secret: bytes, username: str, device_id: str, binding: str
+) -> str:
+    msg = f"known-device\x00{username}\x00{device_id}\x00{binding}".encode()
+    return hmac.new(secret, msg, hashlib.sha256).hexdigest()
+
+
+def make_known_device_cookie(
+    secret: bytes, username: str, device_id: str, binding: str
+) -> str:
+    user_b64 = base64.urlsafe_b64encode(username.encode("utf-8")).decode("ascii")
+    sig = _sign_known_device(secret, username, device_id, binding)
+    return f"{user_b64}.{device_id}.{sig}"
+
+
+def read_known_device(
+    request: Request,
+    auth_config: AuthConfig,
+    secret: bytes | None,
+    username: str,
+    binding: str,
+) -> str | None:
+    """Return the device id when the request carries a valid known-device cookie
+    for this username bound to the current password, else None."""
+    if secret is None:
+        return None
+    raw = request.cookies.get(known_device_cookie_name(auth_config))
+    if not raw or raw.count(".") != 2:
+        return None
+    user_b64, device_id, sig = raw.split(".")
+    if not re.fullmatch(r"[0-9a-f]{32}", device_id) or not re.fullmatch(
+        r"[0-9a-f]{64}", sig
+    ):
+        return None
+    try:
+        cookie_user = base64.urlsafe_b64decode(user_b64.encode("ascii")).decode("utf-8")
+    except Exception:
+        return None
+    if cookie_user != username:
+        return None
+    expected = _sign_known_device(secret, username, device_id, binding)
+    if not secrets.compare_digest(sig, expected):
+        return None
+    return device_id
+
+
+def set_known_device_cookie(
+    request: Request,
+    response: Response,
+    username: str,
+    password_hash: str,
+    device_id: str | None,
+) -> None:
+    """Mark this browser as one that signed in, keeping its id if it has one."""
+    secret = getattr(request.app, "jwt_secret_bytes", None)
+
+    if secret is None:
+        return
+
+    response.set_cookie(
+        key=known_device_cookie_name(request.app.frigate_config.auth),
+        value=make_known_device_cookie(
+            secret, username, device_id or secrets.token_hex(16), password_hash
+        ),
+        httponly=True,
+        max_age=KNOWN_DEVICE_TTL_S,
+        secure=is_secure_request(request),
+        samesite="lax",
+    )
+
+
+def _throttle_addr(request: Request) -> str:
+    """The client address used for throttling, IPv6 grouped by /64 so a client
+    cannot cheaply change address within its own prefix."""
+    addr = get_remote_addr(request)
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return addr
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        # otherwise every IPv4 client would share ::/64
+        return str(ip.ipv4_mapped)
+    if ip.version == 6:
+        net = ipaddress.ip_network(f"{addr}/64", strict=False)
+        return f"{net.network_address}/64"
+    return str(ip)
+
+
 def _cleanup_first_load_seen() -> None:
     """Cleanup expired entries in the in-memory first-load cache."""
     now = time.time()
@@ -445,11 +673,81 @@ def verify_password(password, password_hash):
     return secrets.compare_digest(password_hash, compare_hash)
 
 
-def validate_password_strength(password: str) -> tuple[bool, str | None]:
-    """
-    Validate password strength.
+MIN_PASSWORD_LENGTH = 12
 
-    Returns a tuple of (is_valid, error_message).
+# Names that must not appear inside a password. The product names are always
+# rejected; the account's own username is added per call.
+FORBIDDEN_PASSWORD_WORDS = ("frigate", "palantirmk", "palantirtmk")
+
+# A small offline list of weak passwords to refuse even when they meet the
+# length rule. Kept short on purpose: the length rule and the trivial-pattern
+# check below already remove most weak choices, and NIST advises screening
+# against a list of known-bad values rather than imposing composition rules
+# (https://pages.nist.gov/800-63-3/sp800-63b.html). All entries are lowercase.
+COMMON_PASSWORDS = frozenset(
+    {
+        "password",
+        "password1",
+        "password12",
+        "password123",
+        "password1234",
+        "passwordpassword",
+        "passw0rd",
+        "passw0rd123",
+        "administrator",
+        "admin123456",
+        "adminadmin",
+        "letmein12345",
+        "iloveyou1234",
+        "welcome12345",
+        "welcome123456",
+        "changeme1234",
+        "changemenow",
+        "qwertyuiop12",
+        "qwerty123456",
+        "1qaz2wsx3edc",
+        "zaq12wsxcde3",
+        "123456789012",
+        "1234567890123",
+        "0123456789012",
+        "111111111111",
+        "000000000000",
+        "monkey123456",
+        "football12345",
+        "baseball12345",
+        "dragon123456",
+        "superman1234",
+        "trustno1trust",
+        "whatever12345",
+        "sunshine12345",
+        "princess12345",
+        "camera123456",
+        "security12345",
+        "frigatefrigate",
+    }
+)
+
+
+def _is_trivial_password(password: str) -> bool:
+    """Reject a single repeated character or a straight run of characters."""
+    if len(set(password)) == 1:
+        return True
+
+    codes = [ord(c) for c in password]
+    ascending = all(b - a == 1 for a, b in zip(codes, codes[1:]))
+    descending = all(a - b == 1 for a, b in zip(codes, codes[1:]))
+    return ascending or descending
+
+
+def validate_password_strength(
+    password: str, username: str | None = None
+) -> tuple[bool, str | None]:
+    """
+    Validate password strength at the time a password is set.
+
+    Returns a tuple of (is_valid, error_message). The check runs only when a
+    password is created or changed, so passwords set before these rules were
+    added keep working for login.
 
     Longer passwords are harder to crack than shorter complex ones.
     https://pages.nist.gov/800-63-3/sp800-63b.html
@@ -457,18 +755,124 @@ def validate_password_strength(password: str) -> tuple[bool, str | None]:
     if not password:
         return False, "Password cannot be empty"
 
-    if len(password) < 12:
-        return False, "Password must be at least 12 characters long"
+    if len(password) < MIN_PASSWORD_LENGTH:
+        return (
+            False,
+            f"Password must be at least {MIN_PASSWORD_LENGTH} characters long",
+        )
+
+    lowered = password.lower()
+
+    if lowered in COMMON_PASSWORDS:
+        return False, "Password is too common; choose a less predictable password"
+
+    if _is_trivial_password(password):
+        return False, "Password is too simple; choose a less predictable password"
+
+    for word in FORBIDDEN_PASSWORD_WORDS:
+        if word in lowered:
+            return False, "Password must not contain the product name"
+
+    if username and len(username) >= 3 and username.lower() in lowered:
+        return False, "Password must not contain the username"
 
     return True, None
 
 
-def create_encoded_jwt(user, role, expiration, secret):
+def create_encoded_jwt(user, role, expiration, secret, sid=None, session_start=None):
+    """Encode a session JWT.
+
+    Every token carries a random session id (``sid``) so a single session can
+    be signed out server-side, and the session start time (``sst``) so an
+    absolute maximum lifetime can be enforced that refreshing cannot exceed.
+    A refresh passes the existing ``sid``/``session_start`` through; a brand
+    new session leaves them unset and gets fresh values.
+    """
+    if sid is None:
+        sid = secrets.token_hex(16)
+    if session_start is None:
+        session_start = int(time.time())
     return jwt.encode(
         {"alg": "HS256"},
-        {"sub": user, "role": role, "exp": expiration, "iat": int(time.time())},
+        {
+            "sub": user,
+            "role": role,
+            "exp": expiration,
+            "iat": int(time.time()),
+            "sid": sid,
+            "sst": int(session_start),
+        },
         secret,
     )
+
+
+# A sign-out is kept at least this long after the session began, also when the
+# settings now allow less: copies may have been issued under longer limits,
+# and those may come back.
+MIN_REVOCATION_S = 30 * 24 * 3600
+
+
+def load_revoked_sessions() -> dict[str, int]:
+    """Load the signed-out session ids, pruning those no token can use now."""
+    now = int(time.time())
+    try:
+        RevokedToken.delete().where(RevokedToken.expires_at <= now).execute()
+        return {row.sid: row.expires_at for row in RevokedToken.select()}
+    except Exception as e:
+        logger.warning("Could not load revoked sessions: %s", e)
+        return {}
+
+
+def _revocation_end(auth_config: AuthConfig, claims: dict, now: int) -> int:
+    """When the last token of a session is dead, whichever copy it is.
+
+    A refresh keeps the session id and moves ``exp``, so a copied cookie can
+    outlive the token that signs out. No refresh goes past the maximum
+    lifetime. The end is fixed at sign-out, so changing the settings later
+    does not shorten it.
+    """
+    session_start = int(claims.get("sst") or now)
+    return max(
+        session_start + max(auth_config.session_max_length, MIN_REVOCATION_S),
+        # a copy refreshed just now, if the maximum has been lowered since
+        now + auth_config.session_length,
+        int(claims.get("exp", 0)),
+    )
+
+
+def revoke_session(request: Request, claims: dict) -> None:
+    """Sign out the session of a token with a valid signature.
+
+    The token itself may have expired: a refreshed copy can still be alive.
+
+    Kept both in memory (checked on every /auth) and in the database (so it
+    survives a restart), one entry per session. Entries that ended are pruned
+    on every write, so both stay bounded by the sign-outs within one maximum
+    session lifetime.
+    """
+    sid = claims.get("sid")
+    if not sid:
+        # from before session ids, see _is_legacy_session
+        return
+
+    now = int(time.time())
+    revoked = getattr(request.app, "revoked_sessions", None)
+    if revoked is None:
+        revoked = request.app.revoked_sessions = {}
+
+    ends_at = max(
+        _revocation_end(request.app.frigate_config.auth, claims, now),
+        revoked.get(sid, 0),
+    )
+    revoked[sid] = ends_at
+    for stale in [s for s, end in revoked.items() if end <= now]:
+        revoked.pop(stale, None)
+
+    try:
+        RevokedToken.delete().where(RevokedToken.expires_at <= now).execute()
+        RevokedToken.insert(sid=sid, expires_at=ends_at).on_conflict_replace().execute()
+    except Exception as e:
+        logger.warning("Could not persist revoked session: %s", e)
 
 
 def _user_session(user: User) -> tuple[str, int | None]:
@@ -490,6 +894,53 @@ def refresh_user_session(request: Request, username: str) -> None:
         request.app.user_sessions.pop(username, None)
     else:
         request.app.user_sessions[username] = _user_session(user)
+
+
+def _is_legacy_session(claims: dict) -> bool:
+    """Whether a token is from before session ids and start times.
+
+    Such tokens stay valid until their own ``exp`` (at most one session
+    length), but cannot be signed out server-side or capped. A refresh
+    upgrades them to a tracked session with a fresh ``sid``/``sst``.
+    """
+    return claims.get("sid") is None or claims.get("sst") is None
+
+
+def _session_refusal(request: Request, claims: dict) -> str | None:
+    """Why a token with a valid signature is no session any more, or None.
+
+    The one rule for /auth and for the name of a sign-out in the action log.
+    """
+    if "sub" not in claims or "exp" not in claims:
+        return "user or expiry not set"
+
+    session = request.app.user_sessions.get(claims["sub"])
+    if session is None:
+        return "user no longer exists"
+
+    role, password_changed_at = session
+    if (
+        password_changed_at is not None
+        and int(claims.get("iat", 0)) < password_changed_at
+    ):
+        return "issued before password change"
+
+    now = int(time.time())
+    if int(claims["exp"]) <= now:
+        return "expired"
+
+    auth_config: AuthConfig = request.app.frigate_config.auth
+    if not _is_legacy_session(claims):
+        if claims["sid"] in getattr(request.app, "revoked_sessions", {}):
+            return "signed out"
+        # absolute maximum lifetime since the user first signed in
+        if now >= int(claims["sst"]) + auth_config.session_max_length:
+            return "maximum lifetime reached"
+
+    if role not in auth_config.roles:
+        return "role is not in the config"
+
+    return None
 
 
 def is_secure_request(request: Request) -> bool:
@@ -855,55 +1306,39 @@ def _authenticate(request: Request) -> Response:
 
     try:
         token = jwt.decode(encoded_token, request.app.jwt_token)
-        if "sub" not in token.claims:
-            logger.debug("user not set in jwt token")
-            return fail_response
-        if "exp" not in token.claims:
-            logger.debug("exp not set in jwt token")
+        refusal = _session_refusal(request, token.claims)
+        if refusal is not None:
+            logger.debug("jwt session refused: %s", refusal)
             return fail_response
 
-        user = token.claims.get("sub")
-        session = request.app.user_sessions.get(user)
-        if session is None:
-            logger.debug("jwt user %s no longer exists", user)
-            return fail_response
-
-        role, password_changed_at = session
-        if password_changed_at is not None and (
-            int(token.claims.get("iat", 0)) < password_changed_at
-        ):
-            logger.debug("jwt token issued before password change")
-            return fail_response
-
-        if role not in auth_config.roles:
-            logger.debug(
-                "jwt user %s has role %s, which is not in the config", user, role
-            )
-            return fail_response
-
+        user = token.claims["sub"]
+        role = request.app.user_sessions[user][0]
+        expiration = int(token.claims["exp"])
         current_time = int(time.time())
+        sid = token.claims.get("sid")
+        session_start = token.claims.get("sst")
 
-        # if the jwt is expired
-        expiration = int(token.claims.get("exp"))
-        logger.debug(
-            f"current time:   {datetime.fromtimestamp(current_time).strftime('%c')}"
-        )
-        logger.debug(
-            f"jwt expires at: {datetime.fromtimestamp(expiration).strftime('%c')}"
-        )
-        logger.debug(
-            f"jwt refresh at: {datetime.fromtimestamp(expiration - JWT_REFRESH).strftime('%c')}"
-        )
-        if expiration <= current_time:
-            logger.debug("jwt token expired")
-            return fail_response
+        # refreshing can never carry a session past this point
+        absolute_deadline: int | None = None
+        if not _is_legacy_session(token.claims):
+            absolute_deadline = int(session_start) + auth_config.session_max_length
 
         # if the jwt cookie is expiring soon
         if jwt_source == "cookie" and expiration - JWT_REFRESH <= current_time:
             logger.debug("jwt token expiring soon, refreshing cookie")
             new_expiration = current_time + JWT_SESSION_LENGTH
+            if absolute_deadline is not None:
+                # never refresh past the absolute deadline
+                new_expiration = min(new_expiration, absolute_deadline)
+            # a legacy token (sid/session_start None) is upgraded here to a
+            # tracked session with a fresh sid/sst
             new_encoded_jwt = create_encoded_jwt(
-                user, role, new_expiration, request.app.jwt_token
+                user,
+                role,
+                new_expiration,
+                request.app.jwt_token,
+                sid=sid,
+                session_start=session_start,
             )
             set_jwt_cookie(
                 success_response,
@@ -994,20 +1429,32 @@ def logout(request: Request):
     auth_config: AuthConfig = request.app.frigate_config.auth
     base_path = request.headers.get("x-ingress-path", "").rstrip("/")
     response = RedirectResponse(f"{base_path}/login", status_code=303)
-    # the name is taken only from the verified session cookie: auth is
-    # disabled for this route, so a remote-user header could be spoofed
+
+    # The name for the log comes only from the verified session, because auth
+    # is disabled for this route and a remote-user header could be spoofed. A
+    # token that /auth would refuse gives no name: otherwise a stolen copy
+    # could still write sign-outs for the person it was taken from.
     username = None
     role = None
     encoded_token = request.cookies.get(auth_config.cookie_name)
+    if encoded_token is None:
+        authorization = request.headers.get("authorization", "")
+        if authorization.startswith("Bearer "):
+            encoded_token = authorization[len("Bearer ") :]
+
     if encoded_token is not None and request.app.jwt_token is not None:
         try:
-            token = jwt.decode(encoded_token, request.app.jwt_token)
-            claims = token.claims
-            if "exp" in claims and claims.get("exp", 0) >= time.time():
-                username = claims.get("sub")
-                role = claims.get("role")
-        except Exception:
-            username = None
+            claims = jwt.decode(encoded_token, request.app.jwt_token).claims
+            if _session_refusal(request, claims) is None:
+                username = claims["sub"]
+                role = request.app.user_sessions[username][0]
+            # Revoke just this session on the server so a copied token stops
+            # working at once, while the user's other devices (different
+            # session ids) stay signed in. Also for an expired token, because
+            # a copy may have been refreshed.
+            revoke_session(request, claims)
+        except Exception as e:
+            logger.debug("Could not read the session on logout: %s", e)
 
     if username is None:
         log_nameless_logout(request.app, get_remote_addr(request))
@@ -1041,70 +1488,111 @@ def login(request: Request, body: AppPostLoginBody):
             content={"message": "Authentication is disabled"}, status_code=404
         )
 
-    JWT_COOKIE_NAME = request.app.frigate_config.auth.cookie_name
-    JWT_SESSION_LENGTH = request.app.frigate_config.auth.session_length
+    auth_config: AuthConfig = request.app.frigate_config.auth
+    JWT_COOKIE_NAME = auth_config.cookie_name
+    JWT_SESSION_LENGTH = auth_config.session_length
     user = body.user
     password = body.password
 
+    # the log needs the real address, the limits a coarser one for IPv6
     remote_addr = get_remote_addr(request)
+    secret_bytes = getattr(request.app, "jwt_secret_bytes", None)
 
+    # Look the user up first so the known-device cookie can be checked against
+    # the current password hash. A missing user still runs exactly one password
+    # hash below, so the response time never reveals which usernames exist; the
+    # reply text ("Login failed") is identical for a wrong password and an
+    # unknown user.
     try:
-        db_user: User = User.get_by_id(user)
+        db_user: User | None = User.get_by_id(user)
     except DoesNotExist:
-        # Hash anyway so response timing doesn't reveal which usernames exist
-        hash_password(
-            password, iterations=request.app.frigate_config.auth.hash_iterations
-        )
-        logger.warning(f"Login failed for unknown user '{user}' from {remote_addr}")
-        failed_logins.record(user, time.time())
-        log_failed_login(request.app, remote_addr, None, "unknown_user")
+        db_user = None
+
+    binding = _known_device_binding(db_user)
+    device_id = read_known_device(request, auth_config, secret_bytes, user, binding)
+    scopes = login_scopes(_throttle_addr(request), user, device_id)
+    now = time.time()
+
+    def record_failure(reason: str) -> None:
+        # Every refused attempt reaches both the grouped notice and the action
+        # log. A username that exists is marked "known" so it keeps getting a
+        # notice even under a flood of attempts on made-up names. A made-up
+        # name never enters the action log.
+        if db_user is not None:
+            failed_logins.record(user, now, known=True)
+            log_failed_login(request.app, remote_addr, user, reason)
+        else:
+            failed_logins.record(user, now)
+            log_failed_login(request.app, remote_addr, None, reason)
+
+    def refused_response(reason: str) -> JSONResponse:
+        record_failure(reason)
         return JSONResponse(content={"message": "Login failed"}, status_code=401)
 
-    password_hash = db_user.password_hash
-    if verify_password(password, password_hash):
-        role = db_user.role
-        if role not in request.app.frigate_config.auth.roles:
-            logger.warning(
-                "Login refused for user '%s' with role '%s', which is not in the config",
-                user,
-                role,
-            )
-            failed_logins.record(user, time.time(), known=True)
-            log_failed_login(request.app, remote_addr, user, "role_not_allowed")
-            return JSONResponse(content={"message": "Login failed"}, status_code=401)
-
-        expiration = int(time.time()) + JWT_SESSION_LENGTH
-        encoded_jwt = create_encoded_jwt(user, role, expiration, request.app.jwt_token)
-        response = Response("", 200)
-        set_jwt_cookie(
-            response,
-            JWT_COOKIE_NAME,
-            encoded_jwt,
-            JWT_SESSION_LENGTH,
-            is_secure_request(request),
-        )
-        # Clear admin_first_time_login flag after successful admin login so the
-        # UI stops showing the first-time login documentation link.
-        if role == "admin":
-            request.app.frigate_config.auth.admin_first_time_login = False
-
-        log_auth_event(
-            request.app.action_log,
-            action="auth.login",
-            username=user,
-            role=role,
-            ip=remote_addr,
-            result="ok",
+    # Reserve the attempt before any password check. If the client is over a
+    # limit the password is never verified and the guess is simply refused, so a
+    # guesser gets only a fixed low number of real checks per minute and per
+    # hour (also when they change address or username), and parallel requests
+    # cannot slip past.
+    charged = request.app.login_throttle.reserve(scopes)
+    if charged is None:
+        record_failure("throttled")
+        logger.warning(f"Login throttled for user '{user}' from {remote_addr}")
+        return JSONResponse(
+            content={"message": TOO_MANY_ATTEMPTS_MESSAGE}, status_code=429
         )
 
-        return response
+    if db_user is None:
+        # equalise timing with the real-user path so existence does not leak
+        hash_password(password, iterations=auth_config.hash_iterations)
+        logger.warning(f"Login failed for unknown user '{user}' from {remote_addr}")
+        return refused_response("unknown_user")
 
-    logger.warning(
-        f"Login failed for user '{user}' (invalid password) from {remote_addr}"
+    if not verify_password(password, db_user.password_hash):
+        logger.warning(
+            f"Login failed for user '{user}' (invalid password) from {remote_addr}"
+        )
+        return refused_response("invalid_password")
+
+    role = db_user.role
+    if role not in auth_config.roles:
+        logger.warning(
+            "Login refused for user '%s' with role '%s', which is not in the config",
+            user,
+            role,
+        )
+        return refused_response("role_not_allowed")
+
+    # a successful login does not count toward the limits
+    request.app.login_throttle.refund(charged)
+    expiration = int(now) + JWT_SESSION_LENGTH
+    encoded_jwt = create_encoded_jwt(user, role, expiration, request.app.jwt_token)
+    response = Response("", 200)
+    set_jwt_cookie(
+        response,
+        JWT_COOKIE_NAME,
+        encoded_jwt,
+        JWT_SESSION_LENGTH,
+        is_secure_request(request),
     )
-    failed_logins.record(user, time.time(), known=True)
-    log_failed_login(request.app, remote_addr, user, "invalid_password")
-    return JSONResponse(content={"message": "Login failed"}, status_code=401)
+
+    set_known_device_cookie(request, response, user, db_user.password_hash, device_id)
+
+    log_auth_event(
+        request.app.action_log,
+        action="auth.login",
+        username=user,
+        role=role,
+        ip=remote_addr,
+        result="ok",
+    )
+
+    # Clear admin_first_time_login flag after successful admin login so the
+    # UI stops showing the first-time login documentation link.
+    if role == "admin":
+        auth_config.admin_first_time_login = False
+
+    return response
 
 
 @router.get(
@@ -1150,7 +1638,7 @@ def create_user(
         )
 
     # Validate password strength
-    is_valid, error_message = validate_password_strength(body.password)
+    is_valid, error_message = validate_password_strength(body.password, body.username)
     if not is_valid:
         return JSONResponse(
             content={"message": error_message},
@@ -1228,20 +1716,49 @@ async def update_password(
 
     # Require old_password when non-admin user is changing any password
     # Admin users changing passwords do NOT need to provide the current password
+    device_id = None
     if current_role != "admin":
+        # Throttle the current-password check the same way as login, reserving
+        # the attempt before the check, so this route cannot be used to
+        # brute-force a password (GHSA-74fj-g666-3rv9) and a client that is over
+        # a limit gets no check at all.
+        auth_config: AuthConfig = request.app.frigate_config.auth
+        remote_addr = _throttle_addr(request)
+        secret_bytes = getattr(request.app, "jwt_secret_bytes", None)
+        binding = _known_device_binding(user)
+        device_id = read_known_device(
+            request, auth_config, secret_bytes, username, binding
+        )
+        scopes = login_scopes(remote_addr, username, device_id)
+        now = time.time()
+
         if not body.old_password:
             return JSONResponse(
                 content={"message": "Current password is required"},
                 status_code=400,
             )
-        if not verify_password(body.old_password, user.password_hash):
+
+        charged = request.app.login_throttle.reserve(scopes)
+        if charged is None:
+            # a refused attempt still reaches the grouped failed-login entry
+            failed_logins.record(username, now, known=True)
+            mark_denied(request)
+            return JSONResponse(
+                content={"message": TOO_MANY_ATTEMPTS_MESSAGE},
+                status_code=429,
+            )
+
+        if verify_password(body.old_password, user.password_hash):
+            request.app.login_throttle.refund(charged)
+        else:
+            failed_logins.record(username, now, known=True)
             return JSONResponse(
                 content={"message": "Current password is incorrect"},
                 status_code=401,
             )
 
     # Validate new password strength
-    is_valid, error_message = validate_password_strength(body.password)
+    is_valid, error_message = validate_password_strength(body.password, username)
     if not is_valid:
         return JSONResponse(
             content={"message": error_message},
@@ -1276,6 +1793,8 @@ async def update_password(
             JWT_SESSION_LENGTH,
             is_secure_request(request),
         )
+        # the old cookie died with the old password
+        set_known_device_cookie(request, response, username, password_hash, device_id)
 
     return response
 
