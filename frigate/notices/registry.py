@@ -117,6 +117,13 @@ class NoticeRegistry:
                 if definition.keep_latest is not None:
                     self._prune(kind, definition.keep_latest)
             elif not definition.counts_repeats:
+                # the same condition repeating stays quiet, but new params
+                # (e.g. a different failure reason) must reach the row
+                if existing.params != params:
+                    existing.params = params
+                    existing.last_seen = now
+                    existing.save()
+                    self._notify()
                 return
             elif definition.batch_repeats:
                 held = self._held.setdefault(row_id, _HeldRepeats(kind, 0, now, params))
