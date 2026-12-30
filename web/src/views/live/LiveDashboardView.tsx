@@ -1,5 +1,6 @@
 import { useFrigateReviews } from "@/api/ws";
-import Logo from "@/components/Logo";
+import Brand from "@/components/Brand";
+import AccountSettings from "@/components/menu/AccountSettings";
 import { CameraGroupSelector } from "@/components/filter/CameraGroupSelector";
 import { LiveGridIcon, LiveListIcon } from "@/components/icons/LiveIcons";
 import { AnimatedEventCard } from "@/components/card/AnimatedEventCard";
@@ -22,6 +23,7 @@ import {
 } from "@/types/frigateConfig";
 import { ReviewSegment } from "@/types/review";
 import {
+  CSSProperties,
   useCallback,
   useContext,
   useEffect,
@@ -37,6 +39,9 @@ import {
 } from "react-device-detect";
 import useSWR from "swr";
 import DraggableGridLayout from "./DraggableGridLayout";
+import LiveCameraCaption from "./LiveCameraCaption";
+import LiveSummary from "./LiveSummary";
+import { useCameraStatuses } from "@/hooks/use-camera-statuses";
 import { IoClose } from "react-icons/io5";
 import { LuLayoutDashboard } from "react-icons/lu";
 import { cn } from "@/lib/utils";
@@ -49,7 +54,6 @@ import {
 } from "@/types/live";
 import { FaCompress, FaExpand } from "react-icons/fa";
 import useCameraLiveMode from "@/hooks/use-camera-live-mode";
-import { useResizeObserver } from "@/hooks/resize-observer";
 import LiveContextMenu from "@/components/menu/LiveContextMenu";
 import { useStreamingSettings } from "@/context/streaming-settings-provider";
 import { useTranslation } from "react-i18next";
@@ -57,6 +61,35 @@ import { EmptyCard } from "@/components/card/EmptyCard";
 import { BsFillCameraVideoOffFill } from "react-icons/bs";
 import { AuthContext } from "@/context/auth-context";
 import { useIsAdmin } from "@/hooks/use-is-admin";
+
+function gridColumns(tileCount: number) {
+  if (tileCount == 1) {
+    return "grid-cols-1";
+  }
+  if (tileCount <= 4) {
+    return "grid-cols-2";
+  }
+  return tileCount <= 9
+    ? "grid-cols-2 xl:grid-cols-3"
+    : "grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4";
+}
+
+/** Keep up to four cameras large, but not so large that they need scrolling. */
+function fitToScreen(
+  tileCount: number,
+  fullscreen: boolean,
+): CSSProperties | undefined {
+  if (tileCount > 4) {
+    return undefined;
+  }
+  const rows = tileCount > 2 ? 2 : 1;
+  const columns = tileCount > 1 ? 2 : 1;
+  // top bar, summary, camera groups and status bar
+  const reserved = fullscreen ? 5 : 15;
+  return {
+    maxWidth: `min(100%, calc((100dvh - ${reserved}rem - ${rows * 4}rem) / ${rows} * 16 / 9 * ${columns}))`,
+  };
+}
 
 type LiveDashboardViewProps = {
   cameras: CameraConfig[];
@@ -171,16 +204,6 @@ export default function LiveDashboardView({
 
   // camera live views
 
-  const [{ height: containerHeight }] = useResizeObserver(containerRef);
-
-  const hasScrollbar = useMemo(() => {
-    if (containerHeight && containerRef.current) {
-      return (
-        containerRef.current.offsetHeight < containerRef.current.scrollHeight
-      );
-    }
-  }, [containerRef, containerHeight]);
-
   const [windowVisible, setWindowVisible] = useState(true);
   const visibilityListener = useCallback(() => {
     setWindowVisible(document.visibilityState == "visible");
@@ -225,7 +248,6 @@ export default function LiveDashboardView({
   }, []);
 
   const [globalAutoLive] = useUserPersistence("autoLiveView", true);
-  const [displayCameraNames] = useUserPersistence("displayCameraNames", false);
 
   const { allGroupsStreamingSettings, setAllGroupsStreamingSettings } =
     useStreamingSettings();
@@ -405,292 +427,359 @@ export default function LiveDashboardView({
     onSaveMuting(true);
   };
 
+  const statuses = useCameraStatuses(cameras);
+
+  // the default dashboard, and every group on a phone, is a plain grid; other
+  // groups use the layout the user arranged
+  const plainGrid = !cameraGroup || cameraGroup == "default" || isMobileOnly;
+  const isGrid = mobileLayout == "grid";
+  const tileCount =
+    cameras.length + (includeBirdseye && birdseyeConfig?.enabled ? 1 : 0);
+
   return (
     <div
-      className="scrollbar-container size-full select-none overflow-y-auto px-1 pt-2 [scrollbar-gutter:stable] md:p-2"
+      className="scrollbar-container size-full select-none overflow-y-auto bg-background [scrollbar-gutter:stable]"
       ref={containerRef}
     >
-      {isMobile && (
-        <div className="relative flex h-11 items-center justify-between">
-          <Logo className="absolute inset-x-1/2 h-8 -translate-x-1/2" />
-          <div className="w-[calc(50%-1rem)]">
-            <CameraGroupSelector />
-          </div>
-          {(!cameraGroup || cameraGroup == "default" || isMobileOnly) && (
-            <div className="flex items-center gap-1">
-              <Button
-                className={
-                  mobileLayout == "grid"
-                    ? "bg-blue-900 bg-opacity-60 focus:bg-blue-900 focus:bg-opacity-60"
-                    : "bg-secondary"
-                }
-                aria-label="Use mobile grid layout"
-                size="sm"
-                onClick={() => setMobileLayout("grid")}
-              >
-                <div className="size-5">
-                  <LiveGridIcon layout={mobileLayout} />
-                </div>
-              </Button>
-              <Button
-                className={
-                  mobileLayout == "list"
-                    ? "bg-blue-900 bg-opacity-60 focus:bg-blue-900 focus:bg-opacity-60"
-                    : "bg-secondary"
-                }
-                aria-label="Use mobile list layout"
-                size="sm"
-                onClick={() => setMobileLayout("list")}
-              >
-                <div className="size-5">
-                  <LiveListIcon layout={mobileLayout} />
-                </div>
-              </Button>
-            </div>
-          )}
-          {cameraGroup && cameraGroup !== "default" && isTablet && (
-            <div className="flex items-center gap-1">
-              <Button
-                className={cn(
-                  isEditMode
-                    ? "bg-selected text-primary"
-                    : "bg-secondary text-secondary-foreground",
-                )}
-                aria-label="Enter layout editing mode"
-                size="sm"
-                onClick={() =>
-                  setIsEditMode((prevIsEditMode) => !prevIsEditMode)
-                }
-              >
-                {isEditMode ? (
-                  <IoClose className="size-5" />
-                ) : (
-                  <LuLayoutDashboard className="size-5" />
-                )}
-              </Button>
-            </div>
-          )}
-        </div>
+      {isMobile && !fullscreen && (
+        <header className="flex h-[3.75rem] items-center justify-between border-b border-secondary-highlight bg-background_alt pl-4 pr-2">
+          <Brand nameClassName="text-lg" />
+          <AccountSettings />
+        </header>
       )}
+      <div
+        className={cn(
+          fullscreen ? "p-2" : "flex flex-col gap-3 px-4 pb-6 pt-4 xl:px-8",
+        )}
+      >
+        {!fullscreen && (
+          <>
+            <LiveSummary
+              cameras={cameras}
+              statuses={statuses}
+              inGroup={cameraGroup !== "default"}
+            />
+            <div className="relative flex min-w-0 items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <CameraGroupSelector />
+              </div>
+              {isMobile && plainGrid && (
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button
+                    className={cn("h-11", isGrid && "bg-accent")}
+                    aria-label={t("layout.grid")}
+                    aria-pressed={isGrid}
+                    size="sm"
+                    onClick={() => setMobileLayout("grid")}
+                  >
+                    <div className="size-5">
+                      <LiveGridIcon layout={mobileLayout} />
+                    </div>
+                  </Button>
+                  <Button
+                    className={cn("h-11", !isGrid && "bg-accent")}
+                    aria-label={t("layout.list")}
+                    aria-pressed={!isGrid}
+                    size="sm"
+                    onClick={() => setMobileLayout("list")}
+                  >
+                    <div className="size-5">
+                      <LiveListIcon layout={mobileLayout} />
+                    </div>
+                  </Button>
+                </div>
+              )}
+              {isDesktop && plainGrid && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      size="icon"
+                      variant="outline"
+                      className="size-11 shrink-0"
+                      aria-label={
+                        fullscreen
+                          ? t("button.exitFullscreen", { ns: "common" })
+                          : t("button.fullscreen", { ns: "common" })
+                      }
+                      onClick={toggleFullscreen}
+                    >
+                      {fullscreen ? (
+                        <FaCompress className="size-5" aria-hidden />
+                      ) : (
+                        <FaExpand className="size-5" aria-hidden />
+                      )}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {fullscreen
+                      ? t("button.exitFullscreen", { ns: "common" })
+                      : t("button.fullscreen", { ns: "common" })}
+                  </TooltipContent>
+                </Tooltip>
+              )}
+              {!plainGrid && isTablet && (
+                <Button
+                  className={cn(
+                    "h-11 shrink-0",
+                    isEditMode && "bg-selected text-selected-foreground",
+                  )}
+                  aria-label={
+                    isEditMode
+                      ? t("editLayout.exitEdit")
+                      : t("editLayout.label")
+                  }
+                  size="sm"
+                  onClick={() =>
+                    setIsEditMode((prevIsEditMode) => !prevIsEditMode)
+                  }
+                >
+                  {isEditMode ? (
+                    <IoClose className="size-5" />
+                  ) : (
+                    <LuLayoutDashboard className="size-5" />
+                  )}
+                </Button>
+              )}
+            </div>
+          </>
+        )}
 
-      {cameras.length == 0 && !includeBirdseye ? (
-        <NoCameraView cameraGroup={cameraGroup} />
-      ) : (
-        <>
-          {!fullscreen && events && events.length > 0 && (
-            <ScrollArea>
-              <TooltipProvider>
-                <div className="flex items-center gap-2 px-1">
-                  {events.map((event) => {
-                    return (
-                      <AnimatedEventCard
-                        key={event.id}
-                        event={event}
-                        selectedGroup={cameraGroup}
-                        updateEvents={updateEvents}
+        {fullscreen && (
+          <div className="mb-2 flex justify-end">
+            {isDesktop && plainGrid && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="icon"
+                    variant="outline"
+                    className="size-11 shrink-0"
+                    aria-label={
+                      fullscreen
+                        ? t("button.exitFullscreen", { ns: "common" })
+                        : t("button.fullscreen", { ns: "common" })
+                    }
+                    onClick={toggleFullscreen}
+                  >
+                    {fullscreen ? (
+                      <FaCompress className="size-5" aria-hidden />
+                    ) : (
+                      <FaExpand className="size-5" aria-hidden />
+                    )}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {fullscreen
+                    ? t("button.exitFullscreen", { ns: "common" })
+                    : t("button.fullscreen", { ns: "common" })}
+                </TooltipContent>
+              </Tooltip>
+            )}
+          </div>
+        )}
+
+        {cameras.length == 0 && !includeBirdseye ? (
+          <NoCameraView cameraGroup={cameraGroup} />
+        ) : (
+          <>
+            {!fullscreen && events && events.length > 0 && (
+              <ScrollArea>
+                <TooltipProvider>
+                  <div className="flex items-center gap-2 px-1">
+                    {events.map((event) => {
+                      return (
+                        <AnimatedEventCard
+                          key={event.id}
+                          event={event}
+                          selectedGroup={cameraGroup}
+                          updateEvents={updateEvents}
+                        />
+                      );
+                    })}
+                  </div>
+                </TooltipProvider>
+                <ScrollBar orientation="horizontal" />
+              </ScrollArea>
+            )}
+
+            {plainGrid ? (
+              <>
+                <div
+                  className={cn(
+                    "mt-1 grid grid-cols-1 gap-x-3 gap-y-5 md:gap-x-6",
+                    isGrid && gridColumns(tileCount),
+                    "mx-auto w-full",
+                  )}
+                  style={
+                    isDesktop ? fitToScreen(tileCount, fullscreen) : undefined
+                  }
+                >
+                  {includeBirdseye && birdseyeConfig?.enabled && (
+                    <div
+                      className={(() => {
+                        const aspectRatio =
+                          birdseyeConfig.width / birdseyeConfig.height;
+                        if (aspectRatio > 2) {
+                          return `${mobileLayout == "grid" && "col-span-2"} aspect-wide`;
+                        } else if (aspectRatio < 1) {
+                          return `${mobileLayout == "grid" && "row-span-2 h-full"} aspect-tall`;
+                        } else {
+                          return "aspect-video";
+                        }
+                      })()}
+                      ref={birdseyeContainerRef}
+                    >
+                      <BirdseyeLivePlayer
+                        birdseyeConfig={birdseyeConfig}
+                        liveMode={birdseyeConfig.restream ? "mse" : "jsmpeg"}
+                        onClick={() => onSelectCamera("birdseye")}
+                        containerRef={birdseyeContainerRef}
                       />
+                    </div>
+                  )}
+                  {cameras.map((camera, index) => {
+                    const spans = isGrid && tileCount > 1;
+                    let grow = "aspect-video";
+                    let span;
+                    const aspectRatio =
+                      camera.detect.width / camera.detect.height;
+                    if (aspectRatio > 2) {
+                      grow = "aspect-wide";
+                      span = spans && "col-span-2";
+                    } else if (aspectRatio < 1) {
+                      grow = cn("aspect-tall", spans && "h-full");
+                      span = spans && "row-span-2 h-full";
+                    }
+                    const availableStreams = camera.live.streams || {};
+                    const firstStreamEntry =
+                      Object.values(availableStreams)[0] || "";
+
+                    const streamNameFromSettings =
+                      currentGroupStreamingSettings?.[camera.name]
+                        ?.streamName || "";
+                    const streamExists =
+                      streamNameFromSettings &&
+                      Object.values(availableStreams).includes(
+                        streamNameFromSettings,
+                      );
+
+                    const streamName = streamExists
+                      ? streamNameFromSettings
+                      : firstStreamEntry;
+                    const streamType =
+                      currentGroupStreamingSettings?.[camera.name]?.streamType;
+                    const autoLive =
+                      streamType !== undefined
+                        ? streamType !== "no-streaming"
+                        : undefined;
+                    const showStillWithoutActivity =
+                      currentGroupStreamingSettings?.[camera.name]
+                        ?.streamType !== "continuous";
+                    const useWebGL =
+                      currentGroupStreamingSettings?.[camera.name]
+                        ?.compatibilityMode || false;
+                    return (
+                      <div
+                        key={camera.name}
+                        className={cn("flex min-w-0 flex-col gap-2.5", span)}
+                      >
+                        <LiveContextMenu
+                          className={cn(grow, span && "min-h-0 flex-1")}
+                          camera={camera.name}
+                          cameraGroup={cameraGroup}
+                          streamName={streamName}
+                          preferredLiveMode={
+                            preferredLiveModes[camera.name] ?? "mse"
+                          }
+                          isRestreamed={isRestreamedStates[camera.name]}
+                          supportsAudio={
+                            supportsAudioOutputStates[streamName]
+                              ?.supportsAudio ?? false
+                          }
+                          audioState={audioStates[camera.name]}
+                          toggleAudio={() => toggleAudio(camera.name)}
+                          statsState={statsStates[camera.name]}
+                          toggleStats={() => toggleStats(camera.name)}
+                          volumeState={volumeStates[camera.name] ?? 1}
+                          setVolumeState={(value) =>
+                            setVolumeStates((prev) => ({
+                              ...prev,
+                              [camera.name]: value,
+                            }))
+                          }
+                          muteAll={muteAll}
+                          unmuteAll={unmuteAll}
+                          resetPreferredLiveMode={() =>
+                            resetPreferredLiveMode(camera.name)
+                          }
+                          config={config}
+                          streamMetadata={streamMetadata}
+                        >
+                          <LivePlayer
+                            cameraRef={cameraRef}
+                            key={camera.name}
+                            className={`${grow} bg-black`}
+                            windowVisible={
+                              windowVisible &&
+                              visibleCameras.includes(camera.name)
+                            }
+                            cameraConfig={camera}
+                            preferredLiveMode={
+                              preferredLiveModes[camera.name] ?? "mse"
+                            }
+                            autoLive={autoLive ?? globalAutoLive}
+                            showStillWithoutActivity={
+                              showStillWithoutActivity ?? true
+                            }
+                            captioned
+                            useWebGL={useWebGL}
+                            playInBackground={false}
+                            showStats={statsStates[camera.name]}
+                            streamName={streamName}
+                            onClick={() => onSelectCamera(camera.name)}
+                            onError={(e) => handleError(camera.name, e)}
+                            onResetLiveMode={() =>
+                              resetPreferredLiveMode(camera.name)
+                            }
+                            playAudio={audioStates[camera.name] ?? false}
+                            volume={volumeStates[camera.name] ?? 1}
+                          />
+                        </LiveContextMenu>
+                        <LiveCameraCaption
+                          camera={camera}
+                          status={statuses[index]}
+                          compact={isMobileOnly && isGrid}
+                          onClick={() => onSelectCamera(camera.name)}
+                        />
+                      </div>
                     );
                   })}
                 </div>
-              </TooltipProvider>
-              <ScrollBar orientation="horizontal" />
-            </ScrollArea>
-          )}
-
-          {!cameraGroup || cameraGroup == "default" || isMobileOnly ? (
-            <>
-              <div
-                className={cn(
-                  "mt-2 grid grid-cols-1 gap-2 px-2 md:gap-4",
-                  mobileLayout == "grid" &&
-                    "grid-cols-2 xl:grid-cols-3 3xl:grid-cols-4",
-                  isMobile && "px-0",
-                )}
-              >
-                {includeBirdseye && birdseyeConfig?.enabled && (
-                  <div
-                    className={(() => {
-                      const aspectRatio =
-                        birdseyeConfig.width / birdseyeConfig.height;
-                      if (aspectRatio > 2) {
-                        return `${mobileLayout == "grid" && "col-span-2"} aspect-wide`;
-                      } else if (aspectRatio < 1) {
-                        return `${mobileLayout == "grid" && "row-span-2 h-full"} aspect-tall`;
-                      } else {
-                        return "aspect-video";
-                      }
-                    })()}
-                    ref={birdseyeContainerRef}
-                  >
-                    <BirdseyeLivePlayer
-                      birdseyeConfig={birdseyeConfig}
-                      liveMode={birdseyeConfig.restream ? "mse" : "jsmpeg"}
-                      onClick={() => onSelectCamera("birdseye")}
-                      containerRef={birdseyeContainerRef}
-                    />
-                  </div>
-                )}
-                {cameras.map((camera) => {
-                  let grow;
-                  const aspectRatio =
-                    camera.detect.width / camera.detect.height;
-                  if (aspectRatio > 2) {
-                    grow = `${mobileLayout == "grid" && "col-span-2"} aspect-wide`;
-                  } else if (aspectRatio < 1) {
-                    grow = `${mobileLayout == "grid" && "row-span-2 h-full"} aspect-tall`;
-                  } else {
-                    grow = "aspect-video";
-                  }
-                  const availableStreams = camera.live.streams || {};
-                  const firstStreamEntry =
-                    Object.values(availableStreams)[0] || "";
-
-                  const streamNameFromSettings =
-                    currentGroupStreamingSettings?.[camera.name]?.streamName ||
-                    "";
-                  const streamExists =
-                    streamNameFromSettings &&
-                    Object.values(availableStreams).includes(
-                      streamNameFromSettings,
-                    );
-
-                  const streamName = streamExists
-                    ? streamNameFromSettings
-                    : firstStreamEntry;
-                  const streamType =
-                    currentGroupStreamingSettings?.[camera.name]?.streamType;
-                  const autoLive =
-                    streamType !== undefined
-                      ? streamType !== "no-streaming"
-                      : undefined;
-                  const showStillWithoutActivity =
-                    currentGroupStreamingSettings?.[camera.name]?.streamType !==
-                    "continuous";
-                  const useWebGL =
-                    currentGroupStreamingSettings?.[camera.name]
-                      ?.compatibilityMode || false;
-                  return (
-                    <LiveContextMenu
-                      className={grow}
-                      key={camera.name}
-                      camera={camera.name}
-                      cameraGroup={cameraGroup}
-                      streamName={streamName}
-                      preferredLiveMode={
-                        preferredLiveModes[camera.name] ?? "mse"
-                      }
-                      isRestreamed={isRestreamedStates[camera.name]}
-                      supportsAudio={
-                        supportsAudioOutputStates[streamName]?.supportsAudio ??
-                        false
-                      }
-                      audioState={audioStates[camera.name]}
-                      toggleAudio={() => toggleAudio(camera.name)}
-                      statsState={statsStates[camera.name]}
-                      toggleStats={() => toggleStats(camera.name)}
-                      volumeState={volumeStates[camera.name] ?? 1}
-                      setVolumeState={(value) =>
-                        setVolumeStates((prev) => ({
-                          ...prev,
-                          [camera.name]: value,
-                        }))
-                      }
-                      muteAll={muteAll}
-                      unmuteAll={unmuteAll}
-                      resetPreferredLiveMode={() =>
-                        resetPreferredLiveMode(camera.name)
-                      }
-                      config={config}
-                      streamMetadata={streamMetadata}
-                    >
-                      <LivePlayer
-                        cameraRef={cameraRef}
-                        key={camera.name}
-                        className={`${grow} bg-black`}
-                        windowVisible={
-                          windowVisible && visibleCameras.includes(camera.name)
-                        }
-                        cameraConfig={camera}
-                        preferredLiveMode={
-                          preferredLiveModes[camera.name] ?? "mse"
-                        }
-                        autoLive={autoLive ?? globalAutoLive}
-                        showStillWithoutActivity={
-                          showStillWithoutActivity ?? true
-                        }
-                        alwaysShowCameraName={displayCameraNames}
-                        useWebGL={useWebGL}
-                        playInBackground={false}
-                        showStats={statsStates[camera.name]}
-                        streamName={streamName}
-                        onClick={() => onSelectCamera(camera.name)}
-                        onError={(e) => handleError(camera.name, e)}
-                        onResetLiveMode={() =>
-                          resetPreferredLiveMode(camera.name)
-                        }
-                        playAudio={audioStates[camera.name] ?? false}
-                        volume={volumeStates[camera.name] ?? 1}
-                      />
-                    </LiveContextMenu>
-                  );
-                })}
-              </div>
-              {isDesktop && (
-                <div
-                  className={cn(
-                    "fixed",
-                    isDesktop && "bottom-12 lg:bottom-9",
-                    isMobile && "bottom-12 lg:bottom-16",
-                    hasScrollbar && isDesktop ? "right-6" : "right-3",
-                    "z-50 flex flex-row gap-2",
-                  )}
-                >
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <div
-                        className="cursor-pointer rounded-lg bg-secondary text-secondary-foreground opacity-60 transition-all duration-300 hover:bg-muted hover:opacity-100"
-                        onClick={toggleFullscreen}
-                      >
-                        {fullscreen ? (
-                          <FaCompress className="size-5 md:m-[6px]" />
-                        ) : (
-                          <FaExpand className="size-5 md:m-[6px]" />
-                        )}
-                      </div>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      {fullscreen
-                        ? t("button.exitFullscreen", { ns: "common" })
-                        : t("button.fullscreen", { ns: "common" })}
-                    </TooltipContent>
-                  </Tooltip>
-                </div>
-              )}
-            </>
-          ) : (
-            <DraggableGridLayout
-              cameras={cameras}
-              cameraGroup={cameraGroup}
-              containerRef={containerRef}
-              cameraRef={cameraRef}
-              includeBirdseye={includeBirdseye}
-              onSelectCamera={onSelectCamera}
-              windowVisible={windowVisible}
-              visibleCameras={visibleCameras}
-              isEditMode={isEditMode}
-              setIsEditMode={setIsEditMode}
-              fullscreen={fullscreen}
-              toggleFullscreen={toggleFullscreen}
-              preferredLiveModes={preferredLiveModes}
-              handleError={handleError}
-              resetPreferredLiveMode={resetPreferredLiveMode}
-              isRestreamedStates={isRestreamedStates}
-              supportsAudioOutputStates={supportsAudioOutputStates}
-              streamMetadata={streamMetadata}
-            />
-          )}
-        </>
-      )}
+              </>
+            ) : (
+              <DraggableGridLayout
+                cameras={cameras}
+                cameraGroup={cameraGroup}
+                containerRef={containerRef}
+                cameraRef={cameraRef}
+                includeBirdseye={includeBirdseye}
+                onSelectCamera={onSelectCamera}
+                windowVisible={windowVisible}
+                visibleCameras={visibleCameras}
+                isEditMode={isEditMode}
+                setIsEditMode={setIsEditMode}
+                fullscreen={fullscreen}
+                toggleFullscreen={toggleFullscreen}
+                preferredLiveModes={preferredLiveModes}
+                handleError={handleError}
+                resetPreferredLiveMode={resetPreferredLiveMode}
+                isRestreamedStates={isRestreamedStates}
+                supportsAudioOutputStates={supportsAudioOutputStates}
+                streamMetadata={streamMetadata}
+              />
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }

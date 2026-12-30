@@ -65,7 +65,7 @@ type MenuPage = {
   adminOnly?: boolean;
 };
 
-// Pages the sidebar reaches through its settings menu rather than useNavigation.
+// Pages the top bar reaches through its menus rather than useNavigation.
 const MENU_PAGES: MenuPage[] = [
   { icon: LuSettings, title: "menu.settings", url: "/settings" },
   {
