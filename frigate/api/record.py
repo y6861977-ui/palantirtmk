@@ -36,7 +36,7 @@ from frigate.const import (
     STREAM_TYPE_SUB,
 )
 from frigate.models import DeletedPeriod, Event, Recordings
-from frigate.record.deleted_periods import DeletionReason, note_deleted
+from frigate.record.deleted_periods import DeletionReason, note_if_deleted_early
 from frigate.util.recording_coverage import (
     coverage_spans,
     known_video_codecs,
@@ -617,11 +617,13 @@ def delete_recordings(
     recording_ids = []
     deleted_count = 0
     error_count = 0
+    cameras_config = request.app.frigate_config.cameras
 
     for recording in recordings_to_delete:
         recording_ids.append(recording["id"])
-        note_deleted(
+        note_if_deleted_early(
             DeletionReason.administrator,
+            cameras_config,
             recording["camera"],
             recording["stream_type"],
             recording["start_time"],

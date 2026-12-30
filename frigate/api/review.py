@@ -38,7 +38,7 @@ from frigate.api.defs.tags import Tags
 from frigate.const import STREAM_TYPE_MAIN
 from frigate.embeddings import EmbeddingsContext
 from frigate.models import Recordings, ReviewSegment, UserReviewStatus
-from frigate.record.deleted_periods import DeletionReason, note_deleted
+from frigate.record.deleted_periods import DeletionReason, note_if_deleted_early
 from frigate.review.types import SeverityEnum
 from frigate.util.recording_coverage import recording_overlap
 from frigate.util.time import get_dst_transitions
@@ -609,11 +609,14 @@ def delete_reviews(request: Request, body: ReviewModifyMultipleBody):
             .iterator()
         )
 
+        cameras_config = request.app.frigate_config.cameras
+
         for recording in recordings:
             Path(recording["path"]).unlink(missing_ok=True)
             recording_ids.append(recording["id"])
-            note_deleted(
+            note_if_deleted_early(
                 DeletionReason.administrator,
+                cameras_config,
                 camera_name,
                 recording["stream_type"],
                 recording["start_time"],

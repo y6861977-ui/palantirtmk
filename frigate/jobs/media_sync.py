@@ -3,11 +3,13 @@
 import logging
 import os
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import cast
 
 from frigate.comms.inter_process import InterProcessRequestor
+from frigate.config import CameraConfig
 from frigate.const import CONFIG_DIR, UPDATE_JOB_STATE
 from frigate.jobs.job import Job
 from frigate.jobs.manager import (
@@ -31,6 +33,7 @@ class MediaSyncJob(Job):
     media_types: list[str] = field(default_factory=lambda: ["all"])
     force: bool = False
     verbose: bool = False
+    cameras: Mapping[str, CameraConfig] | None = None
 
 
 class MediaSyncRunner(threading.Thread):
@@ -61,6 +64,7 @@ class MediaSyncRunner(threading.Thread):
                 dry_run=self.job.dry_run,
                 media_types=self.job.media_types,
                 force=self.job.force,
+                cameras=self.job.cameras,
             )
 
             # Write verbose report if requested
@@ -113,6 +117,7 @@ def start_media_sync_job(
     media_types: list[str] | None = None,
     force: bool = False,
     verbose: bool = False,
+    cameras: Mapping[str, CameraConfig] | None = None,
 ) -> str | None:
     """Start a new media sync job if none is currently running.
 
@@ -132,6 +137,7 @@ def start_media_sync_job(
         media_types=media_types or ["all"],
         force=force,
         verbose=verbose,
+        cameras=cameras,
     )
 
     logger.debug(f"Creating new media sync job: {job.id}")

@@ -1582,6 +1582,7 @@ def sync_media(body: MediaSyncBody = Body(...)):
         media_types=body.media_types,
         force=body.force,
         verbose=body.verbose,
+        cameras=request.app.frigate_config.cameras,
     )
 
     if job_id is None:

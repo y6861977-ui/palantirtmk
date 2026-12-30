@@ -26,6 +26,7 @@ from frigate.record.deleted_periods import (
     install_recorder,
     is_deleted_early,
     note_deleted,
+    note_if_deleted_early,
 )
 from frigate.storage import EARLY_CLEANUP_WINDOW, StorageMaintainer
 from frigate.test.const import TEST_DB, TEST_DB_CLEANUPS, TEST_DB_PRAGMAS
@@ -415,19 +416,66 @@ class TestSources(DeletedPeriodTestCase):
         self.assertEqual(Recordings.select().count(), 0)
 
     def test_media_sync_finds_missing_files(self):
+        now = time.time()
         for i in range(3):
-            self.insert(1000 + i * 10)
-        self.insert(1030, file=False)
+            self.insert(now - 100 + i * 10)
+        self.insert(now - 70, file=False)
+        # the file of a segment whose retention ended long ago is removed by
+        # the regular cleanup in any case, so it is not an early deletion
+        self.insert(now - 40 * DAY, file=False)
 
+        cameras = make_config().cameras
         with patch("frigate.util.media.RECORD_DIR", self.dir):
-            sync_recordings(dry_run=True)
+            sync_recordings(dry_run=True, cameras=cameras)
             self.recorder.flush()
             self.assertEqual(self.rows(), [])
 
-            sync_recordings()
+            sync_recordings(cameras=cameras)
             self.recorder.flush()
 
-        self.assertEqual(self.rows(), [("door", "main", "files_missing", 1030, 1040)])
+        self.assertEqual(
+            self.rows(), [("door", "main", "files_missing", now - 70, now - 60)]
+        )
+
+
+class TestNoteIfDeletedEarly(DeletedPeriodTestCase):
+    """Only deletions that retention still wanted reach the list."""
+
+    def test_a_segment_within_retention_is_noted(self):
+        now = time.time()
+        note_if_deleted_early(
+            ADMIN, make_config().cameras, "door", "main", now - 100, now - 90
+        )
+        self.recorder.flush()
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_a_kept_segment_is_noted_when_its_stream_differs(self):
+        config = make_config({"sub": {"continuous": {"days": 7}}})
+        now = time.time()
+        note_if_deleted_early(ADMIN, config.cameras, "door", "sub", now - 100, now - 90)
+        self.recorder.flush()
+        self.assertEqual([row[1] for row in self.rows()], ["sub"])
+
+    def test_a_segment_past_every_retention_limit_is_not_noted(self):
+        now = time.time()
+        note_if_deleted_early(
+            ADMIN,
+            make_config().cameras,
+            "door",
+            "main",
+            now - 40 * DAY,
+            now - 40 * DAY + 10,
+        )
+        self.recorder.flush()
+        self.assertEqual(self.rows(), [])
+
+    def test_a_camera_that_is_gone_is_not_noted(self):
+        now = time.time()
+        note_if_deleted_early(
+            ADMIN, make_config().cameras, "gone", "main", now - 100, now - 90
+        )
+        self.recorder.flush()
+        self.assertEqual(self.rows(), [])
 
 
 class TestMigration(unittest.TestCase):

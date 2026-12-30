@@ -13,7 +13,7 @@ video at every moment of it.
 import logging
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, cast
@@ -50,7 +50,8 @@ class DeletionReason(StrEnum):
     # an administrator deleted it
     administrator = "administrator"
     # the files were gone when the media sync looked for them, for example
-    # because the disk was replaced
+    # because something deleted them outside the program or the disk was
+    # replaced; only files that disappeared before their retention ended
     files_missing = "files_missing"
 
 
@@ -338,6 +339,35 @@ def is_deleted_early(camera: CameraConfig, recording: Any, now: float) -> bool:
     waiting = 2 * record.expire_interval * 60
 
     return bool(recording.end_time >= limit or recording.end_time < limit - waiting)
+
+
+def note_if_deleted_early(
+    reason: DeletionReason,
+    cameras: Mapping[str, CameraConfig],
+    camera: str,
+    stream_type: str,
+    start: float,
+    end: float,
+) -> None:
+    """Remember a deleted segment, but only one retention still wanted.
+
+    A segment that passed every retention limit long enough ago would have been
+    removed by the regular cleanup in any case, so deleting it is not an early
+    deletion and is not listed. Never waits, never raises.
+    """
+    camera_config = cameras.get(camera)
+
+    if camera_config is None:
+        return
+
+    now = time.time()
+    horizon = now - _longest_days(camera_config.record, stream_type) * SECONDS_PER_DAY
+    waiting = 2 * camera_config.record.expire_interval * 60
+
+    if end < horizon - waiting:
+        return
+
+    note_deleted(reason, camera, stream_type, start, end)
 
 
 _recorder: DeletedPeriodRecorder | None = None

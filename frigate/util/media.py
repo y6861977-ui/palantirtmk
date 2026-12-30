@@ -6,12 +6,13 @@ import datetime
 import errno
 import logging
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from peewee import DatabaseError, chunked
 
+from frigate.config import CameraConfig
 from frigate.const import (
     CLIPS_DIR,
     DEFAULT_FFMPEG_VERSION,
@@ -27,7 +28,7 @@ from frigate.models import (
     RecordingsToDelete,
     ReviewSegment,
 )
-from frigate.record.deleted_periods import DeletionReason, note_deleted
+from frigate.record.deleted_periods import DeletionReason, note_if_deleted_early
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +112,10 @@ def remove_empty_directories(root: Path, paths: Iterable[Path]) -> None:
 
 
 def sync_recordings(
-    limited: bool = False, dry_run: bool = False, force: bool = False
+    limited: bool = False,
+    dry_run: bool = False,
+    force: bool = False,
+    cameras: Mapping[str, CameraConfig] | None = None,
 ) -> SyncResult:
     """Sync recordings between the database and disk using the SyncResult format."""
 
@@ -215,7 +219,11 @@ def sync_recordings(
                 return result
 
             for recording in recordings_to_delete:
-                note_deleted(DeletionReason.files_missing, *recording["period"])
+                note_if_deleted_early(
+                    DeletionReason.files_missing,
+                    cameras or {},
+                    *recording["period"],
+                )
 
         if result.aborted:
             logger.warning("Recording DB sync aborted; skipping file cleanup.")
@@ -908,7 +916,10 @@ def write_orphan_report(
 
 
 def sync_all_media(
-    dry_run: bool = False, media_types: list[str] = ["all"], force: bool = False
+    dry_run: bool = False,
+    media_types: list[str] = ["all"],
+    force: bool = False,
+    cameras: Mapping[str, CameraConfig] | None = None,
 ) -> MediaSyncResults:
     """Sync specified media types with the database.
 
@@ -946,7 +957,9 @@ def sync_all_media(
         results.exports = sync_exports(dry_run=dry_run, force=force)
 
     if sync_all or "recordings" in media_types:
-        results.recordings = sync_recordings(dry_run=dry_run, force=force)
+        results.recordings = sync_recordings(
+            dry_run=dry_run, force=force, cameras=cameras
+        )
 
     logger.info(
         f"Media sync complete: checked {results.total_files_checked} files, "

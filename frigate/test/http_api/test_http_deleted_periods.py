@@ -134,8 +134,9 @@ class TestHttpDeletedPeriods(BaseTestHttp):
             return {"username": "admin", "role": "admin"}
 
         self.app.dependency_overrides[get_current_user] = user
-        super().insert_mock_recording("a", 1000, 1010)
-        super().insert_mock_review_segment("review", 1000, 1010)
+        now = int(time.time())
+        super().insert_mock_recording("a", now - 1000, now - 980)
+        super().insert_mock_review_segment("review", now - 1000, now - 980)
 
         with AuthTestClient(self.app) as client:
             response = client.post("/reviews/delete", json={"ids": ["review"]})
@@ -145,5 +146,22 @@ class TestHttpDeletedPeriods(BaseTestHttp):
         periods = self.get()
         self.assertEqual(
             [(p["reason"], p["start_time"], p["end_time"]) for p in periods],
-            [("administrator", 1000, 1010)],
+            [("administrator", now - 1000, now - 980)],
         )
+
+    def test_deleting_video_past_its_retention_is_not_remembered(self):
+        # video that reached the end of its retention (the test camera keeps
+        # ten days for alerts and detections) is removed by the regular
+        # cleanup in any case
+        now = int(time.time())
+        super().insert_mock_recording("old", now - 12 * 86400, now - 12 * 86400 + 10)
+
+        with AuthTestClient(self.app) as client:
+            response = client.delete(
+                f"/recordings/start/{now - 13 * 86400}/end/{now - 11 * 86400}",
+                params={"cameras": "front_door"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.recorder.flush()
+
+        self.assertEqual(self.get(), [])

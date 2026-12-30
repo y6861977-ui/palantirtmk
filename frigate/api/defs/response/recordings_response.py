@@ -10,8 +10,11 @@ class DeletedPeriodResponse(BaseModel):
     stream_type: Literal["main", "sub"]
     reason: str = Field(
         description=(
-            "disk_full, disk_filled_by_others, administrator, or files_missing. "
-            "More reasons can be added later."
+            "disk_full or disk_filled_by_others: the recordings disk ran out of "
+            "space. administrator: an administrator deleted the video. "
+            "files_missing: the file was gone when the program checked, for "
+            "example because something deleted it outside the program or the "
+            "disk was replaced. More reasons can be added later."
         )
     )
     start_time: float = Field(description="Start of the deleted video (unix).")
