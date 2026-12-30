@@ -3,7 +3,7 @@ import logging
 import re
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from joserfc.jwk import OctKey
 from playhouse.sqliteq import SqliteQueueDatabase
@@ -18,6 +18,10 @@ from frigate.action_log.api import (
     action_log_dependency,
     action_log_middleware_hook,
     flush_failed_logins,
+    get_remote_addr,
+    get_view_recorder,
+    log_failed_login,
+    mark_denied,
     setup_action_log,
 )
 from frigate.api import (
@@ -73,6 +77,19 @@ class RemoteUserPlugin(Plugin):
     key = "Remote-User"
 
 
+def _login_rate_limited(request: Request, exc: RateLimitExceeded) -> Response:
+    """Answer 429 for the optional limit from the settings, and record it.
+
+    The limit works before the handler, which records all other refusals.
+    """
+    if request.scope["route"].path == "/login":
+        log_failed_login(request.app, get_remote_addr(request), None, "rate_limited")
+    else:
+        # a password change, already in the log with its start entry
+        mark_denied(request)
+    return _rate_limit_exceeded_handler(request, exc)
+
+
 def create_fastapi_app(
     frigate_config: FrigateConfig,
     database: SqliteQueueDatabase,
@@ -101,6 +118,8 @@ def create_fastapi_app(
         )
         yield
         await flush_failed_logins(app, everything=True)
+        # the archive groups get their `finish`
+        await asyncio.to_thread(get_view_recorder(app).close)
 
     logger.info("Starting FastAPI app")
     admin_check = require_admin_by_default()
@@ -173,7 +192,7 @@ def create_fastapi_app(
         auth.rateLimiter.set_limit(frigate_config.auth.failed_login_rate_limit)
 
     app.state.limiter = limiter
-    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+    app.add_exception_handler(RateLimitExceeded, _login_rate_limited)
     app.add_middleware(SlowAPIMiddleware)
 
     # Routes
@@ -232,9 +251,17 @@ def create_fastapi_app(
             key_bytes = str(secret).encode("utf-8")
 
         app.jwt_token = OctKey.import_key(key_bytes)
+        # raw bytes of the same secret, used to sign the "known device" cookie
+        app.jwt_secret_bytes = key_bytes
         app.user_sessions = auth.load_user_sessions()
+        app.revoked_sessions = auth.load_revoked_sessions()
     else:
         app.jwt_token = None
+        app.jwt_secret_bytes = None
         app.user_sessions = {}
+        app.revoked_sessions = {}
+
+    # Always-on throttle for failed logins and current-password checks.
+    app.login_throttle = auth.LoginThrottle()
 
     return app

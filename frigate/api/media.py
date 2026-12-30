@@ -24,7 +24,11 @@ from pathvalidate import sanitize_filename
 from peewee import DoesNotExist, fn
 from tzlocal import get_localzone_name
 
-from frigate.action_log.api import set_finish_details
+from frigate.action_log.api import (
+    is_head_request,
+    set_request_camera,
+    set_video_range,
+)
 from frigate.api.auth import (
     allow_any_authenticated,
     require_camera_access,
@@ -597,6 +601,10 @@ async def recording_clip(
             status_code=400,
         )
 
+    if is_head_request(request):
+        # only the headers go out, so do not cut a clip nobody gets
+        return StreamingResponse(iter(()), media_type="video/mp4")
+
     file_name = sanitize_filename(
         f"playlist_{camera_name}_{start_ts}-{end_ts}_{os.urandom(4).hex()}.txt"
     )
@@ -855,10 +863,17 @@ async def vod_ts(
     dependencies=[Depends(require_camera_access)],
     description="Returns an HLS playlist for the specified date-time on the specified camera. Append /master.m3u8 or /index.m3u8 for HLS playback.",
 )
-async def vod_hour_no_timezone(year_month: str, day: int, hour: int, camera_name: str):
+async def vod_hour_no_timezone(
+    request: Request, year_month: str, day: int, hour: int, camera_name: str
+):
     """VOD for specific hour. Uses the default timezone (UTC)."""
     return await vod_hour(
-        year_month, day, hour, camera_name, get_localzone_name().replace("/", ",")
+        request,
+        year_month,
+        day,
+        hour,
+        camera_name,
+        get_localzone_name().replace("/", ","),
     )
 
 
@@ -868,7 +883,12 @@ async def vod_hour_no_timezone(year_month: str, day: int, hour: int, camera_name
     description="Returns an HLS playlist for the specified date-time (with timezone) on the specified camera. Append /master.m3u8 or /index.m3u8 for HLS playback.",
 )
 async def vod_hour(
-    year_month: str, day: int, hour: int, camera_name: str, tz_name: str
+    request: Request,
+    year_month: str,
+    day: int,
+    hour: int,
+    camera_name: str,
+    tz_name: str,
 ):
     parts = year_month.split("-")
     start_date = (
@@ -881,6 +901,7 @@ async def vod_hour(
     start_ts = start_date.timestamp()
     end_ts = end_date.timestamp()
 
+    set_video_range(request, start_ts, end_ts)
     return await vod_ts(camera_name, start_ts, end_ts)
 
 
@@ -913,6 +934,7 @@ async def vod_event(
         if event.end_time is None
         else (event.end_time + padding)
     )
+    set_video_range(request, event.start_time - padding, end_ts)
     vod_response = await vod_ts(event.camera, event.start_time - padding, end_ts)
 
     # If the recordings are not found and the event started more than 5 minutes ago, set has_clip to false
@@ -1442,13 +1464,6 @@ async def event_snapshot_clean(request: Request, event_id: str, download: bool =
     )
 
 
-def _log_clip_time(request: Request, start_ts: float, end_ts: float) -> None:
-    """Tell the action log which video a clip address without times stands for."""
-    set_finish_details(
-        request, {"start_ms": int(start_ts * 1000), "end_ms": int(end_ts * 1000)}
-    )
-
-
 @router.get(
     "/events/{event_id}/clip.mp4",
 )
@@ -1477,7 +1492,7 @@ async def event_clip(
         else event.end_time + padding
     )
     start_ts = event.start_time - padding
-    _log_clip_time(request, start_ts, end_ts)
+    set_video_range(request, start_ts, end_ts)
     return await recording_clip(request, event.camera, start_ts, end_ts)
 
 
@@ -1504,7 +1519,7 @@ async def review_clip(
         else review.end_time + padding
     )
     start_ts = review.start_time - padding
-    _log_clip_time(request, start_ts, end_ts)
+    set_video_range(request, start_ts, end_ts)
     return await recording_clip(request, review.camera, start_ts, end_ts)
 
 
@@ -1952,6 +1967,7 @@ async def preview_thumbnail(request: Request, file_name: str):
     # Use rsplit to handle camera names containing dashes (e.g. front-door)
     name_part = file_name[len("preview_") :].rsplit(".", 1)[0]  # strip extension
     camera_name = name_part.rsplit("-", 1)[0]  # split off timestamp
+    set_request_camera(request, camera_name)
     await require_camera_access(camera_name, request=request)
 
     safe_file_name_current = sanitize_filename(file_name)

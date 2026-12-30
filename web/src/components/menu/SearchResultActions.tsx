@@ -167,7 +167,7 @@ export default function SearchResultActions({
         <MenuItem aria-label={t("itemMenu.downloadSnapshot.aria")}>
           <a
             className="flex items-center"
-            href={`${baseUrl}api/events/${searchResult.id}/snapshot.jpg?crop=0&bbox=1&timestamp=0`}
+            href={`${baseUrl}api/events/${searchResult.id}/snapshot.jpg?crop=0&bbox=1&timestamp=0&download=true`}
             download={`${searchResult.camera}_${searchResult.label}.jpg`}
           >
             <span>{t("itemMenu.downloadSnapshot.label")}</span>
@@ -178,7 +178,7 @@ export default function SearchResultActions({
         <MenuItem aria-label={t("itemMenu.downloadCleanSnapshot.aria")}>
           <a
             className="flex items-center"
-            href={`${baseUrl}api/events/${searchResult.id}/snapshot-clean.webp`}
+            href={`${baseUrl}api/events/${searchResult.id}/snapshot-clean.webp?download=true`}
             download={`${searchResult.camera}_${searchResult.label}-clean.webp`}
           >
             <span>{t("itemMenu.downloadCleanSnapshot.label")}</span>
