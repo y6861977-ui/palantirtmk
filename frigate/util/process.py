@@ -5,6 +5,7 @@ import multiprocessing as mp
 import os
 import pathlib
 import subprocess
+import sys
 import threading
 from collections.abc import Callable
 from logging.handlers import QueueHandler
@@ -76,6 +77,19 @@ class FrigateProcess(BaseProcess):
             frigate.log.apply_log_levels("INFO", {})
 
         self._setup_memray()
+
+    def run_until_stopped(self, thread: threading.Thread) -> None:
+        """Run the thread that does the work of this process.
+
+        When it ends without a stop, the process exits with an error. The exit
+        code 0 would tell the watchdog that nothing has to be restarted.
+        """
+        thread.start()
+        thread.join()
+
+        if not self.stop_event.is_set():
+            self.logger.error("Thread %s ended unexpectedly", thread.name)
+            sys.exit(1)
 
     def _setup_memray(self) -> None:
         """Setup memray profiling if enabled via environment variable."""

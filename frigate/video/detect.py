@@ -36,6 +36,7 @@ from frigate.util.image import (
     SharedMemoryFrameManager,
     draw_box_with_label,
 )
+from frigate.util.loops import LoopGuard
 from frigate.util.object import (
     create_tensor_input,
     get_cluster_candidates,
@@ -117,22 +118,29 @@ class CameraTracker(FrigateProcess):
         # create communication for region grid updates
         requestor = InterProcessRequestor()
 
-        process_frames(
-            requestor,
-            frame_queue,
-            frame_shape,
-            self.model_config,
-            self.config,
-            frame_manager,
-            motion_detector,
-            object_detector,
-            object_tracker,
-            self.detected_objects_queue,
-            self.camera_metrics,
-            self.stop_event,
-            self.ptz_metrics,
-            self.region_grid,
-        )
+        # nothing restarts this process, so a frame that fails must not end it
+        guard = LoopGuard(logger, self.stop_event)
+        # kept after an error, so that no update is missed
+        config_subscriber = subscribe_to_updates(self.config)
+        while not self.stop_event.is_set():
+            with guard.step(f"frame processing of {self.config.name}"):
+                process_frames(
+                    requestor,
+                    frame_queue,
+                    frame_shape,
+                    self.model_config,
+                    self.config,
+                    frame_manager,
+                    motion_detector,
+                    object_detector,
+                    object_tracker,
+                    self.detected_objects_queue,
+                    self.camera_metrics,
+                    self.stop_event,
+                    self.ptz_metrics,
+                    self.region_grid,
+                    config_subscriber=config_subscriber,
+                )
 
         # empty the frame queue
         logger.info(f"{self.config.name}: emptying frame queue")
@@ -180,6 +188,22 @@ def detect(
     return detections
 
 
+def subscribe_to_updates(camera_config: CameraConfig) -> CameraConfigUpdateSubscriber:
+    """Receive the config updates that matter for the frames of a camera."""
+    return CameraConfigUpdateSubscriber(
+        None,
+        {camera_config.name: camera_config},
+        [
+            CameraConfigUpdateEnum.autotracking,
+            CameraConfigUpdateEnum.detect,
+            CameraConfigUpdateEnum.enabled,
+            CameraConfigUpdateEnum.motion,
+            CameraConfigUpdateEnum.objects,
+            CameraConfigUpdateEnum.onvif,
+        ],
+    )
+
+
 def process_frames(
     requestor: InterProcessRequestor,
     frame_queue: Queue,
@@ -196,22 +220,13 @@ def process_frames(
     ptz_metrics: PTZMetrics,
     region_grid: list[list[dict[str, Any]]],
     exit_on_empty: bool = False,
+    config_subscriber: CameraConfigUpdateSubscriber | None = None,
 ):
     # cameras share one dispatcher, so stagger the daily grid rebuilds
     region_update_offset = timedelta(seconds=random.randrange(3600))
     next_region_update = get_tomorrow_at_time(2) + region_update_offset
-    config_subscriber = CameraConfigUpdateSubscriber(
-        None,
-        {camera_config.name: camera_config},
-        [
-            CameraConfigUpdateEnum.autotracking,
-            CameraConfigUpdateEnum.detect,
-            CameraConfigUpdateEnum.enabled,
-            CameraConfigUpdateEnum.motion,
-            CameraConfigUpdateEnum.objects,
-            CameraConfigUpdateEnum.onvif,
-        ],
-    )
+    if config_subscriber is None:
+        config_subscriber = subscribe_to_updates(camera_config)
 
     fps_tracker = EventsPerSecond()
     fps_tracker.start()

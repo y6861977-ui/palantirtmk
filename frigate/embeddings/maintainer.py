@@ -93,6 +93,7 @@ from frigate.types import TrackedObjectUpdateTypesEnum
 from frigate.util.builtin import serialize
 from frigate.util.file import get_event_thumbnail_bytes
 from frigate.util.image import SharedMemoryFrameManager
+from frigate.util.loops import LoopGuard
 
 from .embeddings import Embeddings
 
@@ -419,20 +420,34 @@ class EmbeddingMaintainer(threading.Thread):
             self.genai_manager,
         )
 
-    def _run_cycle(self) -> None:
-        self._poll_model_features()
-        self._check_camera_config_updates()
-        self._check_enrichment_config_updates()
-        self._process_requests()
-        self._process_updates()
-        self._process_recordings_updates()
-        self._process_review_updates()
-        self._process_frame_updates()
-        self._process_deferred_results()
-        self._expire_dedicated_lpr()
-        self._process_finalized()
-        self._process_event_metadata()
-        self._publish_runtime_devices()
+    def _run_cycle(self, guard: LoopGuard) -> None:
+        # one bad update must not take the process and all other updates with it
+        with guard.step("poll model features"):
+            self._poll_model_features()
+        with guard.step("check camera config updates"):
+            self._check_camera_config_updates()
+        with guard.step("check enrichment config updates"):
+            self._check_enrichment_config_updates()
+        with guard.step("process requests"):
+            self._process_requests()
+        with guard.step("process updates"):
+            self._process_updates()
+        with guard.step("process recordings updates"):
+            self._process_recordings_updates()
+        with guard.step("process review updates"):
+            self._process_review_updates()
+        with guard.step("process frame updates"):
+            self._process_frame_updates()
+        with guard.step("process deferred results"):
+            self._process_deferred_results()
+        with guard.step("expire dedicated lpr"):
+            self._expire_dedicated_lpr()
+        with guard.step("process finalized"):
+            self._process_finalized()
+        with guard.step("process event metadata"):
+            self._process_event_metadata()
+        with guard.step("publish runtime devices"):
+            self._publish_runtime_devices()
 
     def _sync_genai_processors(self) -> None:
         """Create GenAI post processors for cameras that have GenAI enabled.
@@ -491,8 +506,9 @@ class EmbeddingMaintainer(threading.Thread):
 
     def run(self) -> None:
         """Maintain a SQLite-vec database for semantic search."""
+        guard = LoopGuard(logger, self.stop_event)
         while not self.stop_event.is_set():
-            self._run_cycle()
+            self._run_cycle(guard)
 
         # Shutdown deferred processors
         for processor in self.realtime_processors:

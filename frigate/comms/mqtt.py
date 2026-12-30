@@ -635,6 +635,15 @@ class MqttClient(Communicator):
                 self._buffer_undelivered(queued_publish, overwrite=False)
                 self._schedule_reconnect()
                 return
+            except (ValueError, TypeError) as err:
+                # a topic or payload that MQTT does not allow. It never will be,
+                # so only this message is dropped, and the connection stays
+                logger.error(
+                    "MQTT does not accept the message for %s, dropping it: %s",
+                    queued_publish.topic,
+                    err,
+                )
+                return
 
             if message_info.rc != mqtt.MQTT_ERR_SUCCESS:
                 logger.error(

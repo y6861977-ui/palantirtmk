@@ -8,6 +8,7 @@ from multiprocessing.synchronize import Event as MpEvent
 
 from frigate.notices import raise_notice
 from frigate.object_detection.base import ObjectDetectProcess
+from frigate.util.loops import LoopGuard
 from frigate.util.process import FrigateProcess
 from frigate.util.services import restart_frigate
 
@@ -97,9 +98,11 @@ class FrigateWatchdog(threading.Thread):
             return
 
         try:
-            entry.process.close()
+            # the old one is closed last: a closed process cannot be checked, so
+            # after a failed start there would be no second attempt
             new_process = entry.factory()
             new_process.start()
+            entry.process.close()
 
             entry.process = new_process
             entry.restart_timestamps.append(now)
@@ -133,11 +136,14 @@ class FrigateWatchdog(threading.Thread):
                 restart_frigate()
 
     def run(self) -> None:
+        guard = LoopGuard(logger, self.stop_event)
         time.sleep(10)
         while not self.stop_event.wait(10):
-            self._check_detectors()
+            with guard.step("checking the detectors"):
+                self._check_detectors()
 
             for entry in self._monitored:
-                self._check_process(entry)
+                with guard.step(f"checking process {entry.name}"):
+                    self._check_process(entry)
 
         logger.info("Exiting watchdog...")

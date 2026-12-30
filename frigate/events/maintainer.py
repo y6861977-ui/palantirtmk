@@ -11,6 +11,7 @@ from frigate.const import REPLAY_CAMERA_PREFIX
 from frigate.events.types import EventStateEnum, EventTypeEnum
 from frigate.models import Event
 from frigate.util.builtin import to_relative_box
+from frigate.util.loops import LoopGuard
 
 logger = logging.getLogger(__name__)
 
@@ -84,11 +85,24 @@ class EventProcessor(threading.Thread):
         self.event_end_publisher = EventEndPublisher()
 
     def run(self) -> None:
-        # set an end_time on events without an end_time on startup
-        Event.update(end_time=Event.start_time + 30).where(
-            Event.end_time == None
-        ).execute()
+        guard = LoopGuard(logger, self.stop_event)
 
+        # set an end_time on events without an end_time on startup
+        with guard.step("ending the events of the last run"):
+            Event.update(end_time=Event.start_time + 30).where(
+                Event.end_time == None
+            ).execute()
+
+        while not self.stop_event.is_set():
+            with guard.step("event processing"):
+                self._process_updates()
+
+        self.event_receiver.stop()
+        self.event_end_publisher.stop()
+        logger.info("Exiting event processor...")
+
+    def _process_updates(self) -> None:
+        """Handle updates until the stop, or until one of them fails."""
         while not self.stop_event.is_set():
             update = self.event_receiver.check_for_update(timeout=1)
 
@@ -134,10 +148,6 @@ class EventProcessor(threading.Thread):
                 )
 
                 self.handle_external_detection(event_type, event_data)
-
-        self.event_receiver.stop()
-        self.event_end_publisher.stop()
-        logger.info("Exiting event processor...")
 
     def handle_object_detection(
         self,

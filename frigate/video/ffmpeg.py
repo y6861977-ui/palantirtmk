@@ -39,6 +39,7 @@ from frigate.util.image import (
     FrameManager,
     SharedMemoryFrameManager,
 )
+from frigate.util.loops import LoopGuard
 from frigate.util.process import FrigateProcess
 
 logger = logging.getLogger(__name__)
@@ -189,6 +190,8 @@ class CameraWatchdog(threading.Thread):
             ],
         )
         self.requestor = InterProcessRequestor()
+        # True while not all ffmpeg processes of the camera could be started
+        self.start_incomplete = False
         self.was_enabled = self.config.enabled
         self.was_record_enabled_in_config = self.config.record.enabled_in_config
         self.was_record_sub_enabled = self.config.record.sub.enabled
@@ -380,8 +383,13 @@ class CameraWatchdog(threading.Thread):
             )
 
     def run(self) -> None:
+        # nothing restarts this thread, and without it the camera is not
+        # recorded any more after the next fault of its stream
+        guard = LoopGuard(self.logger, self.stop_event)
+
         if self._update_enabled_state():
-            self.start_all_ffmpeg()
+            with guard.step(f"starting ffmpeg for {self.config.name}"):
+                self.start_all_ffmpeg()
             # If recording is enabled at startup, set the grace period timer
             if self.config.record.enabled:
                 self.record_enable_time = datetime.now().astimezone(UTC)
@@ -391,280 +399,303 @@ class CameraWatchdog(threading.Thread):
 
         # 1 second watchdog loop
         while not self.stop_event.wait(1):
-            updates = self._check_config_updates()
+            with guard.step(f"watching the streams of {self.config.name}"):
+                updates = self._check_config_updates()
 
-            # Handle ffmpeg config changes by restarting all ffmpeg processes
-            if "ffmpeg" in updates and self.config.enabled:
-                self.logger.debug(
-                    "FFmpeg config updated for %s, restarting ffmpeg processes",
-                    self.config.name,
-                )
-                self.stop_all_ffmpeg()
-                self.start_all_ffmpeg()
-                self._reset_segment_times()
-                self.record_enable_time = datetime.now().astimezone(UTC)
-                last_restart_time = time.monotonic()
-                continue
+                # a start that failed half way is repeated from the beginning
+                if self.start_incomplete and self.config.enabled:
+                    if time.monotonic() - last_restart_time >= self.sleeptime:
+                        last_restart_time = time.monotonic()
+                        self.stop_all_ffmpeg()
+                        self.start_all_ffmpeg()
+                        self._reset_segment_times()
+                        self.record_enable_time = datetime.now().astimezone(UTC)
+                        # it started with the current config
+                        self.was_enabled = True
+                        self.was_record_enabled_in_config = (
+                            self.config.record.enabled_in_config
+                        )
+                        self.was_record_sub_enabled = self.config.record.sub.enabled
+                    continue
 
-            enabled = self.config.enabled
-            if enabled != self.was_enabled:
-                if enabled:
-                    self.logger.debug(f"Enabling camera {self.config.name}")
+                # Handle ffmpeg config changes by restarting all ffmpeg processes
+                if "ffmpeg" in updates and self.config.enabled:
+                    self.logger.debug(
+                        "FFmpeg config updated for %s, restarting ffmpeg processes",
+                        self.config.name,
+                    )
+                    self.stop_all_ffmpeg()
                     self.start_all_ffmpeg()
-
-                    # reset all timestamps and record the enable time for grace period
                     self._reset_segment_times()
                     self.record_enable_time = datetime.now().astimezone(UTC)
+                    last_restart_time = time.monotonic()
+                    continue
+
+                enabled = self.config.enabled
+                if enabled != self.was_enabled:
+                    if enabled:
+                        self.logger.debug(f"Enabling camera {self.config.name}")
+                        self.start_all_ffmpeg()
+
+                        # reset all timestamps and record the enable time for grace period
+                        self._reset_segment_times()
+                        self.record_enable_time = datetime.now().astimezone(UTC)
+                    else:
+                        self.logger.debug(f"Disabling camera {self.config.name}")
+                        self.stop_all_ffmpeg()
+                        self.record_enable_time = None
+
+                        # update camera status
+                        now = time.monotonic()
+                        self.detect_status.send("disabled", now)
+                        self.record_status[STREAM_TYPE_MAIN].send("disabled", now)
+                        # cameras without a sub stream never get a record_sub topic
+                        if self.config.record.sub.enabled:
+                            self.record_status[STREAM_TYPE_SUB].send("disabled", now)
+                    self.was_enabled = enabled
+                    continue
+
+                record_enabled_in_config = self.config.record.enabled_in_config
+                if record_enabled_in_config != self.was_record_enabled_in_config:
+                    if record_enabled_in_config and enabled:
+                        self.logger.debug(
+                            f"Record enabled in config for {self.config.name}, restarting ffmpeg"
+                        )
+                        self.stop_all_ffmpeg()
+                        self.start_all_ffmpeg()
+                        self._reset_segment_times()
+                        self.record_enable_time = datetime.now().astimezone(UTC)
+                        last_restart_time = time.monotonic()
+                    self.was_record_enabled_in_config = record_enabled_in_config
+                    continue
+
+                record_sub_enabled = self.config.record.sub.enabled
+                if record_sub_enabled != self.was_record_sub_enabled:
+                    # adding and removing the record_sub output both require a
+                    # restart, unlike the main record toggle
+                    if record_enabled_in_config and enabled:
+                        self.logger.debug(
+                            f"Sub stream recording toggled in config for {self.config.name}, restarting ffmpeg"
+                        )
+                        self.stop_all_ffmpeg()
+                        self.start_all_ffmpeg()
+                        self._reset_segment_times()
+                        self.record_enable_time = datetime.now().astimezone(UTC)
+                        last_restart_time = time.monotonic()
+                    self.was_record_sub_enabled = record_sub_enabled
+                    continue
+
+                if not enabled:
+                    continue
+
+                # recording turned on at runtime: ffmpeg kept writing segments while
+                # it was off, but none were validated, so give it time to produce one
+                record_enabled = self.config.record.enabled
+                if record_enabled != self.was_record_enabled:
+                    if record_enabled:
+                        self.record_enable_time = datetime.now().astimezone(UTC)
+                    self.was_record_enabled = record_enabled
+
+                while True:
+                    update = self.segment_subscriber.check_for_update(timeout=0)
+
+                    if update == (None, None):
+                        break
+
+                    raw_topic, payload = update
+                    if raw_topic and payload:
+                        topic = str(raw_topic)
+                        camera, stream_type, segment_time, _ = payload
+
+                        if camera != self.config.name:
+                            continue
+
+                        if topic.endswith(RecordingsDataTypeEnum.invalid.value):
+                            self.logger.warning(
+                                f"Invalid recording segment detected for {camera} ({stream_type}) at {segment_time}"
+                            )
+                            self.latest_invalid_segment_time[stream_type] = segment_time
+                        elif topic.endswith(RecordingsDataTypeEnum.valid.value):
+                            self.logger.debug(
+                                f"Latest valid recording segment time on {camera} ({stream_type}): {segment_time}"
+                            )
+                            self.latest_valid_segment_time[stream_type] = segment_time
+                        elif topic.endswith(RecordingsDataTypeEnum.latest.value):
+                            # an empty cache keeps the last known segment time so
+                            # the stream still ages toward stale
+                            if segment_time is not None:
+                                self.latest_cache_segment_time[stream_type] = (
+                                    segment_time
+                                )
+
+                # monotonic so a wall clock step can't trigger or block restarts
+                now = time.monotonic()
+
+                # Check if enough time has passed to allow ffmpeg restart (backoff pacing)
+                time_since_last_restart = now - last_restart_time
+                can_restart = time_since_last_restart >= self.sleeptime
+
+                if not self.capture_thread.is_alive():
+                    self.detect_status.send("offline", now)
+                    self.camera_fps.value = 0
+                    if can_restart:
+                        self.logger.error(
+                            f"Ffmpeg process crashed unexpectedly for {self.config.name}."
+                        )
+                        self.reset_capture_thread(terminate=False)
+                        last_restart_time = now
+                elif self.camera_fps.value >= (self.config.detect.fps + 10):
+                    self.fps_overflow_count += 1
+
+                    # Require 3 retry intervals of sustained overflow. camera_fps
+                    # averages the last 10s, so one burst of buffered frames stays
+                    # over the limit for several 1s ticks.
+                    if self.fps_overflow_count >= 3 * self.sleeptime and can_restart:
+                        self.detect_status.send("offline", now)
+                        self.fps_overflow_count = 0
+                        self.camera_fps.value = 0
+                        self.logger.info(
+                            f"{self.config.name} exceeded fps limit. Exiting ffmpeg..."
+                        )
+                        self.reset_capture_thread()
+                        last_restart_time = now
+                elif self._no_frames_received(now):
+                    self.detect_status.send("offline", now)
+                    self.camera_fps.value = 0
+                    if can_restart:
+                        self.logger.info(
+                            f"No frames received from {self.config.name} in 20 seconds. Exiting ffmpeg..."
+                        )
+                        self.reset_capture_thread()
+                        last_restart_time = now
                 else:
-                    self.logger.debug(f"Disabling camera {self.config.name}")
-                    self.stop_all_ffmpeg()
-                    self.record_enable_time = None
+                    # process is running normally
+                    self.detect_status.send("online", now)
+                    self.fps_overflow_count = 0
 
-                    # update camera status
-                    now = time.monotonic()
-                    self.detect_status.send("disabled", now)
-                    self.record_status[STREAM_TYPE_MAIN].send("disabled", now)
-                    # cameras without a sub stream never get a record_sub topic
-                    if self.config.record.sub.enabled:
-                        self.record_status[STREAM_TYPE_SUB].send("disabled", now)
-                self.was_enabled = enabled
-                continue
+                for p in self.ffmpeg_other_processes:
+                    poll = p["process"].poll()
 
-            record_enabled_in_config = self.config.record.enabled_in_config
-            if record_enabled_in_config != self.was_record_enabled_in_config:
-                if record_enabled_in_config and enabled:
-                    self.logger.debug(
-                        f"Record enabled in config for {self.config.name}, restarting ffmpeg"
-                    )
-                    self.stop_all_ffmpeg()
-                    self.start_all_ffmpeg()
-                    self._reset_segment_times()
-                    self.record_enable_time = datetime.now().astimezone(UTC)
-                    last_restart_time = time.monotonic()
-                self.was_record_enabled_in_config = record_enabled_in_config
-                continue
+                    recorded_streams = self._recorded_streams(p["roles"])
 
-            record_sub_enabled = self.config.record.sub.enabled
-            if record_sub_enabled != self.was_record_sub_enabled:
-                # adding and removing the record_sub output both require a
-                # restart, unlike the main record toggle
-                if record_enabled_in_config and enabled:
-                    self.logger.debug(
-                        f"Sub stream recording toggled in config for {self.config.name}, restarting ffmpeg"
-                    )
-                    self.stop_all_ffmpeg()
-                    self.start_all_ffmpeg()
-                    self._reset_segment_times()
-                    self.record_enable_time = datetime.now().astimezone(UTC)
-                    last_restart_time = time.monotonic()
-                self.was_record_sub_enabled = record_sub_enabled
-                continue
+                    if recorded_streams:
+                        now_utc = datetime.now().astimezone(UTC)
 
-            if not enabled:
-                continue
+                        # ensure segments are still being created and that they have
+                        # valid video data. each stream is tracked separately so a
+                        # healthy one can't mask a stalled one.
+                        stale_stream = None
+                        stale_reason = None
+                        for stream_type in recorded_streams:
+                            stale_reason = self._stream_staleness(stream_type, now_utc)
 
-            # recording turned on at runtime: ffmpeg kept writing segments while
-            # it was off, but none were validated, so give it time to produce one
-            record_enabled = self.config.record.enabled
-            if record_enabled != self.was_record_enabled:
-                if record_enabled:
-                    self.record_enable_time = datetime.now().astimezone(UTC)
-                self.was_record_enabled = record_enabled
+                            if stale_reason is not None:
+                                stale_stream = stream_type
+                                break
 
-            while True:
-                update = self.segment_subscriber.check_for_update(timeout=0)
+                        if stale_stream is not None and can_restart:
+                            self.logger.error(
+                                f"{stale_reason} for {self.config.name} ({stale_stream}) in the last {self.record_stale_threshold[stale_stream]}s. Restarting the ffmpeg record process..."
+                            )
+                            p["process"] = start_or_restart_ffmpeg(
+                                p["cmd"],
+                                self.logger,
+                                p["logpipe"],
+                                ffmpeg_process=p["process"],
+                            )
 
-                if update == (None, None):
-                    break
+                            self._send_roles_offline(p["roles"], now)
 
-                raw_topic, payload = update
-                if raw_topic and payload:
-                    topic = str(raw_topic)
-                    camera, stream_type, segment_time, _ = payload
+                            self._grant_restart_grace(recorded_streams, now_utc)
+                            last_restart_time = now
 
-                    if camera != self.config.name:
+                            continue
+                        elif stale_stream is None:
+                            if poll is None:
+                                for stream_type in recorded_streams:
+                                    self.record_status[stream_type].send("online", now)
+
+                            p["latest_segment_time"] = max(
+                                self.latest_cache_segment_time[stream_type]
+                                for stream_type in recorded_streams
+                            )
+
+                    if poll is None:
                         continue
 
-                    if topic.endswith(RecordingsDataTypeEnum.invalid.value):
-                        self.logger.warning(
-                            f"Invalid recording segment detected for {camera} ({stream_type}) at {segment_time}"
-                        )
-                        self.latest_invalid_segment_time[stream_type] = segment_time
-                    elif topic.endswith(RecordingsDataTypeEnum.valid.value):
-                        self.logger.debug(
-                            f"Latest valid recording segment time on {camera} ({stream_type}): {segment_time}"
-                        )
-                        self.latest_valid_segment_time[stream_type] = segment_time
-                    elif topic.endswith(RecordingsDataTypeEnum.latest.value):
-                        # an empty cache keeps the last known segment time so
-                        # the stream still ages toward stale
-                        if segment_time is not None:
-                            self.latest_cache_segment_time[stream_type] = segment_time
+                    self._send_roles_offline(p["roles"], now)
 
-            # monotonic so a wall clock step can't trigger or block restarts
-            now = time.monotonic()
-
-            # Check if enough time has passed to allow ffmpeg restart (backoff pacing)
-            time_since_last_restart = now - last_restart_time
-            can_restart = time_since_last_restart >= self.sleeptime
-
-            if not self.capture_thread.is_alive():
-                self.detect_status.send("offline", now)
-                self.camera_fps.value = 0
-                if can_restart:
-                    self.logger.error(
-                        f"Ffmpeg process crashed unexpectedly for {self.config.name}."
-                    )
-                    self.reset_capture_thread(terminate=False)
-                    last_restart_time = now
-            elif self.camera_fps.value >= (self.config.detect.fps + 10):
-                self.fps_overflow_count += 1
-
-                # Require 3 retry intervals of sustained overflow. camera_fps
-                # averages the last 10s, so one burst of buffered frames stays
-                # over the limit for several 1s ticks.
-                if self.fps_overflow_count >= 3 * self.sleeptime and can_restart:
-                    self.detect_status.send("offline", now)
-                    self.fps_overflow_count = 0
-                    self.camera_fps.value = 0
-                    self.logger.info(
-                        f"{self.config.name} exceeded fps limit. Exiting ffmpeg..."
-                    )
-                    self.reset_capture_thread()
-                    last_restart_time = now
-            elif self._no_frames_received(now):
-                self.detect_status.send("offline", now)
-                self.camera_fps.value = 0
-                if can_restart:
-                    self.logger.info(
-                        f"No frames received from {self.config.name} in 20 seconds. Exiting ffmpeg..."
-                    )
-                    self.reset_capture_thread()
-                    last_restart_time = now
-            else:
-                # process is running normally
-                self.detect_status.send("online", now)
-                self.fps_overflow_count = 0
-
-            for p in self.ffmpeg_other_processes:
-                poll = p["process"].poll()
-
-                recorded_streams = self._recorded_streams(p["roles"])
-
-                if recorded_streams:
-                    now_utc = datetime.now().astimezone(UTC)
-
-                    # ensure segments are still being created and that they have
-                    # valid video data. each stream is tracked separately so a
-                    # healthy one can't mask a stalled one.
-                    stale_stream = None
-                    stale_reason = None
-                    for stream_type in recorded_streams:
-                        stale_reason = self._stream_staleness(stream_type, now_utc)
-
-                        if stale_reason is not None:
-                            stale_stream = stream_type
-                            break
-
-                    if stale_stream is not None and can_restart:
-                        self.logger.error(
-                            f"{stale_reason} for {self.config.name} ({stale_stream}) in the last {self.record_stale_threshold[stale_stream]}s. Restarting the ffmpeg record process..."
-                        )
+                    if can_restart:
                         p["process"] = start_or_restart_ffmpeg(
                             p["cmd"],
                             self.logger,
                             p["logpipe"],
                             ffmpeg_process=p["process"],
                         )
-
-                        self._send_roles_offline(p["roles"], now)
-
-                        self._grant_restart_grace(recorded_streams, now_utc)
                         last_restart_time = now
 
+                for stream_type in self.detect_process_record_streams:
+                    if not self.config.record.stream_enabled(stream_type):
                         continue
-                    elif stale_stream is None:
-                        if poll is None:
-                            for stream_type in recorded_streams:
-                                self.record_status[stream_type].send("online", now)
 
-                        p["latest_segment_time"] = max(
-                            self.latest_cache_segment_time[stream_type]
-                            for stream_type in recorded_streams
+                    now_utc = datetime.now().astimezone(UTC)
+                    stale_reason = self._stream_staleness(stream_type, now_utc)
+
+                    if self.detect_status.last_status == "offline":
+                        # the stream is down whenever the detect process is
+                        self.record_status[stream_type].send("offline", now)
+                    elif stale_reason is None:
+                        self.record_status[stream_type].send("online", now)
+                    elif can_restart:
+                        self.logger.error(
+                            f"{stale_reason} for {self.config.name} ({stream_type}, shared with detect) in the last {self.record_stale_threshold[stream_type]}s. Restarting ffmpeg..."
                         )
+                        self.record_status[stream_type].send("offline", now)
+                        self.reset_capture_thread()
+                        last_restart_time = now
+                        # the restart covers every stream this process records
+                        break
 
-                if poll is None:
-                    continue
+                # Prune expired reconnect timestamps. wall clock from here on,
+                # since processed_ts below is a frame time
+                now = datetime.now().timestamp()
+                while (
+                    self.reconnect_timestamps
+                    and self.reconnect_timestamps[0] < now - 3600
+                ):
+                    self.reconnect_timestamps.popleft()
+                if self.reconnects:
+                    self.reconnects.value = len(self.reconnect_timestamps)
 
-                self._send_roles_offline(p["roles"], now)
-
-                if can_restart:
-                    p["process"] = start_or_restart_ffmpeg(
-                        p["cmd"],
-                        self.logger,
-                        p["logpipe"],
-                        ffmpeg_process=p["process"],
-                    )
-                    last_restart_time = now
-
-            for stream_type in self.detect_process_record_streams:
-                if not self.config.record.stream_enabled(stream_type):
-                    continue
-
-                now_utc = datetime.now().astimezone(UTC)
-                stale_reason = self._stream_staleness(stream_type, now_utc)
-
-                if self.detect_status.last_status == "offline":
-                    # the stream is down whenever the detect process is
-                    self.record_status[stream_type].send("offline", now)
-                elif stale_reason is None:
-                    self.record_status[stream_type].send("online", now)
-                elif can_restart:
-                    self.logger.error(
-                        f"{stale_reason} for {self.config.name} ({stream_type}, shared with detect) in the last {self.record_stale_threshold[stream_type]}s. Restarting ffmpeg..."
-                    )
-                    self.record_status[stream_type].send("offline", now)
-                    self.reset_capture_thread()
-                    last_restart_time = now
-                    # the restart covers every stream this process records
-                    break
-
-            # Prune expired reconnect timestamps. wall clock from here on,
-            # since processed_ts below is a frame time
-            now = datetime.now().timestamp()
-            while (
-                self.reconnect_timestamps and self.reconnect_timestamps[0] < now - 3600
-            ):
-                self.reconnect_timestamps.popleft()
-            if self.reconnects:
-                self.reconnects.value = len(self.reconnect_timestamps)
-
-            # Update stall metrics based on last processed frame timestamp
-            processed_ts = (
-                float(self.detection_frame.value) if self.detection_frame else 0.0
-            )
-            if processed_ts > 0:
-                delta = now - processed_ts
-                observed_fps = (
-                    self.camera_fps.value
-                    if self.camera_fps.value > 0
-                    else self.config.detect.fps
+                # Update stall metrics based on last processed frame timestamp
+                processed_ts = (
+                    float(self.detection_frame.value) if self.detection_frame else 0.0
                 )
-                interval = 1.0 / max(observed_fps, 0.1)
-                stall_threshold = max(2.0 * interval, 2.0)
+                if processed_ts > 0:
+                    delta = now - processed_ts
+                    observed_fps = (
+                        self.camera_fps.value
+                        if self.camera_fps.value > 0
+                        else self.config.detect.fps
+                    )
+                    interval = 1.0 / max(observed_fps, 0.1)
+                    stall_threshold = max(2.0 * interval, 2.0)
 
-                if delta > stall_threshold:
-                    if not self._stall_active:
-                        self._stall_timestamps.append(now)
-                        self._stall_active = True
-                else:
-                    self._stall_active = False
+                    if delta > stall_threshold:
+                        if not self._stall_active:
+                            self._stall_timestamps.append(now)
+                            self._stall_active = True
+                    else:
+                        self._stall_active = False
 
-                while self._stall_timestamps and self._stall_timestamps[0] < now - 3600:
-                    self._stall_timestamps.popleft()
+                    while (
+                        self._stall_timestamps
+                        and self._stall_timestamps[0] < now - 3600
+                    ):
+                        self._stall_timestamps.popleft()
 
-                if self.stalls:
-                    self.stalls.value = len(self._stall_timestamps)
+                    if self.stalls:
+                        self.stalls.value = len(self._stall_timestamps)
 
         self.stop_all_ffmpeg()
         self.logpipe.close()
@@ -699,6 +730,7 @@ class CameraWatchdog(threading.Thread):
     def start_all_ffmpeg(self):
         """Start all ffmpeg processes (detection and others)."""
         logger.debug(f"Starting all ffmpeg processes for {self.config.name}")
+        self.start_incomplete = True
         self.start_ffmpeg_detect()
         for c in self.config.ffmpeg_cmds:
             if "detect" in c["roles"]:
@@ -706,14 +738,16 @@ class CameraWatchdog(threading.Thread):
             logpipe = LogPipe(
                 f"ffmpeg.{self.config.name}.{'_'.join(sorted(c['roles']))}"
             )
-            self.ffmpeg_other_processes.append(
-                {
-                    "cmd": c["cmd"],
-                    "roles": c["roles"],
-                    "logpipe": logpipe,
-                    "process": start_or_restart_ffmpeg(c["cmd"], self.logger, logpipe),
-                }
-            )
+            # listed before the start, so that a failed one is cleaned up too
+            entry = {
+                "cmd": c["cmd"],
+                "roles": c["roles"],
+                "logpipe": logpipe,
+                "process": None,
+            }
+            self.ffmpeg_other_processes.append(entry)
+            entry["process"] = start_or_restart_ffmpeg(c["cmd"], self.logger, logpipe)
+        self.start_incomplete = False
 
     def stop_all_ffmpeg(self):
         """Stop all ffmpeg processes (detection and others)."""

@@ -38,6 +38,7 @@ from frigate.util.image import (
     calculate_16_9_crop,
     write_image,
 )
+from frigate.util.loops import LoopGuard
 
 logger = logging.getLogger(__name__)
 
@@ -755,6 +756,18 @@ class ReviewSegmentMaintainer(threading.Thread):
                     return
 
     def run(self) -> None:
+        guard = LoopGuard(logger, self.stop_event)
+        while not self.stop_event.is_set():
+            with guard.step("review maintenance"):
+                self._process_updates()
+
+        self.config_subscriber.stop()
+        self.requestor.stop()
+        self.detection_subscriber.stop()
+        logger.info("Exiting review maintainer...")
+
+    def _process_updates(self) -> None:
+        """Handle updates until the stop, or until one of them fails."""
         while not self.stop_event.is_set():
             # check if there is an updated config
             updated_topics = self.config_subscriber.check_for_updates()
@@ -1042,8 +1055,3 @@ class ReviewSegmentMaintainer(threading.Thread):
                         logger.warning(
                             f"Dedicated LPR camera API has been called for {camera}, but detections are disabled. LPR events will not appear as a detection."
                         )
-
-        self.config_subscriber.stop()
-        self.requestor.stop()
-        self.detection_subscriber.stop()
-        logger.info("Exiting review maintainer...")

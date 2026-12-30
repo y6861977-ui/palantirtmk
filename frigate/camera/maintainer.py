@@ -19,6 +19,7 @@ from frigate.models import Regions
 from frigate.object_detection.util import create_detection_input_shm
 from frigate.util.builtin import empty_and_close_queue
 from frigate.util.image import SharedMemoryFrameManager, UntrackedSharedMemory
+from frigate.util.loops import LoopGuard
 from frigate.util.object import get_camera_regions_grid
 from frigate.util.services import calculate_shm_requirements
 from frigate.video import CameraCapture, CameraTracker
@@ -237,13 +238,43 @@ class CameraMaintainer(threading.Thread):
             empty_and_close_queue(self.camera_metrics[camera].frame_queue)
 
     def run(self) -> None:
-        self.__init_historical_regions()
+        guard = LoopGuard(logger, self.stop_event)
+
+        with guard.step("reading the region grids"):
+            self.__init_historical_regions()
 
         # start camera processes
         for camera, config in self.config.cameras.items():
-            self.__start_camera_processor(camera, config)
-            self.__start_camera_capture(camera, config)
+            with guard.step(f"starting camera {camera}"):
+                self.__start_camera_processor(camera, config)
 
+            # separate, so that the camera is recorded even without detection
+            with guard.step(f"starting the capture of camera {camera}"):
+                self.__start_camera_capture(camera, config)
+
+        while not self.stop_event.is_set():
+            with guard.step("camera maintenance"):
+                self.__process_updates()
+
+        # tell all cameras at once, so that they stop side by side
+        for camera_stop_event in self.camera_stop_events.values():
+            camera_stop_event.set()
+
+        # ensure the capture processes are done
+        for camera in self.capture_processes.keys():
+            with guard.step(f"stopping the capture of camera {camera}"):
+                self.__stop_camera_capture_process(camera)
+
+        # ensure the camera processors are done
+        for camera in self.camera_processes.keys():
+            with guard.step(f"stopping camera {camera}"):
+                self.__stop_camera_process(camera)
+
+        self.update_subscriber.stop()
+        self.frame_manager.cleanup()
+
+    def __process_updates(self) -> None:
+        """Handle updates until the stop, or until one of them fails."""
         while not self.stop_event.wait(1):
             updates = self.update_subscriber.check_for_updates()
 
@@ -309,18 +340,3 @@ class CameraMaintainer(threading.Thread):
 
                         self.__start_camera_processor(camera, new_config, runtime=True)
                         self.__start_camera_capture(camera, new_config, runtime=True)
-
-        # tell all cameras at once, so that they stop side by side
-        for camera_stop_event in self.camera_stop_events.values():
-            camera_stop_event.set()
-
-        # ensure the capture processes are done
-        for camera in self.capture_processes.keys():
-            self.__stop_camera_capture_process(camera)
-
-        # ensure the camera processors are done
-        for camera in self.camera_processes.keys():
-            self.__stop_camera_process(camera)
-
-        self.update_subscriber.stop()
-        self.frame_manager.cleanup()

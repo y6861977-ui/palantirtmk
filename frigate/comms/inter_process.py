@@ -8,12 +8,14 @@ from multiprocessing.synchronize import Event as MpEvent
 from typing import Any
 
 import zmq
+from zmq.utils import jsonapi
 
 from frigate.comms.base_communicator import Communicator
 
 logger = logging.getLogger(__name__)
 
 SOCKET_REP_REQ = "ipc:///tmp/cache/comms"
+EMPTY_REPLY = b"[]"
 
 
 class InterProcessCommunicator(Communicator):
@@ -46,29 +48,28 @@ class InterProcessCommunicator(Communicator):
                     break
 
                 try:
-                    raw = self.socket.recv_json(flags=zmq.NOBLOCK)
-
-                    if isinstance(raw, list):
-                        (topic, value) = raw
-
-                        # REP owes a reply, so a handler error must not end the thread
-                        try:
-                            response = self._dispatcher(topic, value)
-                        except Exception:
-                            logger.exception("Error handling IPC topic %s", topic)
-                            response = None
-                    else:
-                        logging.warning(
-                            f"Received unexpected data type in ZMQ recv_json: {type(raw)}"
-                        )
-                        response = None
-
-                    if response is not None:
-                        self.socket.send_json(response)
-                    else:
-                        self.socket.send_json([])
+                    message = self.socket.recv(flags=zmq.NOBLOCK)
+                    self.socket.send(self._answer(message))
                 except zmq.ZMQError:
                     break
+
+    def _answer(self, message: bytes) -> bytes:
+        """Handle a request. Never raises: REP owes a reply to every request."""
+        topic: Any = "unknown"
+
+        try:
+            raw = jsonapi.loads(message)
+
+            if not isinstance(raw, list):
+                logger.warning("Received unexpected data type over IPC: %s", type(raw))
+                return EMPTY_REPLY
+
+            (topic, value) = raw
+            response = self._dispatcher(topic, value)
+            return EMPTY_REPLY if response is None else jsonapi.dumps(response)
+        except Exception:
+            logger.exception("Error handling IPC topic %s", topic)
+            return EMPTY_REPLY
 
     def stop(self) -> None:
         self.stop_event.set()
