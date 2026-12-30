@@ -345,10 +345,10 @@ test.describe("Live summary and captions @high @mobile", () => {
       "2 of 3 cameras online",
       { timeout: 10_000 },
     );
-    await expect(summary).toContainText("“Garage” is not responding");
+    await expect(summary).toContainText("No connection: “Garage”");
     await expect(
       frigateApp.page.getByTestId("camera-caption-garage"),
-    ).toHaveText("GarageNot responding");
+    ).toHaveText("GarageNo connection");
 
     await summary.getByRole("button", { name: "What to check" }).click();
     await expect(
@@ -368,9 +368,9 @@ test.describe("Live summary and captions @high @mobile", () => {
     await expect(caption).toHaveText("GarageTurned off");
     const summary = frigateApp.page.getByTestId("live-summary");
     await expect(summary.getByRole("heading")).toHaveText(
-      "2 of 3 cameras online",
+      "All cameras online: 2",
     );
-    await expect(summary).not.toContainText("not responding");
+    await expect(summary).not.toContainText("No connection");
   });
 
   test("a viewer gets no admin links", async ({ frigateApp }) => {

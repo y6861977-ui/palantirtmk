@@ -1,5 +1,6 @@
 import { test, expect } from "../fixtures/frigate-test";
 import { statsFactory } from "../fixtures/mock-data/stats";
+import { viewerProfile } from "../fixtures/mock-data/profile";
 
 test.describe("Live status freshness @high @mobile", () => {
   test("status explanation opens from keyboard or touch", async ({
@@ -55,14 +56,27 @@ test.describe("Live status freshness @high @mobile", () => {
     await expect(heading).toHaveText("Камеры");
   });
 
-  test("old and missing statistics never claim reception", async ({
+  test("unchanged statistics expire, missing data stays unknown, and updates recover", async ({
     frigateApp,
   }) => {
+    await frigateApp.page.clock.install();
     await frigateApp.installDefaults({
       stats: { service: { last_updated: 1 } },
     });
     await frigateApp.goto("/");
     const caption = frigateApp.page.getByTestId("camera-caption-front_door");
+    await expect(caption).toHaveAttribute("data-status", "working");
+    await frigateApp.page.clock.fastForward(100_000);
+    frigateApp.ws.send(
+      "stats",
+      JSON.stringify(
+        statsFactory({
+          service: { last_updated: 1 },
+          cameras: { front_door: { camera_fps: 6 } },
+        }),
+      ),
+    );
+    await frigateApp.page.clock.fastForward(85_000);
     await expect(caption).toHaveAttribute("data-status", "stale");
     await expect(
       frigateApp.page.getByTestId("live-summary").getByRole("heading"),
@@ -79,6 +93,69 @@ test.describe("Live status freshness @high @mobile", () => {
       ),
     );
     await expect(caption).toHaveAttribute("data-status", "working");
+  });
+
+  for (const offset of [-86_400, -600, 600, 86_400]) {
+    test(`a browser clock ${offset} seconds off keeps fresh cameras and outages visible`, async ({
+      frigateApp,
+    }) => {
+      const serverTime = Date.now() / 1000;
+      await frigateApp.page.clock.install({
+        time: new Date((serverTime + offset) * 1000),
+      });
+      await frigateApp.installDefaults({
+        profile: viewerProfile(),
+        stats: {
+          service: { last_updated: serverTime },
+          cameras: { garage: { camera_fps: 0 } },
+        },
+      });
+      await frigateApp.goto("/");
+      const online = frigateApp.page.getByTestId("camera-caption-front_door");
+      const offline = frigateApp.page.getByTestId("camera-caption-garage");
+      const warning = frigateApp.page
+        .getByTestId("live-summary")
+        .getByRole("status");
+      await expect(online).toHaveAttribute("data-status", "working");
+      await expect(offline).toHaveAttribute("data-status", "offline");
+      await expect(warning).toContainText("No connection: “Garage”");
+      for (let update = 1; update <= 3; update++) {
+        await frigateApp.page.clock.fastForward(90_000);
+        frigateApp.ws.send(
+          "stats",
+          JSON.stringify(
+            statsFactory({
+              service: { last_updated: serverTime + update * 90 },
+              cameras: { garage: { camera_fps: 0 } },
+            }),
+          ),
+        );
+        await expect(online).toHaveAttribute("data-status", "working");
+        await expect(warning).toContainText("No connection: “Garage”");
+      }
+      await frigateApp.page.clock.fastForward(185_000);
+      await expect(online).toHaveAttribute("data-status", "stale");
+      await expect(offline).toHaveAttribute("data-status", "offline");
+      await expect(warning).toContainText("No connection: “Garage”");
+    });
+  }
+
+  test("all deliberately disabled cameras are described without an outage", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.goto("/");
+    await expect(
+      frigateApp.page.getByTestId("camera-caption-front_door"),
+    ).toHaveAttribute("data-status", "working");
+    for (const camera of ["front_door", "backyard", "garage"]) {
+      frigateApp.ws.send(`${camera}/enabled/state`, "OFF");
+    }
+    const summary = frigateApp.page.getByTestId("live-summary");
+    await expect(summary.getByRole("heading")).toHaveText(
+      "All cameras are turned off",
+    );
+    await expect(summary.getByRole("status")).toHaveCount(0);
+    await expect(frigateApp.page.locator('[data-status="off"]')).toHaveCount(3);
   });
 
   test("a missing camera and startup zero FPS have no known status", async ({
@@ -197,6 +274,6 @@ test.describe("Live status freshness @high @mobile", () => {
     await expect(frigateApp.page).not.toHaveURL(/#front_door/);
     await expect(
       frigateApp.page.getByTestId("live-summary").getByRole("heading"),
-    ).toHaveText("Camera online: 1");
+    ).toHaveText("Online: 1 of 1");
   });
 });

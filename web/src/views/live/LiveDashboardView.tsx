@@ -85,7 +85,7 @@ function fitToScreen(
   const rows = tileCount > 2 ? 2 : 1;
   const columns = tileCount > 1 ? 2 : 1;
   // top bar, summary, camera groups and status bar
-  const reserved = fullscreen ? 5 : 17;
+  const reserved = fullscreen ? 5 : 15;
   return {
     maxWidth: `min(100%, calc((100dvh - ${reserved}rem - ${rows * 4}rem) / ${rows} * 16 / 9 * ${columns}))`,
   };
@@ -454,7 +454,11 @@ export default function LiveDashboardView({
       >
         {!fullscreen && (
           <>
-            <LiveSummary cameras={cameras} statuses={statuses} />
+            <LiveSummary
+              cameras={cameras}
+              statuses={statuses}
+              inGroup={cameraGroup !== "default"}
+            />
             <div className="relative flex min-w-0 items-center justify-between gap-3">
               <div className="min-w-0 flex-1">
                 <CameraGroupSelector />

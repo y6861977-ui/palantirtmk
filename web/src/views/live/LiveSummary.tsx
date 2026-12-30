@@ -26,10 +26,15 @@ const MAX_NAMES = 3;
 type LiveSummaryProps = {
   cameras: CameraConfig[];
   statuses: CameraStatus[];
+  inGroup?: boolean;
 };
 
 /** Says in words how many of the shown cameras work, and which do not. */
-export default function LiveSummary({ cameras, statuses }: LiveSummaryProps) {
+export default function LiveSummary({
+  cameras,
+  statuses,
+  inGroup = false,
+}: LiveSummaryProps) {
   const { t } = useTranslation(["views/live"]);
   const { data: config } = useSWR<FrigateConfig>("config");
   const isAdmin = useIsAdmin();
@@ -43,7 +48,7 @@ export default function LiveSummary({ cameras, statuses }: LiveSummaryProps) {
     </InfoContent>
   );
 
-  const total = cameras.length;
+  const total = statuses.filter((status) => status !== "off").length;
   const working = statuses.filter((status) => status === "working").length;
   const offline = useMemo(
     () =>
@@ -55,11 +60,17 @@ export default function LiveSummary({ cameras, statuses }: LiveSummaryProps) {
 
   const title = useMemo(() => {
     if (
-      total === 0 ||
+      cameras.length === 0 ||
       (working === 0 &&
         statuses.some((status) => status === "unknown" || status === "stale"))
     ) {
       return t("summary.title");
+    }
+    if (total === 0) {
+      return t("summary.allOff");
+    }
+    if (inGroup) {
+      return t("summary.group", { online: working, total });
     }
     if (working === total) {
       return t("summary.all", { count: total });
@@ -68,7 +79,7 @@ export default function LiveSummary({ cameras, statuses }: LiveSummaryProps) {
       return t("summary.none");
     }
     return t("summary.some", { count: working, total });
-  }, [statuses, working, total, t]);
+  }, [cameras.length, statuses, working, total, inGroup, t]);
 
   const names = offline
     .slice(0, MAX_NAMES)

@@ -18,11 +18,21 @@ export type CameraStatus = "working" | "offline" | "off" | "unknown" | "stale";
 export function useCameraStatuses(cameras: CameraConfig[]): CameraStatus[] {
   const stats = useAutoFrigateStats();
   const { data: config } = useSWR<FrigateConfig>("config");
-  const [now, setNow] = useState(Date.now);
+  const [now, setNow] = useState(() => performance.now());
+  const updated = stats?.service?.last_updated;
+  const [receipt, setReceipt] = useState<{
+    updated: number;
+    at: number;
+  }>();
+  // Server timestamps identify new samples; never compare them with the
+  // browser's wall clock, which may be wrong on an offline installation.
+  useEffect(() => {
+    setReceipt(updated ? { updated, at: performance.now() } : undefined);
+  }, [updated]);
   // One timer for the dashboard, not one per tile. Recheck immediately when
   // returning to a suspended tab, where interval callbacks may have stopped.
   useEffect(() => {
-    const update = () => setNow(Date.now());
+    const update = () => setNow(performance.now());
     const timer = window.setInterval(update, 5000);
     document.addEventListener("visibilitychange", update);
     return () => {
@@ -31,9 +41,12 @@ export function useCameraStatuses(cameras: CameraConfig[]): CameraStatus[] {
     };
   }, []);
   const maxAge = Math.max(60, (config?.mqtt?.stats_interval ?? 60) * 3);
-  const updated = stats?.service?.last_updated;
-  const age = updated ? Math.max(now, Date.now()) / 1000 - updated : undefined;
-  const fresh = age !== undefined && age >= -maxAge && age <= maxAge;
+  const fresh = Boolean(
+    updated &&
+    (!receipt ||
+      receipt.updated !== updated ||
+      now - receipt.at <= maxAge * 1000),
+  );
 
   const subscribe = useCallback(
     (listener: () => void) => {
@@ -66,11 +79,12 @@ export function useCameraStatuses(cameras: CameraConfig[]): CameraStatus[] {
         if (switchedOff[index] === "1") {
           return "off";
         }
-        if (!fresh) {
-          return updated ? "stale" : "unknown";
-        }
+        // Keep a reported outage visible even if later samples stop arriving.
         if (isCameraOffline(stats, camera.name)) {
           return "offline";
+        }
+        if (!fresh) {
+          return updated ? "stale" : "unknown";
         }
         return (stats?.cameras?.[camera.name]?.camera_fps ?? 0) > 0
           ? "working"
