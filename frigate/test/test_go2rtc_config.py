@@ -37,7 +37,7 @@ class TestGo2RtcConfig(unittest.TestCase):
         with open(GO2RTC_CONFIG) as f:
             return yaml.safe_load(f)
 
-    def test_no_user_setting_means_no_third_party_stun(self):
+    def test_no_user_setting_means_no_candidate_and_no_third_party_stun(self):
         self.config_path.write_text("mqtt:\n  host: mqtt\n")
 
         config = self._run()
@@ -45,13 +45,20 @@ class TestGo2RtcConfig(unittest.TestCase):
         webrtc = config["webrtc"]
         # an explicit empty list: the browser asks no third-party STUN server
         self.assertEqual(webrtc["ice_servers"], [])
-        # only the address of the server itself: a "stun:" candidate (the old
-        # default) makes go2rtc ask a public STUN server and tell it the
-        # customer's address
-        self.assertEqual(len(webrtc["candidates"]), 1)
-        candidate = webrtc["candidates"][0]
-        self.assertTrue(candidate.endswith(":8555"), candidate)
-        self.assertNotIn("stun:", candidate)
+        # no candidate at all: inside Docker the only local addresses are the
+        # container's own, and those must not be offered as if they worked.
+        # The stream relay adds the address the browser reached the page on
+        # to every WebRTC answer.
+        self.assertEqual(webrtc["candidates"], [])
+
+    def test_no_container_address_is_generated(self):
+        self.config_path.write_text("mqtt:\n  host: mqtt\n")
+
+        config = self._run()
+
+        for candidate in config["webrtc"]["candidates"]:
+            self.assertNotIn("stun:", candidate)
+            self.assertNotIn("127.0.0.1", candidate)
 
     def test_internal_candidate_env_is_advertised_first(self):
         self.config_path.write_text("mqtt:\n  host: mqtt\n")

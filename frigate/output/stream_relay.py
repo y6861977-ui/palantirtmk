@@ -7,9 +7,18 @@ session or user ends. go2rtc drops the consumer as soon as the relay
 disconnects (verified against go2rtc 1.10: the consumer disappears from
 /api/streams within two seconds of the websocket closing), and with it the
 WebRTC media that the signaling connection owns.
+
+The relay also adds one server candidate to every WebRTC answer: the address
+the browser reached the page on (nginx forwards it as Remote-Dest). Inside
+Docker the program cannot know its LAN address (DHCP may change it, there may
+be several network cards), while the browser demonstrably reached this one.
+go2rtc's own candidates come only from what an installer or administrator set.
 """
 
+import ipaddress
+import json
 import logging
+import random
 import socket
 import struct
 import threading
@@ -40,19 +49,103 @@ CLOSE_SESSION_ENDED = 4000
 CLOSE_UPSTREAM_GONE = 1011
 
 
+def add_reachable_candidate(
+    sdp: str, host: str, port: int, foundation: str
+) -> str | None:
+    """Add host:port as an extra server candidate of an answer SDP.
+
+    The address is the one the browser reached the page on, so it is by
+    definition reachable for this viewer. Returns None when the candidate is
+    already there or the SDP is not an answer.
+    """
+    if "m=" not in sdp:
+        return None
+    marker = f" {host} {port} "
+    if marker in sdp:
+        return None
+    udp = f"a=candidate:{foundation} 1 udp 2130706428 {host} {port} typ host"
+    tcp = (
+        f"a=candidate:{foundation} 1 tcp 1671430141 {host} {port} "
+        "typ host tcptype passive"
+    )
+    ending = "\r\n" if "\r\n" in sdp else "\n"
+    lines = sdp.splitlines()
+    out: list[str] = []
+    inserted = False
+    for line in lines:
+        if not inserted and line.startswith("a=end-of-candidates"):
+            out.extend((udp, tcp))
+            inserted = True
+        out.append(line)
+    if not inserted:
+        out.extend((udp, tcp))
+    return ending.join(out) + ending
+
+
+def _reachable_destination(environ: dict[str, Any] | None) -> str | None:
+    """The Remote-Dest header nginx added, when it names a real interface."""
+    if not environ:
+        return None
+    raw = environ.get("HTTP_REMOTE_DEST")
+    if not raw:
+        return None
+    try:
+        address = ipaddress.ip_address(str(raw).strip())
+    except ValueError:
+        return None
+    if address.is_loopback or address.is_unspecified or address.is_link_local:
+        return None
+    return str(address)
+
+
+def _answer_with_candidate(
+    payload: str, host: str | None, port: int, foundation: str
+) -> str:
+    """Rewrite a go2rtc text message when it is a WebRTC answer SDP."""
+    if host is None:
+        return payload
+    try:
+        message = json.loads(payload)
+    except (TypeError, ValueError):
+        return payload
+    if not isinstance(message, dict) or message.get("type") != "webrtc/answer":
+        return payload
+    value = message.get("value")
+    if not isinstance(value, str):
+        return payload
+    rewritten = add_reachable_candidate(value, host, port, foundation)
+    if rewritten is None:
+        return payload
+    message["value"] = rewritten
+    return json.dumps(message)
+
+
 def _go2rtc_api_base(config: Any) -> str:
     """Where go2rtc listens, from the same config its yaml is made of."""
     try:
-        listen = (config.go2rtc.model_dump().get("api") or {}).get("listen")
+        api = (config.go2rtc.model_dump().get("api") or {}).get("listen")
     except AttributeError:
-        listen = None
-    if not listen:
+        api = None
+    if not api:
         return "http://127.0.0.1:1984"
-    host, _, port = str(listen).rpartition(":")
+    host, _, port = str(api).rpartition(":")
     host = host or "127.0.0.1"
     if host in ("0.0.0.0", "::", "[::]"):
         host = "127.0.0.1"
     return f"http://{host.strip('[]')}:{port or 1984}"
+
+
+def go2rtc_media_port(config: Any) -> int:
+    """The WebRTC media port go2rtc listens on (8555 unless configured)."""
+    try:
+        listen = (config.go2rtc.model_dump().get("webrtc") or {}).get("listen")
+    except AttributeError:
+        listen = None
+    if listen:
+        _, _, port = str(listen).rpartition(":")
+        if port.isdigit():
+            return int(port)
+    return 8555
 
 
 class _Upstream(WebSocketClient):  # type: ignore[misc]
@@ -77,7 +170,7 @@ class _Upstream(WebSocketClient):  # type: ignore[misc]
 
 
 def make_relay_app(
-    upstream_base: str, registry: StreamRegistry
+    upstream_base: str, registry: StreamRegistry, media_port: int = 8555
 ) -> OriginCheckedWebSocketApplication:
     """Build the WSGI application for one relay server instance."""
 
@@ -85,6 +178,8 @@ def make_relay_app(
         def opened(self) -> None:
             self.relay_upstream: _Upstream | None = None
             self.relay_unregister = None
+            self.relay_candidate_host = _reachable_destination(self.environ)
+            self.relay_foundation = f"{random.randint(0, 10**10 - 1):010d}"
             # a client that stops reading must not block the thread that ends
             # a session, the same limit as the program websocket
             self.sock.setsockopt(
@@ -139,7 +234,16 @@ def make_relay_app(
 
         def forward_from_upstream(self, message: Any) -> None:
             try:
-                self.send(message.data, binary=not message.is_text)
+                if message.is_text:
+                    payload = _answer_with_candidate(
+                        message.data,
+                        self.relay_candidate_host,
+                        self.media_port,
+                        self.relay_foundation,
+                    )
+                    self.send(payload)
+                else:
+                    self.send(message.data, binary=True)
             except Exception:
                 logger.debug("Relay client is gone, closing the go2rtc side")
                 self.close(CLOSE_UPSTREAM_GONE, "client gone")
@@ -169,18 +273,29 @@ def make_relay_app(
 
     RelayWebSocket.upstream_base = upstream_base.replace("http://", "ws://", 1)
     RelayWebSocket.registry = registry
+    RelayWebSocket.media_port = media_port
     return OriginCheckedWebSocketApplication(
         handler_cls=RelayWebSocket,
         protocols=SUPPORTED_PROTOCOLS,
     )
 
 
-def serve_relay(upstream_base: str, registry: StreamRegistry, port: int) -> WSGIServer:
-    """Start the relay in the background. Returns the server to stop it."""
-    app = make_relay_app(upstream_base, registry)
+def serve_relay(
+    upstream_base: str,
+    registry: StreamRegistry,
+    port: int,
+    media_port: int = 8555,
+    bind_host: str = "127.0.0.1",
+) -> WSGIServer:
+    """Start the relay in the background. Returns the server to stop it.
+
+    Binds localhost: nginx is the only intended client. Tests pass a
+    different bind host to reach the relay through a published port.
+    """
+    app = make_relay_app(upstream_base, registry, media_port)
     WebSocketWSGIHandler.http_version = "1.1"
     server = make_server(
-        "127.0.0.1",
+        bind_host,
         port,
         server_class=WSGIServer,
         handler_class=WebSocketWSGIRequestHandler,

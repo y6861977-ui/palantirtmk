@@ -1,3 +1,7 @@
+"""Telemetry and stats configuration."""
+
+import os
+
 from pydantic import Field
 
 from .base import FrigateBaseModel
@@ -37,12 +41,16 @@ class TelemetryConfig(FrigateBaseModel):
         "features and health. It is sent to the address set in the analytics address "
         "setting; nothing is sent unless this is on and that address is set.",
     )
+    # the way to point analytics at your own collector before the analytics
+    # address setting existed; it is read when a config is parsed, so a value
+    # set in the container environment stays the default of this setting
     analytics_url: str = Field(
-        default="",
+        default_factory=lambda: os.environ.get("FRIGATE_ANALYTICS_URL", ""),
         title="Analytics address",
         description="Where the daily usage report is sent. Empty by default: then no "
-        "report can be sent at all, even when sharing is on. Set the address of your "
-        "own collection server to use sharing.",
+        "report can be sent at all, even when sharing is on. The "
+        "FRIGATE_ANALYTICS_URL environment variable is the default. Set the "
+        "address of your own collection server to use sharing.",
     )
     network_interfaces: list[str] = Field(
         default=[],

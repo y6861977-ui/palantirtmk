@@ -68,41 +68,19 @@ if go2rtc_config.get("webrtc") is None:
     go2rtc_config["webrtc"] = {}
 
 
-def _local_ip() -> str:
-    """The address of this server in the local network.
-
-    A UDP "connection" to the TEST-NET address picks the default route
-    without sending anything, so this works without Internet.
-    """
-    import socket
-
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        sock.connect(("192.0.2.1", 80))
-        return sock.getsockname()[0]
-    except OSError:
-        return "127.0.0.1"
-    finally:
-        sock.close()
-
-
 if go2rtc_config["webrtc"].get("candidates") is None:
+    # The address must be one a browser can actually reach. Inside a Docker
+    # container the local addresses are the container's own - never offer
+    # those as if they worked. So the generated list holds only what an
+    # installer or administrator set; the address under which the browser
+    # reached the page is added to every WebRTC answer by the stream relay
+    # (nginx forwards it as Remote-Dest), which stays right when DHCP gives
+    # the computer another address and when it has several network cards.
     default_candidates = []
-    # use internal candidate if it was discovered when running through the add-on
+    # set by the installer (the kit compose) or the add-on: advertised first
     internal_candidate = os.environ.get("FRIGATE_GO2RTC_WEBRTC_CANDIDATE_INTERNAL")
     if internal_candidate is not None:
         default_candidates.append(internal_candidate)
-    # Only the address of this server in the local network. A "stun:" entry
-    # here (the old default) makes go2rtc ask a public STUN server for the
-    # external address and tells that third party the customer's address -
-    # measured with the real binary: one DNS query to stun.l.google.com and a
-    # binding request on every WebRTC view. Local viewing reaches the server
-    # directly and needs no STUN. Viewing over the Internet needs the public
-    # address: the installer sets FRIGATE_GO2RTC_WEBRTC_CANDIDATE_INTERNAL to
-    # the server's address, or the admin sets go2rtc.webrtc.candidates and
-    # ice_servers (their own STUN/TURN) in the config; a value set there is
-    # kept as it is.
-    default_candidates.append(f"{_local_ip()}:8555")
 
     go2rtc_config["webrtc"]["candidates"] = default_candidates
 
