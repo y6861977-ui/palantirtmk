@@ -41,6 +41,12 @@ class AuthConfig(FrigateBaseModel):
         description="When a session is within this many seconds of expiring, refresh it back to full length.",
         ge=30,
     )
+    session_max_length: int = Field(
+        default=2592000,
+        title="Maximum session length",
+        description="Absolute lifetime of a session in seconds. Refreshing cannot extend a session past this point from when the user first signed in; after it the user must sign in again. Default is 30 days.",
+        ge=3600,
+    )
     failed_login_rate_limit: str | None = Field(
         default=None,
         title="Failed login limits",
@@ -107,6 +113,16 @@ class AuthConfig(FrigateBaseModel):
                 )
 
         return v
+
+    @model_validator(mode="after")
+    def ensure_session_max_not_below_length(self):
+        # A session must be allowed to live at least one full (refreshable)
+        # period, otherwise the absolute cap would cut it short immediately.
+        if self.session_max_length < self.session_length:
+            raise ValueError(
+                "session_max_length must be greater than or equal to session_length"
+            )
+        return self
 
     @model_validator(mode="after")
     def ensure_default_roles(self):

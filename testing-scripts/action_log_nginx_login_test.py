@@ -68,14 +68,21 @@ def serve_api(mode: str, folder: str) -> None:
     from frigate.api.fastapi_app import create_fastapi_app
     from frigate.config import FrigateConfig
     from frigate.debug_replay import DebugReplayManager
-    from frigate.models import Event, Recordings, ReviewSegment, Timeline, User
+    from frigate.models import (
+        Event,
+        Recordings,
+        ReviewSegment,
+        RevokedToken,
+        Timeline,
+        User,
+    )
 
     db_path = os.path.join(folder, "frigate.db")
     migration_db = SqliteDatabase(db_path)
     Router(migration_db).run()
     migration_db.close()
     db = SqliteQueueDatabase(db_path)
-    db.bind([Event, Recordings, ReviewSegment, Timeline, User])
+    db.bind([Event, Recordings, ReviewSegment, RevokedToken, Timeline, User])
     for name, role in (("admin", "admin"), ("bob", "viewer")):
         User.insert(
             {
@@ -151,7 +158,12 @@ def request(
         body = json.dumps(body)
     connection.request(method, path, body=body, headers=headers)
     response = connection.getresponse()
-    result = response.status, dict(response.getheaders()), response.read()
+    headers = dict(response.getheaders())
+    # there can be several cookies, the session is one of them
+    for value in response.headers.get_all("set-cookie", []):
+        if value.startswith("frigate_token="):
+            headers["session"] = value.split(";")[0]
+    result = response.status, headers, response.read()
     connection.close()
     return result
 
@@ -190,6 +202,12 @@ class Checker:
         """Expect the status and exactly these (action, result, actor)."""
         before = len(self.entries())
         response = request(*args)
+        # refusals of files are written in the background
+        deadline = time.monotonic() + 5
+        while (
+            len(self.entries()) < before + len(expected) and time.monotonic() < deadline
+        ):
+            time.sleep(0.05)
         written = self.entries()[before:]
 
         passed = (
@@ -243,8 +261,7 @@ def check_native(checker: Checker) -> None:
             200,
             ("auth.login", "ok", user),
         )
-        cookies = {key.lower(): value for key, value in response[1].items()}
-        session = {**FORGED, "Cookie": cookies["set-cookie"].split(";")[0]}
+        session = {**FORGED, "Cookie": response[1]["session"]}
         profile = check(
             f"{user} is signed in", (port, "GET", "/api/profile", session), 200
         )
@@ -259,18 +276,44 @@ def check_native(checker: Checker) -> None:
             if role_status == 200
             else ("access.denied", "denied", user),
         )
+        # the cache of nginx asks the API with GET, so HEAD signs out as well
+        method = "HEAD" if user == "bob" else "GET"
         check(
-            f"{user} signs out",
-            (port, "GET", "/api/logout", session),
+            f"{user} signs out with {method}",
+            (port, method, "/api/logout", session),
             303,
             ("auth.logout", "ok", user),
         )
+        bearer = {"Authorization": f"Bearer {session['Cookie'].partition('=')[2]}"}
+        for kind, copy in (("cookie", session), ("token", {**FORGED, **bearer})):
+            for path in ("/api/profile", "/exports/a.mp4", "/recordings/a", "/ws"):
+                # one nameless entry per address and kind of file
+                is_first = user == "admin" and kind == "cookie"
+                is_file = path.startswith(("/exports", "/recordings"))
+                check(
+                    f"the {kind} {user} signed out is refused at {path}",
+                    (port, "GET", path, copy),
+                    401,
+                    *([("access.denied", "denied", None)] * (is_first and is_file)),
+                )
+        check(
+            f"the internal port does not take the name {user} from it",
+            (INTERNAL_PORT, "DELETE", "/api/events/e1", session),
+            404,
+            ("event.delete", "ok", None),
+            ("event.delete", "error", None),
+        )
 
     check(
-        "sign-out without a session",
-        (port, "GET", "/api/logout", FORGED),
+        "sign-out with a session that has ended",
+        (port, "GET", "/api/logout", session),
         303,
         ("auth.logout", "denied", None),
+    )
+    check(
+        "more sign-outs without a session",
+        (port, "GET", "/api/logout", FORGED),
+        303,
     )
     check(
         "the internal port has no name",

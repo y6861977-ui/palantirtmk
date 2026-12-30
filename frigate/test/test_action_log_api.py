@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sqlite3
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -22,6 +23,7 @@ from fastapi.routing import APIRoute, _IncludedRouter
 from frigate.action_log import ActionLogUnavailable
 from frigate.action_log import grouping as action_log_grouping
 from frigate.action_log.catalogue import CATALOGUE, STRICT, lookup
+from frigate.api import auth as auth_api
 from frigate.models import (
     Event,
     Export,
@@ -250,8 +252,6 @@ class TestAuthLogging(BaseTestHttp):
             "enabled": True,
             "failed_login_rate_limit": None,
         }
-        self.app = super().create_app()
-
         from frigate.api.auth import hash_password
         from frigate.models import User
 
@@ -263,6 +263,8 @@ class TestAuthLogging(BaseTestHttp):
             }
         ).execute()
 
+        # after the user exists: the app reads the sessions when it starts
+        self.app = super().create_app()
         self.client = AuthTestClient(self.app)
         self.action_log = self.app.action_log
 
@@ -281,9 +283,10 @@ class TestAuthLogging(BaseTestHttp):
         self.assertEqual(logins[0]["result"], "ok")
 
     def test_failed_logins_are_grouped(self) -> None:
-        for _ in range(7):
-            response = self.login("admin", "wrong password")
-            self.assertEqual(response.status_code, 401)
+        # after five checks the password is not looked at any more, but every
+        # refused try still counts in the log
+        statuses = [self.login("admin", "wrong password").status_code for _ in range(7)]
+        self.assertEqual(statuses, [401] * 5 + [429] * 2)
 
         entries = read_entries(self.action_log)
         failures = [e for e in entries if e["action"] == "auth.login_failed"]
@@ -294,7 +297,9 @@ class TestAuthLogging(BaseTestHttp):
         summaries = [f for f in failures if "attempts" in f["details"]]
         self.assertEqual(len(individuals), 5)
         self.assertEqual(len(summaries), 1)
-        self.assertEqual(json.loads(summaries[0]["details"])["attempts"], 6)
+        self.assertEqual(
+            json.loads(summaries[0]["details"]), {"reason": "throttled", "attempts": 6}
+        )
         self.assertTrue(all(f["actor"] == "admin" for f in failures))
         self.assertTrue(all(f["result"] == "denied" for f in failures))
 
@@ -318,6 +323,99 @@ class TestAuthLogging(BaseTestHttp):
         logouts = [e for e in entries if e["action"] == "auth.logout"]
         self.assertEqual(len(logouts), 1)
         self.assertEqual(logouts[0]["actor"], "admin")
+
+    def test_signed_out_token_gives_no_name(self) -> None:
+        self.login("admin", self.PASSWORD)
+        token = self.client.cookies["frigate_token"]
+        for _ in range(3):
+            self.client.cookies.set("frigate_token", token)
+            self.client.get("/logout", follow_redirects=False)
+            self.client.cookies.clear()
+
+        entries = read_entries(self.action_log)
+        logouts = [e for e in entries if e["action"] == "auth.logout"]
+        self.assertEqual(
+            [(e["actor"], e["result"]) for e in logouts],
+            [("admin", "ok"), (None, "denied")],
+        )
+
+    def test_expired_token_gives_no_name(self) -> None:
+        token = auth_api.create_encoded_jwt(
+            "admin", "admin", int(time.time()) - 10, self.app.jwt_token
+        )
+        self.client.cookies.set("frigate_token", token)
+        self.client.get("/logout", follow_redirects=False)
+
+        (entry,) = read_entries(self.action_log)
+        self.assertEqual(
+            (entry["action"], entry["actor"], entry["role"], entry["result"]),
+            ("auth.logout", None, None, "denied"),
+        )
+
+    def test_broken_log_does_not_stop_signing_in_and_out(self) -> None:
+        self.app.action_log = ActionLogUnavailable()
+
+        self.assertEqual(self.login("admin", "wrong password").status_code, 401)
+        self.assertEqual(self.login("admin", self.PASSWORD).status_code, 200)
+        token = self.client.cookies["frigate_token"]
+        port = {"x-server-port": "8971"}
+        self.assertEqual(self.client.get("/auth", headers=port).status_code, 202)
+
+        response = self.client.get("/logout", follow_redirects=False)
+        self.assertEqual(response.status_code, 303)
+        self.client.cookies.set("frigate_token", token)
+        self.assertEqual(self.client.get("/auth", headers=port).status_code, 401)
+
+    def test_log_keeps_the_full_address(self) -> None:
+        # the limits count an IPv6 network as one address, the log does not
+        self.client.post(
+            "/login",
+            json={"user": "admin", "password": "wrong password"},
+            headers={"x-forwarded-for": "2001:db8::1:2"},
+        )
+        (entry,) = read_entries(self.action_log)
+        self.assertEqual(entry["ip"], "2001:db8::1:2")
+
+    def test_optional_rate_limit_is_logged_too(self) -> None:
+        limiter = auth_api.limiter
+        old_limit = auth_api.rateLimiter.get_limit()
+        self.addCleanup(auth_api.rateLimiter.set_limit, old_limit)
+        self.addCleanup(setattr, limiter, "enabled", limiter.enabled)
+        self.addCleanup(limiter.reset)
+        limiter.reset()
+        limiter.enabled = True
+        auth_api.rateLimiter.set_limit("1/minute")
+
+        statuses = [self.login("admin", "wrong").status_code for _ in range(3)]
+        self.assertEqual(statuses, [401, 429, 429])
+        self.assertEqual(
+            [
+                (e["actor"], json.loads(e["details"])["reason"])
+                for e in read_entries(self.action_log)
+            ],
+            [
+                ("admin", "invalid_password"),
+                (None, "rate_limited"),
+                (None, "rate_limited"),
+            ],
+        )
+
+    def test_refused_password_change_is_denied(self) -> None:
+        headers = {"remote-user": "admin", "remote-role": "viewer"}
+        body = {"password": "a very long passphrase", "old_password": "wrong"}
+        statuses = [
+            self.client.put(
+                "/users/admin/password", json=body, headers=headers
+            ).status_code
+            for _ in range(6)
+        ]
+        self.assertEqual(statuses, [401] * 5 + [429])
+        finishes = [
+            e["result"]
+            for e in read_entries(self.action_log)
+            if e["action"] == "user.password" and e["phase"] == "finish"
+        ]
+        self.assertEqual(finishes, ["denied"] * 6)
 
     def test_logout_without_cookie_is_denied_and_nameless(self) -> None:
         response = self.client.get("/logout", follow_redirects=False)
