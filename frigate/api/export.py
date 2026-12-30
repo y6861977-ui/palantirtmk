@@ -1259,7 +1259,8 @@ async def get_export(export_id: str, request: Request):
     try:
         export = Export.get(Export.id == export_id)
         await require_camera_access(export.camera, request=request)
-        return JSONResponse(content=model_to_dict(export))
+        # the case as its id, like in the list of exports
+        return JSONResponse(content=model_to_dict(export, recurse=False))
     except DoesNotExist:
         return JSONResponse(
             content={"success": False, "message": "Export not found"},

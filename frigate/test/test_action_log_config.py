@@ -145,9 +145,7 @@ class TestConfigChangeEntries(ConfigRouteTestCase):
             "friendly_name": "Ворота",
         }
         self.write(self.dump(settings))
-        self.assertEqual(
-            self.set(data={"cameras": {"cam_1": ""}}).status_code, 200
-        )
+        self.assertEqual(self.set(data={"cameras": {"cam_1": ""}}).status_code, 200)
         (entry,) = [
             e
             for e in read_entries(self.app.action_log)

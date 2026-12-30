@@ -1210,6 +1210,35 @@ class Acceptance:
                             details=details,
                         )
 
+        with self.table.row("Камера без сигнала отмечена в журнале") as row:
+            quiet = next(
+                (
+                    name
+                    for name, settings in self.settings["cameras"].items()
+                    if settings.get("enabled", True)
+                    and name != camera
+                    and self._is_silent(name)
+                ),
+                None,
+            )
+            if quiet is None:
+                raise NotTried("все другие камеры дают изображение")
+            answer = self.site.call(
+                self.admin, "GET", f"/api/{quote(quiet)}/latest.jpg"
+            )
+            self.want(row, "Картинка камеры без сигнала", answer, 200)
+            self.expect(
+                row,
+                "Картинка камеры без сигнала",
+                self.admin,
+                "view.live",
+                answer,
+                camera=quiet,
+                # an older picture was shown, or only a notice
+                result=("ok", "error"),
+                details={"kind": "latest", "no_signal": True},
+            )
+
         with self.table.row("Чужая камера вживую: отказ и запись") as row:
             hidden = self.other_camera().camera
             name = quote(hidden)
@@ -1584,6 +1613,12 @@ class Acceptance:
                 )
             if case is None:
                 raise NotTried("дело не создано")
+            for export_id in found.get("export_ids", []):
+                row.checks += 1
+                path = f"/api/exports/{quote(export_id)}"
+                read = self.site.call(self.admin, "GET", path)
+                if not read.ok or (read.json() or {}).get("export_case") != case:
+                    row.problems.append(f"экспорт из дела не читается: {read.status}")
             answer = self.change(
                 row,
                 "Скачивание дела ZIP",
@@ -2590,7 +2625,6 @@ class Acceptance:
                 break
         if re.search(r"(rtsp|rtmp|https?)://", text):
             secret.problems.append("в журнале найден адрес")
-
 
     def _check_names(self, row: Row, entries: list[dict[str, Any]]) -> None:
         names = {
