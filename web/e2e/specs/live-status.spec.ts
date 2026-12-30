@@ -20,7 +20,7 @@ test.describe("Live status freshness @high @mobile", () => {
       await info.focus();
     }
     await expect(explanation).toContainText(
-      "Status of video capture on the server.",
+      "The server is receiving video from the camera.",
     );
     if (frigateApp.isMobile) {
       await info.tap();
@@ -90,6 +90,33 @@ test.describe("Live status freshness @high @mobile", () => {
       "stats",
       JSON.stringify(
         statsFactory({ service: { last_updated: Date.now() / 1000 } }),
+      ),
+    );
+    await expect(caption).toHaveAttribute("data-status", "working");
+  });
+
+  test("cached statistics remain stale after leaving and returning", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.page.clock.install();
+    await frigateApp.goto("/");
+    const caption = frigateApp.page.getByTestId("camera-caption-front_door");
+    await expect(caption).toHaveAttribute("data-status", "working");
+    await frigateApp.page.clock.fastForward(600_000);
+    await expect(caption).toHaveAttribute("data-status", "stale");
+    await frigateApp.page
+      .getByRole("link", { name: "Downloads", exact: true })
+      .first()
+      .click();
+    await frigateApp.page
+      .getByRole("link", { name: "Cameras", exact: true })
+      .first()
+      .click();
+    await expect(caption).toHaveAttribute("data-status", "stale");
+    frigateApp.ws.send(
+      "stats",
+      JSON.stringify(
+        statsFactory({ service: { last_updated: Date.now() / 1000 + 1 } }),
       ),
     );
     await expect(caption).toHaveAttribute("data-status", "working");

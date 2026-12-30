@@ -1,3 +1,4 @@
+import { recordStatsReceipt } from "./stats-receipt";
 import { baseUrl } from "./baseUrl";
 import { SWRConfig } from "swr";
 import { WsProvider } from "./WsProvider";
@@ -27,7 +28,10 @@ export function ApiProvider({ children, options }: ApiProviderType) {
       value={{
         fetcher: (key) => {
           const [path, params] = Array.isArray(key) ? key : [key, undefined];
-          return axios.get(path, { params }).then((res) => res.data);
+          return axios.get(path, { params }).then((res) => {
+            if (path === "stats") recordStatsReceipt(res.data);
+            return res.data;
+          });
         },
         onError: (error, _key) => {
           if (

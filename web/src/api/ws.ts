@@ -1,3 +1,4 @@
+import { recordStatsReceipt, resetStatsReceipts } from "./stats-receipt";
 import {
   useCallback,
   useContext,
@@ -45,6 +46,7 @@ const wsTopicListeners = new Map<string, Set<Listener>>();
 // Reset all module-level state. Called on WsProvider unmount to prevent
 // stale data from leaking across mount/unmount cycles (e.g. HMR, logout)
 export function resetWsStore() {
+  resetStatsReceipts();
   for (const key of Object.keys(wsState)) {
     delete wsState[key];
   }
@@ -61,6 +63,11 @@ export function processWsMessage(raw: string) {
   if (!data) return;
 
   const { topic, payload } = data;
+  if (topic === "stats") {
+    recordStatsReceipt(
+      typeof payload === "string" ? JSON.parse(payload) : payload,
+    );
+  }
 
   if (topic === "camera_activity") {
     applyCameraActivity(payload as string);
