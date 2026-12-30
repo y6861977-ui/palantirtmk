@@ -52,6 +52,11 @@ class TestOutboundChecksDefaultOff(unittest.TestCase):
 
         self.assertFalse(config.telemetry.analytics)
 
+    def test_analytics_has_no_address_by_default(self):
+        config = FrigateConfig(**MINIMAL_CONFIG)
+
+        self.assertEqual(config.telemetry.analytics_url, "")
+
     def test_version_check_can_be_enabled(self):
         config = FrigateConfig(
             **{**MINIMAL_CONFIG, "telemetry": {"version_check": True}}

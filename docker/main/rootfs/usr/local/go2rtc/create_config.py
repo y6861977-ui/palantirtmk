@@ -84,6 +84,14 @@ if go2rtc_config["webrtc"].get("candidates") is None:
 
     go2rtc_config["webrtc"]["candidates"] = default_candidates
 
+# go2rtc defaults to a STUN server run by a third party (Google) when
+# ice_servers is not set, which tells that party the customer's address.
+# Viewing inside the local network reaches go2rtc directly and needs no
+# STUN, so an unset ice_servers becomes an explicit empty list; an address
+# the user set is kept as it is.
+if go2rtc_config["webrtc"].get("ice_servers") is None:
+    go2rtc_config["webrtc"]["ice_servers"] = []
+
 if go2rtc_config.get("rtsp", {}).get("username") is not None:
     go2rtc_config["rtsp"]["username"] = substitute_frigate_vars(
         go2rtc_config["rtsp"]["username"]
