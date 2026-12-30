@@ -73,6 +73,7 @@
 | alert | тревога | duýduryş | в Telegram это слово значит «предупреждение» | средняя | 1, 5, 6 | 4 |
 | detection | обнаружение | anyklama | глагол anyklamak есть в статье | средняя | 5 | 5 |
 | notification | уведомление | bildiriş | | высокая | 9, 14 | 12 |
+| notice (журнал на странице «Ulgam») | уведомление (список проблем) | habarnama | отдельно от push-уведомления bildiriş | средняя | нет | |
 | motion | движение | hereket | | высокая | 5, 6 | |
 | motion search | поиск по движению | hereket gözlegi | | средняя | 1 | |
 | object | объект | obýekt | | средняя | нет | 20 |
