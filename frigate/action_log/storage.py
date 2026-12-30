@@ -172,6 +172,8 @@ _HASHED_COLUMNS = (
     "details",
 )
 
+_ENTRY_COLUMNS = tuple(name for name in _HASHED_COLUMNS if name != "seq")
+
 _INSERT_ENTRY = (
     "INSERT INTO action_log ("
     + ", ".join(_HASHED_COLUMNS)
@@ -1057,6 +1059,39 @@ class ActionLog:
             return (row[0], row[1]) if row else None
         finally:
             self._lock.release()
+
+    def unfinished(self, action: str) -> list[NewActionLogEntry]:
+        """Return the `start` entries of an action that have no `finish`.
+
+        Empty when the log is unavailable. Raises ActionLogError on failure.
+        """
+        deadline = time.monotonic() + BUSY_TIMEOUT_SECONDS
+        self._acquire(deadline)
+        try:
+            if self._conn is None:
+                return []
+            try:
+                rows = self._conn.execute(
+                    f"SELECT {', '.join(_ENTRY_COLUMNS)} FROM action_log"
+                    " WHERE action = ? AND phase = 'start' AND request_id NOT IN"
+                    " (SELECT request_id FROM action_log WHERE action = ?"
+                    " AND phase = 'finish' AND request_id IS NOT NULL) ORDER BY seq",
+                    (action, action),
+                ).fetchall()
+            except sqlite3.Error as err:
+                raise ActionLogError(
+                    f"Unable to read the log: {err}", _cause_of(err, self._db_path)
+                ) from err
+        finally:
+            self._lock.release()
+
+        starts = []
+        for row in rows:
+            values = dict(zip(_ENTRY_COLUMNS, row, strict=True))
+            if values["details"] is not None:
+                values["details"] = json.loads(values["details"])
+            starts.append(NewActionLogEntry(**values))
+        return starts
 
     def append(self, entry: NewActionLogEntry) -> ActionLogEntry:
         """Durably append one entry and return it with seq and hashes.

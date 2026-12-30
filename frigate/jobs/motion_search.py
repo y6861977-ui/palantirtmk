@@ -15,6 +15,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from frigate.action_log.own_reads import own_read
 from frigate.comms.inter_process import InterProcessRequestor
 from frigate.config import FrigateConfig
 from frigate.const import STREAM_TYPE_MAIN, UPDATE_JOB_STATE
@@ -391,7 +392,10 @@ class MotionSearchRunner(threading.Thread):
             self.job.start_time = datetime.now().timestamp()
             self._broadcast_status()
 
-            results = self._execute_search()
+            with own_read(
+                self.job.camera, self.job.start_time_range, self.job.end_time_range
+            ):
+                results = self._execute_search()
 
             if self.cancel_event.is_set():
                 self.job.status = JobStatusTypesEnum.cancelled

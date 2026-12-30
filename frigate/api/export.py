@@ -28,6 +28,7 @@ from frigate.action_log.api import (
     mark_denied,
     set_finish_details,
 )
+from frigate.action_log.exports import log_exports
 from frigate.action_log.guard import points_at_action_log
 from frigate.api.auth import (
     allow_any_authenticated,
@@ -108,10 +109,11 @@ def _generate_export_id(camera_name: str) -> str:
 def _create_export_case_record(
     name: str,
     description: str | None,
+    case_id: str | None = None,
 ) -> ExportCase:
     now = datetime.datetime.fromtimestamp(time.time())
     return ExportCase.create(
-        id=_generate_id(),
+        id=case_id or _generate_id(),
         name=name,
         description=description,
         created_at=now,
@@ -825,14 +827,38 @@ def export_recordings_batch(
             status_code=503,
         )
 
-    export_case = None
-    export_case_id = body.export_case_id
-    if export_case_id is None and body.new_case_name:
-        export_case = _create_export_case_record(
-            body.new_case_name,
-            body.new_case_description,
+    creates_case = body.export_case_id is None and bool(body.new_case_name)
+    export_case_id = _generate_id() if creates_case else body.export_case_id
+    export_jobs = {
+        index: _build_export_job(
+            item.camera,
+            item.start_time,
+            item.end_time,
+            item.friendly_name,
+            sanitized_images[index],
+            PlaybackSourceEnum.recordings,
+            export_case_id,
+            chapters=request.app.frigate_config.cameras[
+                item.camera
+            ].record.export.chapters,
+            stream=body.stream,
         )
-        export_case_id = export_case.id
+        for index, item in enumerate(body.items)
+        if index not in item_errors
+    }
+
+    # before the case is created: a refused batch must not leave anything
+    log_exports(
+        request,
+        list(export_jobs.values()),
+        impossible=[body.items[index] for index in sorted(item_errors)],
+    )
+
+    export_case = None
+    if creates_case and body.new_case_name:
+        export_case = _create_export_case_record(
+            body.new_case_name, body.new_case_description, export_case_id
+        )
 
     export_ids: list[str] = []
     results: list[dict[str, str | None | bool | int]] = []
@@ -851,19 +877,7 @@ def export_recordings_batch(
             )
             continue
 
-        export_job = _build_export_job(
-            item.camera,
-            item.start_time,
-            item.end_time,
-            item.friendly_name,
-            sanitized_images[index],
-            PlaybackSourceEnum.recordings,
-            export_case_id,
-            chapters=request.app.frigate_config.cameras[
-                item.camera
-            ].record.export.chapters,
-            stream=body.stream,
-        )
+        export_job = export_jobs[index]
         try:
             start_export_job(request.app.frigate_config, export_job)
         except Exception:
@@ -991,6 +1005,7 @@ def export_recording(
         chapters=chapters,
         stream=body.stream,
     )
+    log_exports(request, [export_job])
     try:
         start_export_job(request.app.frigate_config, export_job)
     except ExportQueueFullError:
@@ -1206,6 +1221,7 @@ def export_recording_custom(
         ffmpeg_output_args,
         cpu_fallback,
     )
+    log_exports(request, [export_job])
     try:
         start_export_job(request.app.frigate_config, export_job)
     except ExportQueueFullError:

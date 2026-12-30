@@ -18,6 +18,8 @@ from peewee import SqliteDatabase
 from peewee_migrate import Router
 
 from frigate.action_log import ActionLogError, NewActionLogEntry
+from frigate.action_log.commands import CommandLog
+from frigate.action_log.exports import close_unfinished_exports
 from frigate.action_log.service import ActionLogService
 from frigate.analytics.reporter import AnalyticsReporter
 from frigate.api.action_log import installation_timezone
@@ -127,6 +129,7 @@ class FrigateApp:
         self.embeddings: EmbeddingsContext | None = None
         self.config_holder = ConfigHolder(config)
         self.action_log: ActionLogService | None = None
+        self.command_log = CommandLog()
 
     @property
     def config(self) -> FrigateConfig:
@@ -272,6 +275,7 @@ class FrigateApp:
         self.action_log = ActionLogService(
             timezone=lambda: installation_timezone(self.config)[0]
         ).begin()
+        self.command_log = CommandLog(self.action_log)
 
     def _log_system_event(self, action: str) -> None:
         """Best-effort system start/stop entry (design section 1.3)."""
@@ -389,7 +393,9 @@ class FrigateApp:
         comms: list[Communicator] = []
 
         if self.config.mqtt.enabled:
-            comms.append(MqttClient(self.config))
+            mqtt_client = MqttClient(self.config)
+            mqtt_client.command_log = self.command_log
+            comms.append(mqtt_client)
 
         notification_cameras = [
             c
@@ -400,7 +406,9 @@ class FrigateApp:
         if notification_cameras:
             comms.append(WebPushClient(self.config, self.stop_event))
 
-        comms.append(WebSocketClient(self.config))
+        websocket_client = WebSocketClient(self.config)
+        websocket_client.command_log = self.command_log
+        comms.append(websocket_client)
         comms.append(self.inter_process_communicator)
 
         self.dispatcher = Dispatcher(
@@ -732,6 +740,8 @@ class FrigateApp:
         # Reap any Export rows still marked in_progress from a previous
         # session (crash, kill, broken migration). Runs synchronously before
         # uvicorn binds so no API request can observe a stale row.
+        if self.action_log:
+            close_unfinished_exports(self.action_log)
         reap_stale_exports()
 
         self.init_inter_process_communicator()
@@ -863,6 +873,7 @@ class FrigateApp:
         self.camera_maintainer.join()
         self.db.stop()
 
+        self.command_log.close()
         if self.action_log:
             self.action_log.close()
 
