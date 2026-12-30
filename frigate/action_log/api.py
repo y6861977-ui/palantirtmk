@@ -1,0 +1,703 @@
+"""FastAPI integration for the action log.
+
+The dependency runs first among the app dependencies, right after routing, so
+the route template is known (`request.scope["route"]`). For a strict action
+(design type С) it checks the caller's rights, writes a `start` entry, and
+refuses with 503 when that entry cannot be stored. The middleware then
+appends the `finish` entry with the result, also when the handler raised.
+Mild actions (type М) run regardless and get their entry after the response.
+
+A request that is refused for missing rights gets one entry with result
+`denied`: a strict action under its own name, everything else as
+`access.denied`. Views and denials are grouped, see ViewGrouping.
+
+What an entry takes from a request is listed in the catalogue and put
+together in one place, _request_details. Handlers add what only they know
+with set_finish_details and record_config_change.
+
+The client address is worked out once per request and reused by the
+middleware, which runs outside the forwarded-for context.
+"""
+
+import asyncio
+import ipaddress
+import json
+import logging
+import time
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import replace
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request
+from peewee import PeeweeException
+
+from frigate.action_log import ActionLogError, NewActionLogEntry
+from frigate.action_log.catalogue import (
+    FROM_EVENT,
+    FROM_EXPORT,
+    FROM_REVIEW,
+    MILD,
+    STRICT,
+    ActionSpec,
+    lookup,
+)
+from frigate.action_log.config_changes import (
+    camera_changes,
+    changed_paths,
+    field_details,
+)
+from frigate.action_log.grouping import (
+    FAILED_LOGIN_INDIVIDUAL_LIMIT,
+    FailedLoginGrouping,
+    ViewGrouping,
+)
+from frigate.action_log.storage import INT64_MAX, INT64_MIN
+from frigate.models import Event, Export, ReviewSegment
+
+logger = logging.getLogger(__name__)
+
+SPEC_STATE_KEY = "action_log_spec"
+PENDING_STATE_KEY = "action_log_pending"
+IP_STATE_KEY = "action_log_ip"
+BODY_STATE_KEY = "action_log_body"
+CAMERA_STATE_KEY = "action_log_camera"
+DENIED_STATE_KEY = "action_log_denied"
+FINISH_DETAILS_STATE_KEY = "action_log_finish_details"
+CAMERA_CHANGES_STATE_KEY = "action_log_camera_changes"
+RESTART_LOGGED_STATE_KEY = "action_log_restart_logged"
+SKIP = "skip"
+
+# at most this many ids are stored, with the total always included
+IDS_IN_DETAILS_LIMIT = 100
+# at most this many cameras or other values of a list are stored
+VALUES_IN_DETAILS_LIMIT = 20
+# names and titles are cut to this length (design section 1.5)
+TEXT_IN_DETAILS_LIMIT = 100
+
+# one code covers many routes here, so the entry has to name the route
+_ACTIONS_WITH_RESOURCE = (
+    "access.denied",
+    "camera.probe",
+    "config.read",
+    "other.change",
+)
+
+# request fields whose name would not say much in the log
+_DETAIL_NAMES = {"username": "user", "feature": "function"}
+
+_CAMERA_SOURCES: dict[str, Any] = {
+    FROM_EVENT: Event,
+    FROM_EXPORT: Export,
+    FROM_REVIEW: ReviewSegment,
+}
+
+# raises HTTPException when the route's own rights checks refuse the caller
+RightsCheck = Callable[[Request], Awaitable[None]]
+
+
+def actor_from_request(request: Request) -> tuple[str, str | None, str | None]:
+    """Return (actor_kind, actor, role) for the authenticated caller.
+
+    The headers are set by nginx from the verified auth subrequest; on the
+    internal port they are anonymous.
+    """
+    username = request.headers.get("remote-user")
+    role = request.headers.get("remote-role")
+
+    if not username or username == "anonymous":
+        return "internal_port", None, None
+
+    return "user", username, role
+
+
+def get_remote_addr(request: Request) -> str:
+    """Return the client address, for the log, sign-in, and the rate limit.
+
+    Starts from the entry nginx appended and skips configured trusted
+    proxies; anything that is not an IP address is ignored, so a client
+    cannot choose the address.
+    """
+    # fall back to the direct TCP peer when no proxy chain is present
+    direct_addr = request.client.host if request.client else None
+
+    forwarded_for = request.headers.get("x-forwarded-for")
+    if not forwarded_for:
+        return direct_addr or "127.0.0.1"
+
+    trusted_proxies = [
+        ipaddress.ip_network(proxy, strict=False)
+        for proxy in request.app.frigate_config.auth.trusted_proxies
+    ]
+
+    # return the first remote address that is not trusted
+    for addr in reversed(forwarded_for.split(",")):
+        try:
+            ip = ipaddress.ip_address(addr.strip())
+        except ValueError:
+            logger.debug("Invalid address in X-Forwarded-For header")
+            return direct_addr or "127.0.0.1"
+
+        if not any(_is_in_network(ip, proxy) for proxy in trusted_proxies):
+            return str(ip)
+
+    # every hop in the route was trusted, so fall back to the direct peer
+    return direct_addr or "127.0.0.1"
+
+
+def _is_in_network(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    network: ipaddress.IPv4Network | ipaddress.IPv6Network,
+) -> bool:
+    if isinstance(network, ipaddress.IPv4Network):
+        # a dual-stack proxy writes IPv4 addresses as ::ffff:10.0.0.2
+        ipv4 = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) else ip
+        return ipv4 is not None and ipv4 in network
+    return isinstance(ip, ipaddress.IPv6Address) and ip in network
+
+
+def request_ip(request: Request) -> str:
+    """The address worked out by the dependency, or computed on the spot."""
+    ip = getattr(request.state, IP_STATE_KEY, None)
+    if ip is None:
+        ip = get_remote_addr(request)
+        setattr(request.state, IP_STATE_KEY, ip)
+    return str(ip)
+
+
+def set_finish_details(request: Request, details: dict[str, Any]) -> None:
+    """Let a handler say what it did; stored with the `finish` entry."""
+    setattr(request.state, FINISH_DETAILS_STATE_KEY, details)
+
+
+def camera_details(cameras: Any) -> list[str]:
+    """Camera names for entry details: sorted, once each, a limited number."""
+    return sorted({str(camera) for camera in cameras})[:VALUES_IN_DETAILS_LIMIT]
+
+
+def mark_denied(request: Request) -> None:
+    """Record the request as refused although its status is not 401 or 403."""
+    setattr(request.state, DENIED_STATE_KEY, True)
+
+
+def record_config_change(
+    request: Request,
+    before: dict[str, Any] | None,
+    after: dict[str, Any] | None,
+    *,
+    saved: bool = True,
+) -> None:
+    """Note which settings changed; call it once the change is in effect.
+
+    Args:
+        before: Settings before the change, None when they were unreadable.
+        after: Settings after the change.
+        saved: False when only the running settings changed, not the file.
+    """
+    if before is None or after is None:
+        # comparing is impossible, and a guess must not enter the log
+        set_finish_details(request, {"fields_unknown": True})
+        return
+
+    paths = changed_paths(before, after)
+    details = field_details(paths)
+    if not saved:
+        details["saved"] = False
+    set_finish_details(request, details)
+    setattr(
+        request.state,
+        CAMERA_CHANGES_STATE_KEY,
+        [
+            (action, camera, field_details(camera_paths))
+            for action, camera, camera_paths in camera_changes(before, after, paths)
+        ],
+    )
+
+
+def _int_ms(value: Any) -> int | None:
+    """Convert a path time parameter to milliseconds.
+
+    None for text and for numbers the log cannot store, so an odd time never
+    looks like a broken log.
+    """
+    try:
+        milliseconds = int(float(value) * 1000)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return milliseconds if INT64_MIN <= milliseconds <= INT64_MAX else None
+
+
+def _param(request: Request, name: str | None) -> str | None:
+    """A path parameter, or the query parameter of that name."""
+    if name is None:
+        return None
+    value = request.path_params.get(name, request.query_params.get(name))
+    return None if value is None else str(value)
+
+
+def _route_path(request: Request) -> str:
+    route = request.scope.get("route")
+    return str(route.path if route is not None else request.url.path)
+
+
+def _camera(request: Request, spec: ActionSpec) -> str | None:
+    """The camera of the request, looked up by id where only that is known.
+
+    Kept for the request: after a deletion the record is gone.
+    """
+    if spec.camera_from is None:
+        return _param(request, spec.camera_param)
+
+    if not hasattr(request.state, CAMERA_STATE_KEY):
+        model = _CAMERA_SOURCES[spec.camera_from]
+        camera = None
+        try:
+            row = (
+                model.select(model.camera)
+                .where(model.id == _param(request, spec.object_param))
+                .first()
+            )
+            camera = str(row.camera) if row is not None else None
+        except PeeweeException as err:
+            logger.debug("Unable to look up the camera of a request: %s", err)
+        setattr(request.state, CAMERA_STATE_KEY, camera)
+
+    camera = getattr(request.state, CAMERA_STATE_KEY)
+    return None if camera is None else str(camera)
+
+
+def _plain(value: Any) -> Any:
+    """A request value for the details: numbers, short text, lists of them."""
+    match value:
+        case str():
+            return value[:TEXT_IN_DETAILS_LIMIT]
+        case bool() | int() | float():
+            return value
+        case list():
+            plain = [_plain(item) for item in value if not isinstance(item, list)]
+            return [item for item in plain if item is not None][
+                :VALUES_IN_DETAILS_LIMIT
+            ]
+        case _:
+            return None
+
+
+def _request_details(
+    request: Request, spec: ActionSpec, action: str
+) -> dict[str, Any] | None:
+    """What was asked for: the one place that reads it from a request.
+
+    Only parameters and body fields listed in the catalogue are taken. The
+    body and the full address are never copied (design section 1.5).
+    """
+    details: dict[str, Any] = {}
+    if action in _ACTIONS_WITH_RESOURCE:
+        details["method"] = request.method
+        details["resource"] = _route_path(request)
+
+    if action != "access.denied":
+        body = getattr(request.state, BODY_STATE_KEY, None)
+        body = body if isinstance(body, dict) else {}
+        values = {
+            **{name: request.path_params.get(name) for name in spec.path_details},
+            **{name: request.query_params.get(name) for name in spec.query_details},
+            **{name: body.get(name) for name in spec.body_fields},
+        }
+        for name, value in values.items():
+            plain = _plain(value)
+            if plain is not None:
+                details[_DETAIL_NAMES.get(name, name)] = plain
+
+        ids = body.get(spec.body_ids) if spec.body_ids else None
+        if isinstance(ids, list):
+            details["ids"] = [
+                str(item)[:TEXT_IN_DETAILS_LIMIT] for item in ids[:IDS_IN_DETAILS_LIMIT]
+            ]
+            details["total"] = len(ids)
+
+        items = body.get(spec.body_items) if spec.body_items else None
+        if isinstance(items, list):
+            details["items"] = len(items)
+            details["cameras"] = camera_details(
+                item["camera"]
+                for item in items
+                if isinstance(item, dict) and isinstance(item.get("camera"), str)
+            )
+
+    return details or None
+
+
+def _build_entry(
+    request: Request,
+    spec: ActionSpec,
+    *,
+    phase: str,
+    result: str,
+    action: str | None = None,
+    request_id: str | None = None,
+    details: dict[str, Any] | None = None,
+) -> NewActionLogEntry:
+    """Assemble a log entry from the request and the catalogue spec."""
+    actor_kind, actor, role = actor_from_request(request)
+    params = request.path_params
+
+    range_start = range_end = None
+    if spec.range_params:
+        range_start = _int_ms(params.get(spec.range_params[0]))
+        range_end = _int_ms(params.get(spec.range_params[1]))
+
+    return NewActionLogEntry(
+        ts_ms=int(time.time() * 1000),
+        actor_kind=actor_kind,
+        actor=actor,
+        role=role,
+        ip=request_ip(request),
+        via="web",
+        action=action or spec.action,
+        phase=phase,
+        result=result,
+        camera=_camera(request, spec),
+        object_id=_param(request, spec.object_param),
+        range_start=range_start,
+        range_end=range_end,
+        request_id=request_id,
+        details=details,
+    )
+
+
+def _result_for_status(action: str, status_code: int) -> str:
+    """Map a response status to the design result vocabulary."""
+    if status_code in (401, 403):
+        return "denied"
+    if status_code >= 400:
+        return "error"
+    if action.startswith("download."):
+        return "issued"
+    return "ok"
+
+
+async def _read_json_body(request: Request) -> Any:
+    """Return the parsed JSON body, None when it is not valid JSON."""
+    try:
+        return json.loads(await request.body())
+    except (ValueError, RecursionError):
+        # the handler answers with its own validation error
+        return None
+
+
+async def _append(request: Request, *entries: NewActionLogEntry) -> bool:
+    """Append entries without blocking the event loop; False if it failed."""
+    try:
+        await request.app.action_log.append_batch_async(list(entries))
+    except ActionLogError as err:
+        logger.error("Unable to write action log entry: %s", err)
+        return False
+    return True
+
+
+async def _append_grouped(
+    request: Request, entry: NewActionLogEntry, resource: str | None
+) -> None:
+    """Append the entry when it is the first of its group."""
+    person = entry.actor if entry.actor_kind == "user" else None
+    # one denial per person whatever the address, one view per address
+    address = None if person and entry.result == "denied" else entry.ip
+    key = (
+        entry.actor_kind,
+        person,
+        address,
+        entry.action,
+        resource,
+        entry.camera,
+        entry.result,
+    )
+    grouping = get_view_grouping(request.app)
+    if grouping.begin(key) and not await _append(request, entry):
+        grouping.cancel(key)
+
+
+async def action_log_dependency(request: Request) -> None:
+    """Record the intent of the request before the handler runs.
+
+    Strict routes refuse with 503 when the start cannot be stored. Everything
+    else is handled by the middleware after the response.
+    """
+    route = request.scope.get("route")
+    if route is None:
+        return
+
+    try:
+        spec = lookup(request.method, route.path)
+    except KeyError:
+        logger.error(
+            "Action log catalogue misses route %s %s", request.method, route.path
+        )
+        if request.method != "GET":
+            raise HTTPException(
+                status_code=500,
+                detail="Route is missing from the action log catalogue",
+            ) from None
+        return
+
+    # work it out here, inside the forwarded-for context
+    request_ip(request)
+
+    if spec is None:
+        return
+
+    if spec.special is not None:
+        # logged by a dedicated handler, or deferred to a later part; never
+        # a generic denial entry here
+        setattr(request.state, SPEC_STATE_KEY, SKIP)
+        return
+
+    setattr(request.state, SPEC_STATE_KEY, spec)
+    is_restart = spec.action == "system.restart"
+    if spec.type != STRICT and not is_restart:
+        return
+
+    # rights come first: a caller who may not do this gets a refusal, not
+    # "log unavailable", and one denied entry instead of a start and a finish
+    rights_check: RightsCheck | None = getattr(
+        request.app.state, "action_log_rights_check", None
+    )
+    if rights_check is not None:
+        await rights_check(request)
+
+    if is_restart:
+        # recorded before the call, which ends the process
+        await _append(request, _build_entry(request, spec, phase="single", result="ok"))
+        setattr(request.state, RESTART_LOGGED_STATE_KEY, True)
+        return
+
+    if spec.reads_body:
+        setattr(request.state, BODY_STATE_KEY, await _read_json_body(request))
+
+    request_id = uuid.uuid4().hex
+    start = _build_entry(
+        request,
+        spec,
+        phase="start",
+        result="ok",
+        request_id=request_id,
+        details=_request_details(request, spec, spec.action),
+    )
+    if not await _append(request, start):
+        setattr(request.state, SPEC_STATE_KEY, SKIP)
+        raise HTTPException(
+            status_code=503, detail="Action log unavailable, action cancelled"
+        )
+
+    setattr(request.state, PENDING_STATE_KEY, request_id)
+
+
+async def _finish_strict(
+    request: Request, spec: ActionSpec, request_id: str, status_code: int
+) -> None:
+    """Write the `finish` entry and the camera entries of a settings change."""
+    result = _result_for_status(spec.action, status_code)
+    if getattr(request.state, DENIED_STATE_KEY, False):
+        result = "denied"
+
+    entries = [
+        _build_entry(
+            request,
+            spec,
+            phase="finish",
+            result=result,
+            request_id=request_id,
+            details=getattr(request.state, FINISH_DETAILS_STATE_KEY, None),
+        )
+    ]
+    for action, camera, details in getattr(request.state, CAMERA_CHANGES_STATE_KEY, []):
+        entry = _build_entry(
+            request,
+            spec,
+            phase="single",
+            result=result,
+            action=action,
+            request_id=request_id,
+            details=details,
+        )
+        entries.append(replace(entry, camera=camera))
+
+    await _append(request, *entries)
+
+
+async def action_log_middleware_hook(request: Request, status_code: int) -> None:
+    """Write the action log entries for a finished request.
+
+    Strict routes get their `finish` entry, also when the handler raised; mild
+    catalogued routes get a single entry; refused requests get one denied
+    entry per person, resource, and camera (design section 1.3).
+    """
+    await flush_failed_logins(request.app)
+
+    spec = getattr(request.state, SPEC_STATE_KEY, None)
+    if spec is SKIP:
+        return
+
+    if spec is None:
+        if status_code not in (401, 403):
+            return
+        # a refused route that is not logged otherwise
+        spec = ActionSpec("access.denied", camera_param="camera_name")
+
+    request_id = getattr(request.state, PENDING_STATE_KEY, None)
+    if request_id is not None:
+        await _finish_strict(request, spec, request_id, status_code)
+        return
+
+    action = spec.action
+    result = _result_for_status(action, status_code)
+
+    if action == "system.restart" and result != "denied":
+        if status_code < 400 and hasattr(request.state, RESTART_LOGGED_STATE_KEY):
+            return
+        await _append(
+            request, _build_entry(request, spec, phase="single", result=result)
+        )
+        return
+
+    if result == "denied" and spec.type == MILD and not action.startswith("view."):
+        # a refused probe or restart is an access denial, not the action
+        action = "access.denied"
+
+    entry = _build_entry(
+        request,
+        spec,
+        phase="single",
+        result=result,
+        action=action,
+        details=_request_details(request, spec, action),
+    )
+    if result == "denied" or action == "config.read":
+        await _append_grouped(
+            request, entry, f"{request.method} {_route_path(request)}"
+        )
+    elif action.startswith("view."):
+        await _append_grouped(request, entry, None)
+    else:
+        await _append(request, entry)
+
+
+def log_auth_event(
+    log: Any,
+    *,
+    action: str,
+    username: str | None,
+    role: str | None,
+    ip: str | None,
+    result: str,
+    details: dict[str, Any] | None = None,
+) -> bool:
+    """Write a sign-in or sign-out entry; False when it was not stored.
+
+    Failures are logged and swallowed: auth must continue when the log is
+    down (design section 5).
+    """
+    try:
+        log.append(
+            NewActionLogEntry(
+                ts_ms=int(time.time() * 1000),
+                actor_kind="user" if username else "unknown",
+                actor=username,
+                role=role,
+                ip=ip,
+                via="web",
+                action=action,
+                phase="single",
+                result=result,
+                details=details,
+            )
+        )
+    except ActionLogError as err:
+        logger.error("Unable to write action log entry: %s", err)
+        return False
+    return True
+
+
+def log_nameless_logout(app: FastAPI, ip: str) -> None:
+    """Record a sign-out without a session, grouped so it cannot flood."""
+    grouping = get_view_grouping(app)
+    key = ("auth.logout", ip)
+    if grouping.begin(key) and not log_auth_event(
+        app.action_log,  # type: ignore[attr-defined]
+        action="auth.logout",
+        username=None,
+        role=None,
+        ip=ip,
+        result="denied",
+    ):
+        grouping.cancel(key)
+
+
+def log_failed_login(app: FastAPI, ip: str, username: str | None, reason: str) -> None:
+    """Record a failed sign-in, grouped per address (design section 1.3).
+
+    Args:
+        username: None for an unknown name, which is never stored: people
+            sometimes type their password into the name field.
+    """
+    grouping = get_failed_login_grouping(app)
+    _log_final_counts(app, grouping.close_expired())
+
+    attempts = grouping.record(ip)
+    if attempts is None:
+        return
+
+    details: dict[str, Any] = {"reason": reason}
+    if attempts > FAILED_LOGIN_INDIVIDUAL_LIMIT:
+        details["attempts"] = attempts
+    log_auth_event(
+        app.action_log,  # type: ignore[attr-defined]
+        action="auth.login_failed",
+        username=username,
+        role=None,
+        ip=ip,
+        result="denied",
+        details=details,
+    )
+
+
+def _log_final_counts(app: FastAPI, counts: list[tuple[str, int]]) -> None:
+    for ip, attempts in counts:
+        log_auth_event(
+            app.action_log,  # type: ignore[attr-defined]
+            action="auth.login_failed",
+            username=None,
+            role=None,
+            ip=ip,
+            result="denied",
+            details={"attempts": attempts, "final": True},
+        )
+
+
+async def flush_failed_logins(app: FastAPI, *, everything: bool = False) -> None:
+    """Write the final counts of ended windows, of all windows at shutdown."""
+    grouping = get_failed_login_grouping(app)
+    counts = grouping.close_all() if everything else grouping.close_expired()
+    if counts:
+        await asyncio.to_thread(_log_final_counts, app, counts)
+
+
+def get_failed_login_grouping(app: FastAPI) -> FailedLoginGrouping:
+    """The one failed sign-in grouping of the app."""
+    grouping: FailedLoginGrouping = app.state.action_log_failed_logins
+    return grouping
+
+
+def get_view_grouping(app: FastAPI) -> ViewGrouping:
+    """The one view and denial grouping of the app."""
+    grouping: ViewGrouping = app.state.action_log_grouping
+    return grouping
+
+
+def setup_action_log(
+    app: FastAPI, log: Any, rights_check: RightsCheck | None = None
+) -> None:
+    """Attach the log and its in-memory state to the app."""
+    app.action_log = log  # type: ignore[attr-defined]
+    app.state.action_log_grouping = ViewGrouping()
+    app.state.action_log_failed_logins = FailedLoginGrouping()
+    app.state.action_log_rights_check = rights_check

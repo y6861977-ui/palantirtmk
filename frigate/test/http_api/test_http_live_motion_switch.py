@@ -22,7 +22,11 @@ from frigate.config import FrigateConfig
 from frigate.config.camera.updater import CameraConfigUpdateTopic
 from frigate.config.profile_manager import ProfileManager
 from frigate.models import Event, Recordings, ReviewSegment
-from frigate.test.http_api.base_http_test import AuthTestClient, BaseTestHttp
+from frigate.test.http_api.base_http_test import (
+    AuthTestClient,
+    BaseTestHttp,
+    open_test_action_log,
+)
 
 CAMERA = "front_door"
 
@@ -145,6 +149,7 @@ class TestLiveMotionSwitch(BaseTestHttp):
             None,
             dispatcher=self.dispatcher,
             enforce_default_admin=False,
+            action_log=open_test_action_log(self),
         )
         self.app.profile_manager = self.profiles
 
