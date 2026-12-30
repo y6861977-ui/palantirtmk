@@ -109,7 +109,12 @@ class TestCatalogueCoverage(BaseTestHttp):
                     named.add(spec.object_param)
                 wrong += [(route.path, name) for name in named - path_params]
 
-                fields = {*spec.body_fields, spec.body_ids, spec.body_items} - {None}
+                fields = {
+                    *spec.body_fields,
+                    spec.body_ids,
+                    spec.body_items,
+                    spec.camera_field,
+                } - {None}
                 # routes that take a plain dict have no field list to check
                 if fields and model_fields is not None:
                     wrong += [(route.path, name) for name in fields - {*model_fields}]
@@ -755,14 +760,27 @@ class TestEntryContents(BaseTestHttp):
             {"function": "motion_mask", "sub_command": "tree", "value": "OFF"},
         )
 
-    def test_export_batch_records_count_and_cameras(self) -> None:
+    def test_refused_export_batch_records_count_and_cameras(self) -> None:
         items = [
             {"camera": camera, "start_time": 1, "end_time": 2}
             for camera in ("front_door", "back", "back")
         ]
+        response = self.client.post("/exports/batch", json={"items": items})
+        self.assertEqual(response.status_code, 403)
+        (entry,) = self.entries()
         self.assertEqual(
-            self.details_of("POST", "/exports/batch", {"items": items}),
+            (entry["action"], entry["phase"], entry["result"]),
+            ("export.create", "single", "denied"),
+        )
+        self.assertEqual(
+            json.loads(entry["details"]),
             {"items": 3, "cameras": ["back", "front_door"]},
+        )
+
+    def test_camera_command_does_not_store_other_text(self) -> None:
+        self.assertEqual(
+            self.details_of("PUT", "/camera/front_door/set/detect", {"value": "pw1"}),
+            {"function": "detect", "unknown_value": True},
         )
 
     def test_other_changes_name_the_route(self) -> None:
@@ -976,7 +994,9 @@ class TestRights(BaseTestHttp):
         for route in all_routes(self.app):
             for method in route.methods - {"HEAD"}:
                 spec = CATALOGUE.get((route.path, method))
-                if spec is None or spec.type != STRICT:
+                # exports are refused by their handler, see
+                # test_action_log_commands.py
+                if spec is None or spec.type != STRICT or spec.handler_writes:
                     continue
                 path = route.path.replace("{camera_name}", "front_door")
                 path = re.sub(r"\{[^}]+\}", "1", path)

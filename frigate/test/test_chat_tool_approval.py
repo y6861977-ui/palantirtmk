@@ -8,12 +8,13 @@ import tempfile
 import unittest
 from datetime import datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import cv2
 import numpy as np
 from peewee import SqliteDatabase
 
+from frigate.action_log.grouping import ViewGrouping
 from frigate.api.chat import (
     TOOL_REJECTED_RESULT,
     _execute_create_export,
@@ -49,10 +50,21 @@ def _request(role: str = "admin", supports_vision: bool = True):
             proxy=SimpleNamespace(separator=","),
         ),
         genai_manager=SimpleNamespace(
-            chat_client=SimpleNamespace(supports_vision=supports_vision),
+            chat_client=SimpleNamespace(
+                supports_vision=supports_vision,
+                genai_config=SimpleNamespace(provider="ollama"),
+            ),
         ),
     )
-    return SimpleNamespace(app=app, headers={"remote-role": role})
+    app.action_log = Mock(append_batch_async=AsyncMock())
+    app.state = SimpleNamespace(
+        action_log_grouping=ViewGrouping(), action_log_views=Mock()
+    )
+    return SimpleNamespace(
+        app=app,
+        state=SimpleNamespace(action_log_ip="10.0.0.9"),
+        headers={"remote-role": role},
+    )
 
 
 def _body(**kwargs) -> ChatCompletionRequest:

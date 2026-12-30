@@ -11,6 +11,11 @@ A request that is refused for missing rights gets one entry with result
 `denied`: a strict action under its own name, everything else as
 `access.denied`. Views and denials are grouped, see ViewGrouping.
 
+Some handlers write their entries themselves, because only they know what will
+happen: one request can start several exports, and a chat message can call any
+tool. They use write_before_action() or its async form write_before_tool(). A
+request that ends before that gets its entry here.
+
 Viewing (`view.*`) is written in the background by ViewRecorder, so it never
 waits for the log. A picture asked for with `download=true` is a download:
 strict, and never part of a viewing group.
@@ -42,10 +47,12 @@ from frigate.action_log.catalogue import (
     FROM_EXPORT,
     FROM_REVIEW,
     MILD,
+    SPECIAL_CHAT,
     STRICT,
     ActionSpec,
     lookup,
 )
+from frigate.action_log.command_values import command_value
 from frigate.action_log.config_changes import (
     camera_changes,
     changed_paths,
@@ -56,6 +63,7 @@ from frigate.action_log.grouping import (
     FailedLoginGrouping,
     ViewGrouping,
 )
+from frigate.action_log.own_reads import is_own_read
 from frigate.action_log.storage import INT64_MAX, INT64_MIN
 from frigate.action_log.views import ViewRecorder, group_key
 from frigate.models import Event, Export, ReviewSegment
@@ -64,6 +72,7 @@ logger = logging.getLogger(__name__)
 
 SPEC_STATE_KEY = "action_log_spec"
 PENDING_STATE_KEY = "action_log_pending"
+WRITTEN_STATE_KEY = "action_log_written"
 IP_STATE_KEY = "action_log_ip"
 BODY_STATE_KEY = "action_log_body"
 CAMERA_STATE_KEY = "action_log_camera"
@@ -112,9 +121,15 @@ def actor_from_request(request: Request) -> tuple[str, str | None, str | None]:
     The headers are set by nginx from the verified auth subrequest; on the
     internal port they are anonymous.
     """
-    username = request.headers.get("remote-user")
-    role = request.headers.get("remote-role")
+    return actor_from_headers(
+        request.headers.get("remote-user"), request.headers.get("remote-role")
+    )
 
+
+def actor_from_headers(
+    username: str | None, role: str | None
+) -> tuple[str, str | None, str | None]:
+    """The same from the values of the two headers."""
     if not username or username == "anonymous":
         return "internal_port", None, None
 
@@ -128,17 +143,22 @@ def get_remote_addr(request: Request) -> str:
     proxies; anything that is not an IP address is ignored, so a client
     cannot choose the address.
     """
-    # fall back to the direct TCP peer when no proxy chain is present
-    direct_addr = request.client.host if request.client else None
+    return client_address(
+        request.headers.get("x-forwarded-for"),
+        request.client.host if request.client else None,
+        request.app.frigate_config.auth.trusted_proxies,
+    )
 
-    forwarded_for = request.headers.get("x-forwarded-for")
+
+def client_address(
+    forwarded_for: str | None, direct_addr: str | None, proxies: Iterable[str]
+) -> str:
+    """The same from the header, the direct TCP peer, and the settings."""
+    # fall back to the direct TCP peer when no proxy chain is present
     if not forwarded_for:
         return direct_addr or "127.0.0.1"
 
-    trusted_proxies = [
-        ipaddress.ip_network(proxy, strict=False)
-        for proxy in request.app.frigate_config.auth.trusted_proxies
-    ]
+    trusted_proxies = [ipaddress.ip_network(proxy, strict=False) for proxy in proxies]
 
     # return the first remote address that is not trusted
     for addr in reversed(forwarded_for.split(",")):
@@ -190,7 +210,9 @@ def set_finish_details(request: Request, details: dict[str, Any]) -> None:
 
 def set_video_range(request: Request, start_ts: float, end_ts: float) -> None:
     """Tell the log which video an address without times stands for."""
-    setattr(request.state, RANGE_STATE_KEY, (_int_ms(start_ts), _int_ms(end_ts)))
+    setattr(
+        request.state, RANGE_STATE_KEY, (seconds_to_ms(start_ts), seconds_to_ms(end_ts))
+    )
 
 
 def set_request_camera(request: Request, camera: str) -> None:
@@ -273,7 +295,7 @@ def record_config_change(
     )
 
 
-def _int_ms(value: Any) -> int | None:
+def seconds_to_ms(value: Any) -> int | None:
     """Convert a path time parameter to milliseconds.
 
     None for text and for numbers the log cannot store, so an odd time never
@@ -305,6 +327,9 @@ def _camera(request: Request, spec: ActionSpec) -> str | None:
     Kept for the request: after a deletion the record is gone.
     """
     if not hasattr(request.state, CAMERA_STATE_KEY):
+        if spec.camera_field is not None:
+            camera = _body_fields(request).get(spec.camera_field)
+            return camera if isinstance(camera, str) else None
         if spec.camera_from is None:
             return _param(request, spec.camera_param)
 
@@ -341,6 +366,12 @@ def _plain(value: Any) -> Any:
             return None
 
 
+def _body_fields(request: Request) -> dict[str, Any]:
+    """The JSON body the dependency has read, empty when it is no object."""
+    body = getattr(request.state, BODY_STATE_KEY, None)
+    return body if isinstance(body, dict) else {}
+
+
 def _request_details(
     request: Request, spec: ActionSpec, action: str
 ) -> dict[str, Any] | None:
@@ -354,12 +385,14 @@ def _request_details(
         details["method"] = request.method
         details["resource"] = _route_path(request)
 
+    if action == spec.action:
+        details.update(spec.fixed_details)
+
     if spec.kind is not None and action != "access.denied":
         details["kind"] = spec.kind
 
     if action != "access.denied":
-        body = getattr(request.state, BODY_STATE_KEY, None)
-        body = body if isinstance(body, dict) else {}
+        body = _body_fields(request)
         values = {
             **{name: request.path_params.get(name) for name in spec.path_details},
             **{name: request.query_params.get(name) for name in spec.query_details},
@@ -369,6 +402,15 @@ def _request_details(
             plain = _plain(value)
             if plain is not None:
                 details[_DETAIL_NAMES.get(name, name)] = plain
+        if action == "camera.command":
+            details.pop("value", None)
+            details.update(
+                command_value(
+                    request.app.frigate_config,
+                    str(request.path_params.get("feature")),
+                    body.get("value"),
+                )
+            )
 
         ids = body.get(spec.body_ids) if spec.body_ids else None
         if isinstance(ids, list):
@@ -389,6 +431,31 @@ def _request_details(
     return details or None
 
 
+def request_entry(
+    request: Request,
+    action: str,
+    *,
+    via: str = "web",
+    phase: str = "single",
+    result: str = "ok",
+    **fields: Any,
+) -> NewActionLogEntry:
+    """An entry of the person behind the request."""
+    actor_kind, actor, role = actor_from_request(request)
+    return NewActionLogEntry(
+        ts_ms=int(time.time() * 1000),
+        actor_kind=actor_kind,
+        actor=actor,
+        role=role,
+        ip=request_ip(request),
+        via=via,
+        action=action,
+        phase=phase,
+        result=result,
+        **fields,
+    )
+
+
 def _build_entry(
     request: Request,
     spec: ActionSpec,
@@ -400,22 +467,16 @@ def _build_entry(
     details: dict[str, Any] | None = None,
 ) -> NewActionLogEntry:
     """Assemble a log entry from the request and the catalogue spec."""
-    actor_kind, actor, role = actor_from_request(request)
     params = request.path_params
 
     range_start, range_end = getattr(request.state, RANGE_STATE_KEY, (None, None))
     if spec.range_params:
-        range_start = _int_ms(params.get(spec.range_params[0]))
-        range_end = _int_ms(params.get(spec.range_params[1]))
+        range_start = seconds_to_ms(params.get(spec.range_params[0]))
+        range_end = seconds_to_ms(params.get(spec.range_params[1]))
 
-    return NewActionLogEntry(
-        ts_ms=int(time.time() * 1000),
-        actor_kind=actor_kind,
-        actor=actor,
-        role=role,
-        ip=request_ip(request),
-        via="web",
-        action=action or spec.action,
+    return request_entry(
+        request,
+        action or spec.action,
         phase=phase,
         result=result,
         camera=_camera(request, spec),
@@ -455,6 +516,62 @@ async def _append(request: Request, *entries: NewActionLogEntry) -> bool:
         logger.error("Unable to write action log entry: %s", err)
         return False
     return True
+
+
+def _unavailable() -> HTTPException:
+    return HTTPException(
+        status_code=503, detail="Action log unavailable, action cancelled"
+    )
+
+
+def write_before_action(request: Request, *entries: NewActionLogEntry) -> None:
+    """Record what the handler is about to do, for handlers that write.
+
+    Raises HTTPException 503 when that is not possible: the handler must not
+    have changed anything yet. Blocks, so call it from a worker thread.
+    """
+    # also after a failure: the log need not be asked again for this request
+    setattr(request.state, WRITTEN_STATE_KEY, True)
+    try:
+        request.app.action_log.append_batch(list(entries))
+    except ActionLogError as err:
+        logger.error("Unable to write action log entry: %s", err)
+        raise _unavailable() from err
+
+
+async def write_before_tool(request: Request, *entries: NewActionLogEntry) -> None:
+    """write_before_action() for the event loop."""
+    await asyncio.to_thread(write_before_action, request, *entries)
+
+
+async def write_tool_result(request: Request, entry: NewActionLogEntry) -> None:
+    """Record how a tool of the AI chat ended, or that it was refused.
+
+    The tool has already run or will not run, so a broken log changes nothing.
+    """
+    if entry.result == "denied":
+        await _append_grouped(request, entry, "ai_chat")
+    else:
+        await _append(request, entry)
+
+
+def record_chat_picture(
+    request: Request, action: str, camera: str, provider: str, event: str | None = None
+) -> None:
+    """Record that a picture goes to the language model, as a view.
+
+    It is a group of its own beside the views of the same person: a picture
+    that leaves for a provider must not hide behind a picture on the screen.
+    """
+    entry = request_entry(
+        request,
+        action,
+        via="ai_chat",
+        camera=camera,
+        object_id=event,
+        details={"provider": provider},
+    )
+    get_view_recorder(request.app).record(entry, resource=f"ai_chat:{event}")
 
 
 async def _append_grouped(
@@ -501,6 +618,10 @@ async def action_log_dependency(request: Request) -> None:
         # nginx sends only the headers, so nothing leaves the system
         return
 
+    if spec.special == SPECIAL_CHAT:
+        # each tool writes what it does; only a refusal is written here
+        return
+
     if spec.special is not None:
         # logged by a dedicated handler, or deferred to a later part; never
         # a generic denial entry here
@@ -529,6 +650,9 @@ async def action_log_dependency(request: Request) -> None:
     if spec.reads_body:
         setattr(request.state, BODY_STATE_KEY, await _read_json_body(request))
 
+    if spec.handler_writes:
+        return
+
     request_id = uuid.uuid4().hex
     start = _build_entry(
         request,
@@ -540,9 +664,7 @@ async def action_log_dependency(request: Request) -> None:
     )
     if not await _append(request, start):
         setattr(request.state, SPEC_STATE_KEY, SKIP)
-        raise HTTPException(
-            status_code=503, detail="Action log unavailable, action cancelled"
-        )
+        raise _unavailable()
 
     setattr(request.state, PENDING_STATE_KEY, request_id)
 
@@ -595,6 +717,8 @@ def _record_view(request: Request, spec: ActionSpec, status_code: int) -> None:
         request_id=uuid.uuid4().hex if has_finish else None,
         details=_request_details(request, spec, action),
     )
+    if is_own_read(entry):
+        return
     if action == "view.images":
         # the entry stands for all pictures of the group, not for the first
         entry = replace(entry, object_id=None)
@@ -629,7 +753,7 @@ async def action_log_middleware_hook(request: Request, status_code: int) -> None
 
     await flush_failed_logins(request.app)
 
-    if spec is SKIP:
+    if spec is SKIP or hasattr(request.state, WRITTEN_STATE_KEY):
         return
 
     if spec is None:

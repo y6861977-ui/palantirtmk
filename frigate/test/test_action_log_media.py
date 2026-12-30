@@ -13,8 +13,13 @@ import unittest
 from email.utils import formatdate
 from unittest.mock import Mock, patch
 
-from frigate.action_log import ActionLogUnavailable, ActionLogWriteError
+from frigate.action_log import (
+    ActionLogCause,
+    ActionLogUnavailable,
+    ActionLogWriteError,
+)
 from frigate.action_log.media_auth import classify_file, is_partial, media_path
+from frigate.action_log.service import ActionLogService
 from frigate.api.auth import hash_password
 from frigate.config import FrigateConfig
 from frigate.const import EXPORT_DIR
@@ -554,6 +559,25 @@ class TestFileDownloads(DownloadTestCase):
         self.assertEqual(
             self.ask("/recordings/2025-12-28/20/front-door/00.00.mp4", "bob"), 403
         )
+
+    def test_an_open_log_that_cannot_be_written_stops_known_groups(self) -> None:
+        recording = self.add_file("/recordings/2025-12-28/20/cam1/00.00.mp4")
+        with tempfile.TemporaryDirectory() as folder:
+            log = ActionLogService(f"{folder}/log/log.db", f"{folder}/head").begin()
+            self.addCleanup(log.close)
+            self.action_log = self.app.action_log = log
+            self.assertEqual(self.ask(recording), 202)
+            self.assertEqual(self.ask(recording), 202)
+
+            full = ActionLogWriteError("disk full", ActionLogCause.NO_SPACE)
+            with patch.object(log, "_store", side_effect=full):
+                self.assertEqual(
+                    self.ask(self.add_file("/recordings/2025-12-28/21/cam1/a.mp4")),
+                    403,
+                )
+                self.assertTrue(log.available)
+                self.assertEqual(self.ask(recording), 403)
+            log.close()
 
     def test_a_failed_write_does_not_hide_the_next_download(self) -> None:
         url = self.add_file("/recordings/2025-12-28/20/cam1/00.00.mp4")
