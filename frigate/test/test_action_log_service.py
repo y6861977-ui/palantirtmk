@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from unittest import mock
 from frigate.action_log import (
     ActionLog,
     ActionLogCause,
+    ActionLogEntryError,
     ActionLogWriteError,
     NewActionLogEntry,
 )
@@ -206,6 +208,37 @@ class TestOutage(ServiceTestCase):
         )
         self.assertEqual(self.rows("video.delete"), [])
         self.assert_intact()
+
+    def test_strict_actions_do_not_queue_up_during_an_outage(self) -> None:
+        log = self.make()
+        log.append(entry("auth.login"))
+        self.assertTrue(log.writable)
+        self.lock_from_outside()
+        with self.assertRaises(ActionLogWriteError):
+            log.append(strict())
+        self.assertFalse(log.writable)
+        # the file is still open, and can be read
+        self.assertTrue(log.available)
+
+        def refused(_: int) -> float:
+            started = time.monotonic()
+            with self.assertRaises(ActionLogWriteError) as raised:
+                log.append(strict())
+            self.assertEqual(raised.exception.cause, ActionLogCause.LOCKED)
+            return time.monotonic() - started
+
+        with ThreadPoolExecutor(20) as pool:
+            durations = sorted(pool.map(refused, range(20)))
+        # nearly all are answered at once, none waits for the others in line
+        self.assertLess(durations[10], 0.1)
+        self.assertLess(durations[-1], 1)
+
+    def test_an_invalid_entry_keeps_the_whole_batch_out(self) -> None:
+        log = self.make()
+        self.lock_from_outside()
+        with self.assertRaises(ActionLogEntryError):
+            log.append_batch([entry(), entry(result="strange")])
+        self.assertEqual(log.health().waiting_entries, 0)
 
     def test_a_strict_action_brings_the_waiting_entries_with_it(self) -> None:
         log = self.make()

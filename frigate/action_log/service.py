@@ -115,7 +115,7 @@ def may_wait(entry: NewActionLogEntry) -> bool:
     what was refused, and what must go on without the log. Everything unknown
     has to be stored first.
     """
-    if entry.phase == "finish" or entry.result in ("denied", "error"):
+    if entry.phase == "finish" or entry.result == "denied":
         return True
     if entry.actor_kind == "system" or entry.via == "mqtt":
         return True
@@ -387,6 +387,12 @@ class ActionLogService(ActionLog):
 
     # Appending
 
+    @property
+    def writable(self) -> bool:
+        """False during an outage, also when the file itself is open."""
+        with self._state:
+            return self.available and self._outage is None
+
     def append(self, entry: NewActionLogEntry) -> ActionLogEntry:
         """Store an entry, or take it into memory when it may wait.
 
@@ -419,9 +425,12 @@ class ActionLogService(ActionLog):
 
     def append_batch(self, entries: list[NewActionLogEntry]) -> list[ActionLogEntry]:
         """Store several entries together; all of them wait only if all may."""
-        if entries and all(may_wait(entry) for entry in entries):
-            return [self._remember(entry)[0].answer() for entry in entries]
-        return self._write(entries)
+        if not entries or not all(may_wait(entry) for entry in entries):
+            return self._write(entries)
+        # all or none: the caller repeats the others after an invalid one
+        for entry in entries:
+            self._validate(entry)
+        return [self._remember(entry)[0].answer() for entry in entries]
 
     async def append_batch_async(
         self, entries: list[NewActionLogEntry]
@@ -485,7 +494,17 @@ class ActionLogService(ActionLog):
                     "The action log is closed", ActionLogCause.CLOSED
                 )
 
-        if not self._write_lock.acquire(timeout=BUSY_TIMEOUT_SECONDS):
+        if entries and outage is not None:
+            # one caller tries at a time: waiting ones would take all the
+            # threads that answer requests, also those of views
+            if not self._write_lock.acquire(blocking=False):
+                with self._state:
+                    self._count_refused(self._outage or outage, entries)
+                raise ActionLogWriteError(
+                    "The action log cannot be written, trying right now",
+                    outage.cause,
+                )
+        elif not self._write_lock.acquire(timeout=BUSY_TIMEOUT_SECONDS):
             err = ActionLogWriteError(
                 "Timed out waiting for the action log", ActionLogCause.LOCKED
             )

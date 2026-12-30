@@ -21,7 +21,13 @@ from pathvalidate import sanitize_filename
 from peewee import DatabaseError, DoesNotExist, IntegrityError, fn
 from playhouse.shortcuts import model_to_dict
 
-from frigate.action_log.api import camera_details, mark_denied, set_finish_details
+from frigate.action_log.api import (
+    IDS_IN_DETAILS_LIMIT,
+    camera_details,
+    is_head_request,
+    mark_denied,
+    set_finish_details,
+)
 from frigate.action_log.guard import points_at_action_log
 from frigate.api.auth import (
     allow_any_authenticated,
@@ -594,12 +600,24 @@ def download_export_case(
             status_code=404,
         )
 
+    set_finish_details(
+        request,
+        {
+            "exports": [export.id for export in exports[:IDS_IN_DETAILS_LIMIT]],
+            "total": len(exports),
+            "cameras": camera_details(export.camera for export in exports),
+        },
+    )
+
     archive_base = sanitize_filename(case.name) if case.name else ""
     if not archive_base:
         archive_base = case_id
 
     return StreamingResponse(
-        _stream_case_archive(exports, request.app.frigate_config.ui.timezone),
+        # for HEAD only the headers go out, so do not read the files
+        iter(())
+        if is_head_request(request)
+        else _stream_case_archive(exports, request.app.frigate_config.ui.timezone),
         media_type="application/zip",
         headers={
             "Content-Disposition": _content_disposition(

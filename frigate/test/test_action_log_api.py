@@ -193,6 +193,7 @@ class TestDependencyAndMiddleware(BaseTestHttp):
             response = self.client.get("/preview/bogus/thumbnail.jpg")
             self.assertEqual(response.status_code, 400)
 
+        self.app.state.action_log_views.flush()
         entries = read_entries(self.action_log)
         views = [e for e in entries if e["action"] == "view.images"]
         self.assertEqual(len(views), 1)
@@ -399,6 +400,7 @@ class TestReviewFindings(BaseTestHttp):
         self.action_log = self.app.action_log
 
     def entries(self, action: str) -> list[dict]:
+        self.app.state.action_log_views.flush()
         return [e for e in read_entries(self.action_log) if e["action"] == action]
 
     def test_finish_written_when_handler_raises(self) -> None:
@@ -604,6 +606,7 @@ class TestEntryContents(BaseTestHttp):
         self.client = AuthTestClient(self.app, raise_server_exceptions=False)
 
     def entries(self) -> list[dict]:
+        self.app.state.action_log_views.flush()
         return read_entries(self.app.action_log)
 
     def start_of(self, method: str, url: str, json_body=None) -> dict:

@@ -28,6 +28,7 @@ from frigate.action_log.api import (
     log_nameless_logout,
     set_finish_details,
 )
+from frigate.action_log.media_auth import log_media_denial, log_media_request
 from frigate.api.defs.request.app_body import (
     AppPostLoginBody,
     AppPostUsersBody,
@@ -675,6 +676,33 @@ def resolve_role(
 
 
 # Endpoints
+
+
+def _check_media_request(
+    request: Request, *, actor_kind: str, actor: str | None, role: str | None
+) -> int | None:
+    """Check and log a request for a file or live video that nginx serves.
+
+    Returns the status to refuse with, None when nginx may go on. Runs before
+    nginx sends a byte, so a download that cannot be logged is refused.
+    """
+    original_url = request.headers.get("x-original-url")
+    # the internal port has no role and may see every camera
+    deny_status = (
+        deny_response_for_media_uri(original_url, role, request.app.frigate_config)
+        if actor_kind == "user"
+        else None
+    )
+    if deny_status is None:
+        # go2rtc runs the producer an unknown src describes for any caller
+        deny_status = deny_response_for_go2rtc_stream(original_url, role, request)
+    if deny_status is not None:
+        log_media_denial(request, actor_kind=actor_kind, actor=actor, role=role)
+        return deny_status
+
+    return log_media_request(request, actor_kind=actor_kind, actor=actor, role=role)
+
+
 @router.get(
     "/auth",
     dependencies=[Depends(allow_public())],
@@ -710,6 +738,13 @@ def resolve_role(
     },
 )
 def auth(request: Request):
+    response = _authenticate(request)
+    if response.status_code == 401:
+        log_media_denial(request, actor_kind="unknown", actor=None, role=None)
+    return response
+
+
+def _authenticate(request: Request) -> Response:
     auth_config: AuthConfig = request.app.frigate_config.auth
     proxy_config: ProxyConfig = request.app.frigate_config.proxy
 
@@ -724,6 +759,7 @@ def auth(request: Request):
             request.headers.get("x-original-host"),
             request.headers.get("x-forwarded-host"),
         )
+        log_media_denial(request, actor_kind="unknown", actor=None, role=None)
         return Response("", status_code=403)
 
     # dont require auth if the request is on the internal port
@@ -735,9 +771,8 @@ def auth(request: Request):
         int(request.headers.get("x-server-port", default=0))
         == request.app.auth_internal_port
     ):
-        # go2rtc runs the producer an unknown src describes for any caller
-        deny_status = deny_response_for_go2rtc_stream(
-            request.headers.get("x-original-url"), None, request
+        deny_status = _check_media_request(
+            request, actor_kind="internal_port", actor=None, role=None
         )
         if deny_status is not None:
             return Response("", status_code=deny_status)
@@ -756,8 +791,6 @@ def auth(request: Request):
         logger.debug("X-Proxy-Secret header does not match configured secret value")
         return fail_response
 
-    frigate_config = request.app.frigate_config
-
     # if auth is disabled, just apply the proxy header map and return success
     if not auth_config.enabled:
         # pass the user header value from the upstream proxy if a mapping is specified
@@ -775,15 +808,22 @@ def auth(request: Request):
 
         if role == "none":
             logger.debug("Resolved role is 'none', denying access")
+            log_media_denial(
+                request,
+                actor_kind="user",
+                actor=success_response.headers["remote-user"],
+                role=role,
+            )
             return Response("", status_code=403)
 
         success_response.headers["remote-role"] = role
 
-        deny_status = deny_response_for_media_uri(original_url, role, frigate_config)
-        if deny_status is not None:
-            return Response("", status_code=deny_status)
-
-        deny_status = deny_response_for_go2rtc_stream(original_url, role, request)
+        deny_status = _check_media_request(
+            request,
+            actor_kind="user",
+            actor=success_response.headers["remote-user"],
+            role=role,
+        )
         if deny_status is not None:
             return Response("", status_code=deny_status)
 
@@ -876,11 +916,9 @@ def auth(request: Request):
         success_response.headers["remote-user"] = user
         success_response.headers["remote-role"] = role
 
-        deny_status = deny_response_for_media_uri(original_url, role, frigate_config)
-        if deny_status is not None:
-            return Response("", status_code=deny_status)
-
-        deny_status = deny_response_for_go2rtc_stream(original_url, role, request)
+        deny_status = _check_media_request(
+            request, actor_kind="user", actor=user, role=role
+        )
         if deny_status is not None:
             return Response("", status_code=deny_status)
 

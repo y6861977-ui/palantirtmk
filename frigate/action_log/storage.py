@@ -901,6 +901,11 @@ class ActionLog:
         """True while a file is open. Not a health signal, see the module."""
         return self._conn is not None
 
+    @property
+    def writable(self) -> bool:
+        """False when the last attempt to store an entry failed."""
+        return self.available and self.last_write_error is None
+
     @classmethod
     def open(cls, db_path: str | None = None) -> "ActionLog":
         """Open the log, creating it when no file exists.
