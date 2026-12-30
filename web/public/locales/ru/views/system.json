@@ -359,6 +359,10 @@
   },
   "lastRefreshed": "Обновлено: ",
   "stats": {
+    "statusMessages_one": "{{count}} сообщение о состоянии",
+    "statusMessages_few": "{{count}} сообщения о состоянии",
+    "statusMessages_many": "{{count}} сообщений о состоянии",
+    "statusMessages_other": "Сообщения о состоянии: {{count}}",
     "cameraSkippedDetections": "{{camera}}: обнаружение пропускает {{pct}}% кадров",
     "healthy": "Система в порядке",
     "systemNotices_one": "{{count}} системное замечание",

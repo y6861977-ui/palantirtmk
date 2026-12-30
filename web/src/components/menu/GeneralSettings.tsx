@@ -5,6 +5,7 @@ import {
   LuLayers,
   LuLifeBuoy,
   LuList,
+  LuMenu,
   LuLogOut,
   LuMessageSquare,
   LuMoon,
@@ -82,13 +83,9 @@ import { MdCategory } from "react-icons/md";
 
 type GeneralSettingsProps = {
   className?: string;
-  large?: boolean;
 };
 
-export default function GeneralSettings({
-  className,
-  large,
-}: GeneralSettingsProps) {
+export default function GeneralSettings({ className }: GeneralSettingsProps) {
   const { t } = useTranslation(["common", "views/settings"]);
   const { getLocaleDocUrl } = useDocDomain();
   const { data: profile } = useSWR("profile");
@@ -221,31 +218,34 @@ export default function GeneralSettings({
   return (
     <>
       <Container>
-        <Trigger>
-          <Tooltip>
+        <Tooltip>
+          <Trigger asChild>
             <TooltipTrigger asChild>
-              <div
+              <button
+                type="button"
                 className={cn(
-                  "flex flex-col items-center justify-center",
+                  "flex items-center justify-center text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   isDesktop
-                    ? "cursor-pointer rounded-lg bg-secondary text-secondary-foreground hover:bg-muted"
-                    : "text-secondary-foreground",
-                  large && "size-12",
+                    ? "size-11 rounded-lg hover:bg-muted"
+                    : "min-w-0 flex-1 flex-col gap-1 border-t-[3px] border-transparent pb-[3px] text-xs font-medium focus-visible:ring-inset landscape:flex-row landscape:gap-2",
                   className,
                 )}
               >
-                <LuSettings
-                  className={cn("md:m-[6px]", large ? "size-6" : "size-5")}
-                />
-              </div>
+                <LuMenu className="size-5 shrink-0" aria-hidden />
+                <span className={cn(isDesktop && "sr-only")}>
+                  {t("menu.nav.more")}
+                </span>
+              </button>
             </TooltipTrigger>
+          </Trigger>
+          {isDesktop && (
             <TooltipPortal>
-              <TooltipContent side="right">
-                <p>{t("menu.settings")}</p>
+              <TooltipContent side="bottom">
+                <p>{t("menu.nav.moreTooltip")}</p>
               </TooltipContent>
             </TooltipPortal>
-          </Tooltip>
-        </Trigger>
+          )}
+        </Tooltip>
         <Content
           style={
             isDesktop
@@ -264,10 +264,10 @@ export default function GeneralSettings({
           {!isDesktop && (
             <>
               <DrawerTitle className="sr-only">
-                {t("menu.settings")}
+                {t("menu.nav.more")}
               </DrawerTitle>
               <DrawerDescription className="sr-only">
-                {t("menu.settings")}
+                {t("menu.nav.moreTooltip")}
               </DrawerDescription>
             </>
           )}

@@ -1,7 +1,7 @@
 import Providers from "@/context/providers";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import Wrapper from "@/components/Wrapper";
-import Sidebar from "@/components/navigation/Sidebar";
+import Topbar from "@/components/navigation/Topbar";
 import CommandMenu from "@/components/menu/CommandMenu";
 
 import { isDesktop, isIOS, isMobile } from "react-device-detect";
@@ -115,7 +115,7 @@ function DefaultAppView() {
 
   return (
     <div className="size-full overflow-hidden">
-      <ChromeErrorBoundary>{isDesktop && <Sidebar />}</ChromeErrorBoundary>
+      <ChromeErrorBoundary>{isDesktop && <Topbar />}</ChromeErrorBoundary>
       <ChromeErrorBoundary>{isDesktop && <Statusbar />}</ChromeErrorBoundary>
       <ChromeErrorBoundary>{isDesktop && <CommandMenu />}</ChromeErrorBoundary>
       <ChromeErrorBoundary>{isMobile && <Bottombar />}</ChromeErrorBoundary>
@@ -127,12 +127,12 @@ function DefaultAppView() {
       <div
         id="pageRoot"
         className={cn(
-          "absolute right-0 top-0 overflow-hidden",
+          "absolute inset-x-0 overflow-hidden",
           isMobile
             ? isPWA
-              ? "bottom-[calc(3rem+env(safe-area-inset-bottom))] left-0 pt-[env(safe-area-inset-top)] md:bottom-[calc(4rem+env(safe-area-inset-bottom))] landscape:pl-[env(safe-area-inset-left)] landscape:pr-[env(safe-area-inset-right)]"
-              : "bottom-12 left-0 md:bottom-16"
-            : "bottom-8 left-[52px]",
+              ? "bottom-[calc(var(--bottombar-height)+env(safe-area-inset-bottom))] top-0 pt-[env(safe-area-inset-top)] landscape:pl-[env(safe-area-inset-left)] landscape:pr-[env(safe-area-inset-right)]"
+              : "bottom-[var(--bottombar-height)] top-0"
+            : "bottom-8 top-[var(--topbar-height)]",
         )}
       >
         <LazyPage

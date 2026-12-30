@@ -59,7 +59,6 @@ import { toast } from "sonner";
 import ActivityIndicator from "../indicators/activity-indicator";
 import { deleteUserNamespacedKey } from "@/hooks/use-user-persistence";
 import { AuthContext } from "@/context/auth-context";
-import { TooltipPortal } from "@radix-ui/react-tooltip";
 import { cn } from "@/lib/utils";
 import * as LuIcons from "react-icons/lu";
 import IconPicker, { IconName, IconRenderer } from "../icons/IconPicker";
@@ -85,33 +84,18 @@ import { useUserPersistedOverlayState } from "@/hooks/use-overlay-state";
 
 type CameraGroupSelectorProps = {
   className?: string;
+  onSelect?: () => void;
 };
 
-export function CameraGroupSelector({ className }: CameraGroupSelectorProps) {
+export function CameraGroupSelector({
+  className,
+  onSelect,
+}: CameraGroupSelectorProps) {
   const { t } = useTranslation(["components/camera"]);
   const { data: config } = useSWR<FrigateConfig>("config");
   const allowedCameras = useAllowedCameras();
   const hasFullCameraAccess = useHasFullCameraAccess();
   const isAdmin = useIsAdmin();
-
-  // tooltip
-
-  const [tooltip, setTooltip] = useState<string>();
-  const [timeoutId, setTimeoutId] = useState<NodeJS.Timeout>();
-  const showTooltip = useCallback(
-    (newTooltip: string | undefined) => {
-      if (!newTooltip) {
-        setTooltip(newTooltip);
-
-        if (timeoutId) {
-          clearTimeout(timeoutId);
-        }
-      } else {
-        setTimeoutId(setTimeout(() => setTooltip(newTooltip), 500));
-      }
-    },
-    [timeoutId],
-  );
 
   // groups - use user-namespaced key for persistence to avoid cross-user conflicts
 
@@ -146,71 +130,95 @@ export function CameraGroupSelector({ className }: CameraGroupSelectorProps) {
 
   const [addGroup, setAddGroup] = useState(false);
 
+  const chipClass = (active: boolean) =>
+    cn(
+      "h-11 max-w-60 shrink-0 gap-1.5 px-3 text-sm md:h-10 md:gap-2 md:px-4 md:text-base",
+      active
+        ? "bg-accent font-semibold text-foreground ring-2 ring-inset ring-ring hover:bg-accent"
+        : "bg-background_alt text-foreground ring-1 ring-inset ring-input hover:bg-muted",
+    );
+
   const groupButtons = () => {
-    const buttons = [
-      <Button
-        key="default-group"
-        className={cn(
-          "shrink-0",
-          group == "default"
-            ? "bg-blue-900 bg-opacity-60 text-selected focus:bg-blue-900 focus:bg-opacity-60"
-            : "bg-secondary text-secondary-foreground",
-        )}
-        aria-label={t("menu.live.allCameras", { ns: "common" })}
-        size="sm"
-        onClick={() => {
-          if (group) {
-            setGroup("default", true);
-          }
-        }}
-      >
-        <MdHome className="size-5" />
-      </Button>,
-      ...groups.map(([name, config]) => (
+    const buttons = [];
+
+    // with no groups there is nothing to switch between
+    if (groups.length > 0) {
+      buttons.push(
         <Button
-          key={name}
-          className={cn(
-            "shrink-0",
-            group == name
-              ? "bg-blue-900 bg-opacity-60 text-selected focus:bg-blue-900 focus:bg-opacity-60"
-              : "bg-secondary text-secondary-foreground",
-          )}
-          aria-label={t("group.label")}
+          key="default-group"
+          className={chipClass(group == "default")}
+          aria-pressed={group == "default"}
           size="sm"
           onClick={() => {
-            setGroup(name, group != "default");
+            if (group && group !== "default") {
+              setGroup("default", true);
+            } else {
+              onSelect?.();
+            }
           }}
         >
-          <IconRenderer
-            icon={
-              isValidIconName(config.icon)
-                ? LuIcons[config.icon]
-                : LuIcons.LuFolder
-            }
-            className="size-5"
-          />
-        </Button>
-      )),
-    ];
+          <MdHome className="size-5 shrink-0" aria-hidden />
+          {t("menu.live.allCameras", { ns: "common" })}
+        </Button>,
+        ...groups.map(([name, config]) => (
+          <Button
+            key={name}
+            className={chipClass(group == name)}
+            aria-pressed={group == name}
+            title={name}
+            size="sm"
+            onClick={() => {
+              if (group === name) {
+                onSelect?.();
+              } else {
+                setGroup(name, group != "default");
+              }
+            }}
+          >
+            <IconRenderer
+              icon={
+                isValidIconName(config.icon)
+                  ? LuIcons[config.icon]
+                  : LuIcons.LuFolder
+              }
+              className="size-5 shrink-0"
+            />
+            <span className="truncate smart-capitalize">{name}</span>
+          </Button>
+        )),
+      );
+    }
 
     if (isAdmin) {
       buttons.push(
-        <Button
-          key="add-group"
-          className="shrink-0 bg-secondary text-muted-foreground"
-          aria-label={t("group.add")}
-          size="sm"
-          onClick={() => {
-            setAddGroup(true);
-          }}
-        >
-          <LuPencil className="size-5 text-primary-variant" />
-        </Button>,
+        <Tooltip key="edit-groups">
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              className="h-11 shrink-0 gap-2 px-3 text-base text-foreground md:h-10"
+              aria-label={t("group.editGroups")}
+              size="sm"
+              onClick={() => {
+                setAddGroup(true);
+              }}
+            >
+              <LuPencil className="size-5 shrink-0" aria-hidden />
+              {groups.length == 0 && t("group.label")}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>{t("group.editGroups")}</TooltipContent>
+        </Tooltip>,
       );
     }
 
     return buttons;
   };
+
+  const buttons = groupButtons();
+
+  if (buttons.length == 0) {
+    return null;
+  }
 
   return (
     <>
@@ -225,95 +233,16 @@ export function CameraGroupSelector({ className }: CameraGroupSelectorProps) {
       />
       {isDesktop ? (
         <div
-          className={cn(
-            "flex flex-col items-center justify-start gap-2",
-            className,
-          )}
+          role="group"
+          aria-label={t("group.label")}
+          className={cn("flex flex-wrap items-center gap-2", className)}
         >
-          <Tooltip open={tooltip == "default"}>
-            <TooltipTrigger asChild>
-              <Button
-                className={
-                  group == "default"
-                    ? "bg-blue-900 bg-opacity-60 text-selected focus:bg-blue-900 focus:bg-opacity-60"
-                    : "bg-secondary text-secondary-foreground focus:bg-secondary focus:text-secondary-foreground"
-                }
-                aria-label={t("menu.live.allCameras", { ns: "common" })}
-                size="xs"
-                onClick={() => (group ? setGroup("default", true) : null)}
-                onMouseEnter={() => showTooltip("default")}
-                onMouseLeave={() => showTooltip(undefined)}
-              >
-                <MdHome className="size-4" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipPortal>
-              <TooltipContent className="" side="right">
-                {t("menu.live.allCameras", { ns: "common" })}
-              </TooltipContent>
-            </TooltipPortal>
-          </Tooltip>
-          {groups.map(([name, config]) => {
-            return (
-              <Tooltip key={name} open={tooltip == name}>
-                <TooltipTrigger asChild>
-                  <Button
-                    className={
-                      group == name
-                        ? "bg-blue-900 bg-opacity-60 text-selected focus:bg-blue-900 focus:bg-opacity-60"
-                        : "bg-secondary text-secondary-foreground"
-                    }
-                    aria-label={t("group.label")}
-                    size="xs"
-                    onClick={() => setGroup(name, group != "default")}
-                    onMouseEnter={() => showTooltip(name)}
-                    onMouseLeave={() => showTooltip(undefined)}
-                  >
-                    <IconRenderer
-                      icon={
-                        isValidIconName(config.icon)
-                          ? LuIcons[config.icon]
-                          : LuIcons.LuFolder
-                      }
-                      className="size-4"
-                    />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipPortal>
-                  <TooltipContent className="smart-capitalize" side="right">
-                    {name}
-                  </TooltipContent>
-                </TooltipPortal>
-              </Tooltip>
-            );
-          })}
-
-          {isAdmin && (
-            <Tooltip open={tooltip == "edit"}>
-              <TooltipTrigger asChild>
-                <Button
-                  className="bg-secondary text-muted-foreground"
-                  aria-label={t("group.editGroups")}
-                  size="xs"
-                  onClick={() => setAddGroup(true)}
-                  onMouseEnter={() => showTooltip("edit")}
-                  onMouseLeave={() => showTooltip(undefined)}
-                >
-                  <LuPencil className="size-4 text-primary-variant" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipPortal>
-                <TooltipContent side="right">
-                  {t("group.editGroups")}
-                </TooltipContent>
-              </TooltipPortal>
-            </Tooltip>
-          )}
+          {buttons}
         </div>
       ) : (
         <OverflowStrip
           className={className}
-          items={groupButtons()}
+          items={buttons}
           activeIndex={groups.findIndex(([name]) => name == group) + 1}
           showAllLabel={t("group.showAll")}
           showLessLabel={t("group.showLess")}

@@ -1,7 +1,7 @@
 /**
  * Navigation tests -- CRITICAL tier.
  *
- * Covers sidebar (desktop) / bottombar (mobile) link set, conditional
+ * Covers top bar (desktop) / bottombar (mobile) link set, conditional
  * nav items (faces, chat, classification), settings menu navigation,
  * unknown-route redirect to /, and mobile-specific nav behaviors.
  */
@@ -30,9 +30,13 @@ test.describe("Navigation — primary links @critical", () => {
   });
 
   test("logo links home on desktop", async ({ frigateApp }) => {
-    test.skip(frigateApp.isMobile, "Sidebar logo is desktop-only");
+    test.skip(frigateApp.isMobile, "The top bar logo is desktop-only");
     await frigateApp.goto("/review");
-    await frigateApp.page.locator("aside a[href='/']").first().click();
+    await frigateApp.page
+      .getByTestId("topbar")
+      .locator("a[href='/']")
+      .first()
+      .click();
     await expect(frigateApp.page).toHaveURL(/\/$/);
   });
 
@@ -59,7 +63,7 @@ test.describe("Navigation — conditional items @critical", () => {
   test("/faces is visible when face_recognition.enabled is true (desktop)", async ({
     frigateApp,
   }) => {
-    test.skip(frigateApp.isMobile, "Desktop sidebar");
+    test.skip(frigateApp.isMobile, "Desktop top bar");
     await frigateApp.installDefaults({
       config: { face_recognition: { enabled: true } },
     });
@@ -72,7 +76,7 @@ test.describe("Navigation — conditional items @critical", () => {
   test("/chat is hidden when no agent has the chat role (desktop)", async ({
     frigateApp,
   }) => {
-    test.skip(frigateApp.isMobile, "Desktop sidebar");
+    test.skip(frigateApp.isMobile, "Desktop top bar");
     await frigateApp.installDefaults({
       config: {
         genai: {
@@ -93,7 +97,7 @@ test.describe("Navigation — conditional items @critical", () => {
   test("/chat is visible when an agent has the chat role (desktop)", async ({
     frigateApp,
   }) => {
-    test.skip(frigateApp.isMobile, "Desktop sidebar");
+    test.skip(frigateApp.isMobile, "Desktop top bar");
     await frigateApp.installDefaults({
       config: {
         genai: {
@@ -114,7 +118,7 @@ test.describe("Navigation — conditional items @critical", () => {
   test("/classification is visible for admin on desktop", async ({
     frigateApp,
   }) => {
-    test.skip(frigateApp.isMobile, "Desktop sidebar");
+    test.skip(frigateApp.isMobile, "Desktop top bar");
     await frigateApp.goto("/");
     await expect(
       frigateApp.page.locator('a[href="/classification"]').first(),
@@ -125,7 +129,7 @@ test.describe("Navigation — conditional items @critical", () => {
 test.describe("Navigation — settings menu (desktop) @critical", () => {
   test.skip(
     ({ frigateApp }) => frigateApp.isMobile,
-    "Sidebar settings menu is desktop-only",
+    "The top bar menu is desktop-only",
   );
 
   const TARGETS = [
@@ -138,23 +142,56 @@ test.describe("Navigation — settings menu (desktop) @critical", () => {
   for (const target of TARGETS) {
     test(`menu → ${target.label} navigates`, async ({ frigateApp }) => {
       await frigateApp.goto("/");
-      const gear = frigateApp.page
-        .locator("aside .mb-8 div[class*='cursor-pointer']")
-        .first();
-      await gear.click();
+      const more = frigateApp.page
+        .getByTestId("topbar")
+        .getByRole("button", { name: "More" });
+      await more.click();
       await frigateApp.page.getByLabel(target.label, { exact: true }).click();
       await expect(frigateApp.page).toHaveURL(target.url);
     });
   }
 });
 
+test.describe("Navigation — labels @high @mobile", () => {
+  test("everyday pages are named in words, with no tooltip needed", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.goto("/");
+    const base = new BasePage(frigateApp.page, !frigateApp.isMobile);
+    const bar = frigateApp.isMobile ? base.bottombar : base.topbar;
+    for (const label of ["Cameras", "Archive", "Search", "Downloads"]) {
+      await expect(bar.getByText(label, { exact: true })).toBeInViewport();
+    }
+    await expect(
+      bar.getByRole("link", { name: "Cameras", exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+  });
+
+  test("the menu opens from the keyboard", async ({ frigateApp }) => {
+    test.skip(frigateApp.isMobile, "Keyboard use is a desktop concern");
+    await frigateApp.goto("/");
+    const topbar = frigateApp.page.getByTestId("topbar");
+    for (const [name, item] of [
+      ["More", "Logs"],
+      ["Account", "Logout"],
+    ]) {
+      await topbar.getByRole("button", { name }).focus();
+      await frigateApp.page.keyboard.press("Enter");
+      const entry = frigateApp.page.getByLabel(item, { exact: true });
+      await expect(entry).toBeVisible();
+      await frigateApp.page.keyboard.press("Escape");
+      await expect(entry).toHaveCount(0);
+    }
+  });
+});
+
 test.describe("Navigation — mobile @critical @mobile", () => {
-  test("mobile bottombar visible, sidebar not rendered", async ({
+  test("mobile bottombar visible, top bar not rendered", async ({
     frigateApp,
   }) => {
     test.skip(!frigateApp.isMobile, "Mobile-only");
     await frigateApp.goto("/");
-    await expect(frigateApp.page.locator("aside")).toHaveCount(0);
+    await expect(frigateApp.page.getByTestId("topbar")).toHaveCount(0);
     for (const route of PRIMARY_ROUTES) {
       await expect(
         frigateApp.page.locator(`a[href="${route}"]`).first(),
