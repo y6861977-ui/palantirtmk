@@ -5,6 +5,7 @@ import os
 import secrets
 import shutil
 import sys
+import time
 from collections.abc import Callable
 from multiprocessing import Queue
 from multiprocessing.managers import DictProxy, SyncManager
@@ -16,11 +17,15 @@ import uvicorn
 from peewee import SqliteDatabase
 from peewee_migrate import Router
 
-from frigate.action_log import ActionLog
-from frigate.action_log import default_db_path as default_action_log_db_path
+from frigate.action_log import ActionLogError, NewActionLogEntry
+from frigate.action_log.commands import CommandLog
+from frigate.action_log.exports import close_unfinished_exports
+from frigate.action_log.service import ActionLogService
 from frigate.analytics.reporter import AnalyticsReporter
+from frigate.api.action_log import installation_timezone
 from frigate.api.auth import hash_password
 from frigate.api.fastapi_app import create_fastapi_app
+from frigate.api.revoked_sessions import RevokedSessionsFile
 from frigate.camera import CameraMetrics, PTZMetrics
 from frigate.camera.maintainer import CameraMaintainer
 from frigate.comms.base_communicator import Communicator
@@ -72,11 +77,17 @@ from frigate.models import (
     RecordingsToDelete,
     Regions,
     ReviewSegment,
+    RevokedToken,
     Timeline,
     Trigger,
     User,
 )
-from frigate.notices import install_registry
+from frigate.notices import (
+    install_registry,
+    raise_notice,
+    report_ignored_settings,
+    resolve_kind,
+)
 from frigate.notices.registry import NoticeRegistry
 from frigate.notices.restricted_models import report_restricted_models
 from frigate.object_detection.base import ObjectDetectProcess
@@ -86,6 +97,7 @@ from frigate.ptz.autotrack import PtzAutoTracker
 from frigate.ptz.onvif import OnvifController
 from frigate.record.cleanup import RecordingCleanup
 from frigate.record.export import migrate_exports
+from frigate.record.maintainer import RECORDING_STOP_LIMIT
 from frigate.record.record import RecordProcess
 from frigate.review.review import ReviewProcess
 from frigate.stats.emitter import StatsEmitter
@@ -107,8 +119,14 @@ logger = logging.getLogger(__name__)
 
 class FrigateApp:
     def __init__(
-        self, config: FrigateConfig, manager: SyncManager, stop_event: MpEvent
+        self,
+        config: FrigateConfig,
+        manager: SyncManager,
+        stop_event: MpEvent,
+        *,
+        config_error: str | None = None,
     ) -> None:
+        self.config_error = config_error
         self.metrics_manager = manager
         self.audio_process: mp.Process | None = None
         self.stop_event = stop_event
@@ -125,7 +143,8 @@ class FrigateApp:
         self.processes: dict[str, int] = {}
         self.embeddings: EmbeddingsContext | None = None
         self.config_holder = ConfigHolder(config)
-        self.action_log: ActionLog | None = None
+        self.action_log: ActionLogService | None = None
+        self.command_log = CommandLog()
 
     @property
     def config(self) -> FrigateConfig:
@@ -266,21 +285,32 @@ class FrigateApp:
 
     def init_action_log(self) -> None:
         # the log must never stop the system from starting: cameras keep
-        # recording, appends are refused with ActionLogWriteError, and the
-        # same object works again after a successful reopen()
-        db_path = default_action_log_db_path()
-        self.action_log = ActionLog.open_or_unavailable(db_path)
-        if not self.action_log.available:
-            logger.error(
-                "The action log is not available (%s): %s",
-                self.action_log.cause,
-                self.action_log.reason,
-            )
+        # recording, strict actions are refused, everything else waits in
+        # memory, and the service opens the log again without a restart
+        self.action_log = ActionLogService(
+            timezone=lambda: installation_timezone(self.config)[0]
+        ).begin()
+        self.command_log = CommandLog(self.action_log)
 
-        for suffix in ("", "-wal", "-shm", ".lock"):
-            db_file = db_path + suffix
-            if os.path.exists(db_file):
-                chown_to_runtime(db_file)
+    def _log_system_event(self, action: str) -> None:
+        """Best-effort system start/stop entry (design section 1.3)."""
+        if not self.action_log:
+            return
+
+        try:
+            self.action_log.append(
+                NewActionLogEntry(
+                    ts_ms=int(time.time() * 1000),
+                    actor_kind="system",
+                    via="system",
+                    action=action,
+                    phase="single",
+                    result="ok",
+                    details={"version": VERSION},
+                )
+            )
+        except ActionLogError as err:
+            logger.error("Unable to write action log entry: %s", err)
 
     def init_go2rtc(self) -> None:
         for proc in psutil.process_iter(["pid", "name"]):
@@ -289,7 +319,9 @@ class FrigateApp:
                 self.processes["go2rtc"] = proc.info["pid"]
 
     def init_recording_manager(self) -> None:
-        recording_process = RecordProcess(self.config, self.stop_event)
+        recording_process = RecordProcess(
+            self.config, self.stop_event, self.camera_metrics
+        )
         self.recording_process = recording_process
         recording_process.start()
         self.processes["recording"] = recording_process.pid or 0
@@ -338,6 +370,7 @@ class FrigateApp:
             Recordings,
             RecordingsToDelete,
             Regions,
+            RevokedToken,
             ReviewSegment,
             Timeline,
             User,
@@ -359,6 +392,13 @@ class FrigateApp:
     def install_notice_registry(self) -> None:
         self.notice_registry = NoticeRegistry()
         install_registry(self.notice_registry)
+        report_ignored_settings(self.config.ignored_settings)
+
+        # the safe mode records nothing, so say why it is on
+        if self.config_error is not None:
+            raise_notice("config_broken", params={"reason": self.config_error})
+        else:
+            resolve_kind("config_broken")
 
     def init_embeddings_client(self) -> None:
         # Create a client for other processes to use
@@ -378,7 +418,9 @@ class FrigateApp:
         comms: list[Communicator] = []
 
         if self.config.mqtt.enabled:
-            comms.append(MqttClient(self.config))
+            mqtt_client = MqttClient(self.config)
+            mqtt_client.command_log = self.command_log
+            comms.append(mqtt_client)
 
         notification_cameras = [
             c
@@ -389,7 +431,9 @@ class FrigateApp:
         if notification_cameras:
             comms.append(WebPushClient(self.config, self.stop_event))
 
-        comms.append(WebSocketClient(self.config))
+        websocket_client = WebSocketClient(self.config)
+        websocket_client.command_log = self.command_log
+        comms.append(websocket_client)
         comms.append(self.inter_process_communicator)
 
         self.dispatcher = Dispatcher(
@@ -580,7 +624,9 @@ class FrigateApp:
             (
                 "recording_process",
                 "recording",
-                lambda: RecordProcess(self.config, self.stop_event),
+                lambda: RecordProcess(
+                    self.config, self.stop_event, self.camera_metrics
+                ),
             ),
             (
                 "review_segment_process",
@@ -703,6 +749,7 @@ class FrigateApp:
         self.init_queues()
         self.init_database()
         self.init_action_log()
+        self._log_system_event("system.start")
         self.init_onvif()
         self.init_recording_manager()
         self.init_review_segment_manager()
@@ -711,6 +758,8 @@ class FrigateApp:
         self.bind_database()
         self.check_db_data_migrations()
         self.install_notice_registry()
+        if self.action_log:
+            self.action_log.begin_upkeep()
 
         # Clean up any stale replay camera artifacts (filesystem + DB)
         cleanup_replay_cameras()
@@ -718,6 +767,8 @@ class FrigateApp:
         # Reap any Export rows still marked in_progress from a previous
         # session (crash, kill, broken migration). Runs synchronously before
         # uvicorn binds so no API request can observe a stale row.
+        if self.action_log:
+            close_unfinished_exports(self.action_log)
         reap_stale_exports()
 
         self.init_inter_process_communicator()
@@ -774,6 +825,8 @@ class FrigateApp:
                     self.profile_manager,
                     config_holder=self.config_holder,
                     notice_registry=self.notice_registry,
+                    action_log=self.action_log,
+                    revoked_sessions_file=RevokedSessionsFile(),
                 ),
                 host="127.0.0.1",
                 port=5001,
@@ -786,6 +839,7 @@ class FrigateApp:
 
     def stop(self) -> None:
         logger.info("Stopping...")
+        self._log_system_event("system.stop")
 
         # used by the docker healthcheck
         Path("/dev/shm/.frigate-is-stopping").touch()
@@ -794,6 +848,7 @@ class FrigateApp:
         stop_all_motion_search_jobs()
 
         self.stop_event.set()
+        stop_started = time.monotonic()
 
         # set an end_time on entries without an end_time before exiting
         Event.update(
@@ -833,6 +888,10 @@ class FrigateApp:
         self.output_processor.terminate()
         self.output_processor.join()
 
+        # it stores the last segments first, and it has its own time limit
+        self.recording_process.join(
+            timeout=max(0, RECORDING_STOP_LIMIT - (time.monotonic() - stop_started))
+        )
         self.recording_process.terminate()
         self.recording_process.join()
 
@@ -851,6 +910,7 @@ class FrigateApp:
         self.camera_maintainer.join()
         self.db.stop()
 
+        self.command_log.close()
         if self.action_log:
             self.action_log.close()
 

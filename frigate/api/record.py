@@ -13,6 +13,7 @@ from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse
 from peewee import fn, operator
 
+from frigate.action_log.api import camera_details, set_finish_details
 from frigate.api.auth import (
     allow_any_authenticated,
     get_allowed_cameras_for_filter,
@@ -490,6 +491,7 @@ async def no_recordings(
     """,
 )
 def delete_recordings(
+    request: Request,
     start: float = PathParam(..., description="Start timestamp (unix)"),
     end: float = PathParam(..., description="End timestamp (unix)"),
     params: RecordingsDeleteQueryParams = Depends(),
@@ -582,6 +584,15 @@ def delete_recordings(
             Recordings.delete().where(
                 Recordings.id << recording_ids_list[i : i + max_deletes]
             ).execute()
+
+    set_finish_details(
+        request,
+        {
+            "deleted": deleted_count,
+            "failed": error_count,
+            "cameras": camera_details(camera_list),
+        },
+    )
 
     message = f"Successfully deleted {deleted_count} recording(s)."
 

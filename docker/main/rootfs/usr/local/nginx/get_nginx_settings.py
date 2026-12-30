@@ -5,40 +5,32 @@ import os
 import sys
 from typing import Any
 
-from ruamel.yaml import YAML
-
 sys.path.insert(0, "/opt/frigate")
 from frigate.util.config import (
-    find_config_file,
     ipv6_listen_address,
+    load_startup_config,
     parse_listen_address,
 )
 
 sys.path.remove("/opt/frigate")
 
-yaml = YAML()
 
-config_file = find_config_file()
+def section(parent: dict[str, Any], key: str) -> dict[str, Any]:
+    """A nested section, empty when it is not one."""
+    value = parent.get(key)
+    return value if isinstance(value, dict) else {}
 
-try:
-    with open(config_file) as f:
-        # from the file, not a string: a YAML error for a string quotes the
-        # faulty line, which can hold a password, into the container log
-        if config_file.endswith((".yaml", ".yml")):
-            config: dict[str, Any] = yaml.load(f)
-        elif config_file.endswith(".json"):
-            config: dict[str, Any] = json.load(f)
-except FileNotFoundError:
-    config: dict[str, Any] = {}
+
+config: dict[str, Any] = load_startup_config()
 
 tls_config: dict[str, Any] = config.get("tls", {})
 tls_config.setdefault("enabled", True)
 
 networking_config: dict[str, Any] = config.get("networking", {})
-ipv6_config: dict[str, Any] = networking_config.get("ipv6", {})
+ipv6_config: dict[str, Any] = section(networking_config, "ipv6")
 ipv6_config.setdefault("enabled", False)
 
-listen_config: dict[str, Any] = networking_config.get("listen", {})
+listen_config: dict[str, Any] = section(networking_config, "listen")
 
 # Frigate's own validation runs elsewhere, and a bad value here must not stop nginx
 # from serving the safe-mode UI. Valid values are kept so a fallback never widens
@@ -60,11 +52,18 @@ for key, default in (("internal", 5000), ("external", 8971)):
     )
 
 if listen_config["internal_port"] == listen_config["external_port"]:
+    # validation rejects this too, and its page must still be reachable; only the
+    # listener that asks for a login moves
+    port = 8971 if listen_config["internal_port"] != 8971 else 5000
     print(
-        "[ERROR] networking.listen.internal and external share a port",
+        "[WARN] networking.listen.internal and external share a port, "
+        f"using {port} for external",
         file=sys.stderr,
     )
-    sys.exit(1)
+    listen_config["external"] = listen_config["external_port"] = port
+    listen_config["external_ipv6"] = (
+        ipv6_listen_address(port, port) if ipv6_config["enabled"] else None
+    )
 
 base_path = os.environ.get("FRIGATE_BASE_PATH", "")
 

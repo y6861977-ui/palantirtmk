@@ -1297,30 +1297,40 @@ test.describe("System — Health notices sources @medium", () => {
     cameras: { front_door: { camera_fps: 0 } },
   };
 
-  test("status bar collapses several problems behind the most severe", async ({
-    frigateApp,
-  }) => {
-    test.skip(frigateApp.isMobile, "Status bar is desktop-only");
-    await frigateApp.installDefaults({ stats: TWO_PROBLEM_STATS });
-    await frigateApp.goto("/");
+  for (const [path, trigger] of [
+    ["/", "2 status messages"],
+    ["/system#general", "Front Door is offline +1"],
+  ]) {
+    test(`status bar preserves every problem from ${path}`, async ({
+      frigateApp,
+    }) => {
+      test.skip(frigateApp.isMobile, "Status bar is desktop-only");
+      await frigateApp.installDefaults({ stats: TWO_PROBLEM_STATS });
+      await frigateApp.goto(path);
 
-    const summary = frigateApp.page.getByRole("button", {
-      name: "Front Door is offline +1",
+      const summary = frigateApp.page.getByRole("button", {
+        name: trigger,
+      });
+      await expect(summary).toBeVisible({ timeout: 15_000 });
+      await expect(frigateApp.page.getByText("Cpu is slow")).toHaveCount(0);
+      if (path === "/") {
+        await expect(
+          frigateApp.page.getByText("Front Door is offline", { exact: true }),
+        ).toHaveCount(0);
+      }
+
+      await summary.click();
+      const list = frigateApp.page.getByTestId("status-message-list");
+      await expect(list.getByRole("link")).toHaveText([
+        "Front Door is offline",
+        "Cpu is slow (60 ms)",
+      ]);
+
+      await list.getByRole("link", { name: "Cpu is slow (60 ms)" }).click();
+      await expect(frigateApp.page).toHaveURL(/\/system#general/);
+      await expect(list).toHaveCount(0);
     });
-    await expect(summary).toBeVisible({ timeout: 15_000 });
-    await expect(frigateApp.page.getByText("Cpu is slow")).toHaveCount(0);
-
-    await summary.click();
-    const list = frigateApp.page.getByTestId("status-message-list");
-    await expect(list.getByRole("link")).toHaveText([
-      "Front Door is offline",
-      "Cpu is slow (60 ms)",
-    ]);
-
-    await list.getByRole("link", { name: "Cpu is slow (60 ms)" }).click();
-    await expect(frigateApp.page).toHaveURL(/\/system#general/);
-    await expect(list).toHaveCount(0);
-  });
+  }
 
   test("mobile status drawer stacks every problem", async ({ frigateApp }) => {
     test.skip(!frigateApp.isMobile, "Mobile-only");

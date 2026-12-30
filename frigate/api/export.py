@@ -21,6 +21,15 @@ from pathvalidate import sanitize_filename
 from peewee import DatabaseError, DoesNotExist, IntegrityError, fn
 from playhouse.shortcuts import model_to_dict
 
+from frigate.action_log.api import (
+    IDS_IN_DETAILS_LIMIT,
+    camera_details,
+    is_head_request,
+    mark_denied,
+    set_finish_details,
+)
+from frigate.action_log.exports import log_exports
+from frigate.action_log.guard import points_at_action_log
 from frigate.api.auth import (
     allow_any_authenticated,
     get_allowed_cameras_for_filter,
@@ -100,10 +109,11 @@ def _generate_export_id(camera_name: str) -> str:
 def _create_export_case_record(
     name: str,
     description: str | None,
+    case_id: str | None = None,
 ) -> ExportCase:
     now = datetime.datetime.fromtimestamp(time.time())
     return ExportCase.create(
-        id=_generate_id(),
+        id=case_id or _generate_id(),
         name=name,
         description=description,
         created_at=now,
@@ -592,12 +602,24 @@ def download_export_case(
             status_code=404,
         )
 
+    set_finish_details(
+        request,
+        {
+            "exports": [export.id for export in exports[:IDS_IN_DETAILS_LIMIT]],
+            "total": len(exports),
+            "cameras": camera_details(export.camera for export in exports),
+        },
+    )
+
     archive_base = sanitize_filename(case.name) if case.name else ""
     if not archive_base:
         archive_base = case_id
 
     return StreamingResponse(
-        _stream_case_archive(exports, request.app.frigate_config.ui.timezone),
+        # for HEAD only the headers go out, so do not read the files
+        iter(())
+        if is_head_request(request)
+        else _stream_case_archive(exports, request.app.frigate_config.ui.timezone),
         media_type="application/zip",
         headers={
             "Content-Disposition": _content_disposition(
@@ -805,14 +827,38 @@ def export_recordings_batch(
             status_code=503,
         )
 
-    export_case = None
-    export_case_id = body.export_case_id
-    if export_case_id is None and body.new_case_name:
-        export_case = _create_export_case_record(
-            body.new_case_name,
-            body.new_case_description,
+    creates_case = body.export_case_id is None and bool(body.new_case_name)
+    export_case_id = _generate_id() if creates_case else body.export_case_id
+    export_jobs = {
+        index: _build_export_job(
+            item.camera,
+            item.start_time,
+            item.end_time,
+            item.friendly_name,
+            sanitized_images[index],
+            PlaybackSourceEnum.recordings,
+            export_case_id,
+            chapters=request.app.frigate_config.cameras[
+                item.camera
+            ].record.export.chapters,
+            stream=body.stream,
         )
-        export_case_id = export_case.id
+        for index, item in enumerate(body.items)
+        if index not in item_errors
+    }
+
+    # before the case is created: a refused batch must not leave anything
+    log_exports(
+        request,
+        list(export_jobs.values()),
+        impossible=[body.items[index] for index in sorted(item_errors)],
+    )
+
+    export_case = None
+    if creates_case and body.new_case_name:
+        export_case = _create_export_case_record(
+            body.new_case_name, body.new_case_description, export_case_id
+        )
 
     export_ids: list[str] = []
     results: list[dict[str, str | None | bool | int]] = []
@@ -831,19 +877,7 @@ def export_recordings_batch(
             )
             continue
 
-        export_job = _build_export_job(
-            item.camera,
-            item.start_time,
-            item.end_time,
-            item.friendly_name,
-            sanitized_images[index],
-            PlaybackSourceEnum.recordings,
-            export_case_id,
-            chapters=request.app.frigate_config.cameras[
-                item.camera
-            ].record.export.chapters,
-            stream=body.stream,
-        )
+        export_job = export_jobs[index]
         try:
             start_export_job(request.app.frigate_config, export_job)
         except Exception:
@@ -971,6 +1005,7 @@ def export_recording(
         chapters=chapters,
         stream=body.stream,
     )
+    log_exports(request, [export_job])
     try:
         start_export_job(request.app.frigate_config, export_job)
     except ExportQueueFullError:
@@ -1106,8 +1141,8 @@ def export_recording_custom(
     if camera_validation_error is not None:
         return camera_validation_error
 
-    # Validate user-provided ffmpeg args to prevent injection and add to cases.
-    # Admin users are trusted and skip validation.
+    # Custom ffmpeg args are validated for everyone, the admin included: they
+    # could otherwise overwrite any file of the program, also the action log.
     is_admin = request.headers.get("remote-role", "") == "admin"
 
     playback_source = body.source
@@ -1148,23 +1183,24 @@ def export_recording_custom(
             status_code=400,
         )
 
-    if not is_admin:
-        for args_label, args_value in [
-            ("input", ffmpeg_input_args),
-            ("output", ffmpeg_output_args),
-        ]:
-            if args_value is not None:
-                valid, message = validate_ffmpeg_args(args_value)
-                if not valid:
-                    return JSONResponse(
-                        content=(
-                            {
-                                "success": False,
-                                "message": f"Invalid ffmpeg {args_label} arguments: {message}",
-                            }
-                        ),
-                        status_code=400,
-                    )
+    for args_label, args_value in [
+        ("input", ffmpeg_input_args),
+        ("output", ffmpeg_output_args),
+    ]:
+        if args_value is not None:
+            valid, message = validate_ffmpeg_args(args_value)
+            if not valid:
+                if points_at_action_log(args_value):
+                    mark_denied(request)
+                return JSONResponse(
+                    content=(
+                        {
+                            "success": False,
+                            "message": f"Invalid ffmpeg {args_label} arguments: {message}",
+                        }
+                    ),
+                    status_code=400,
+                )
 
     # Set default values if not provided (timelapse defaults)
     if ffmpeg_input_args is None:
@@ -1185,6 +1221,7 @@ def export_recording_custom(
         ffmpeg_output_args,
         cpu_fallback,
     )
+    log_exports(request, [export_job])
     try:
         start_export_job(request.app.frigate_config, export_job)
     except ExportQueueFullError:
@@ -1254,7 +1291,7 @@ def _get_files_in_use() -> set[str]:
     summary="Bulk delete exports",
     description="Deletes one or more exports by ID. All IDs must exist and none can be in-progress.",
 )
-def bulk_delete_exports(body: ExportBulkDeleteBody):
+def bulk_delete_exports(request: Request, body: ExportBulkDeleteBody):
     exports = list(Export.select().where(Export.id << body.ids))
 
     if len(exports) != len(body.ids):
@@ -1281,6 +1318,14 @@ def bulk_delete_exports(body: ExportBulkDeleteBody):
             Path(export.thumb_path).unlink(missing_ok=True)
 
     Export.delete().where(Export.id << body.ids).execute()
+
+    set_finish_details(
+        request,
+        {
+            "deleted": len(exports),
+            "cameras": camera_details(export.camera for export in exports),
+        },
+    )
 
     return JSONResponse(
         content={

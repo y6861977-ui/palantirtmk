@@ -454,6 +454,7 @@ class TestEmbeddingsObjectUpdateVerifiesFrame(unittest.TestCase):
             cameras={"cam": SimpleNamespace(frame_shape_yuv=(6, 4))},
             semantic_search=SimpleNamespace(enabled=False),
         )
+        maintainer.embeddings = None
         maintainer.event_subscriber = MagicMock()
         maintainer.event_subscriber.check_for_update.return_value = (
             EventTypeEnum.tracked_object,

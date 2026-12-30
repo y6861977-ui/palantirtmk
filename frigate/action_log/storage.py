@@ -172,6 +172,8 @@ _HASHED_COLUMNS = (
     "details",
 )
 
+_ENTRY_COLUMNS = tuple(name for name in _HASHED_COLUMNS if name != "seq")
+
 _INSERT_ENTRY = (
     "INSERT INTO action_log ("
     + ", ".join(_HASHED_COLUMNS)
@@ -322,11 +324,13 @@ class RecordedLoss:
     Attributes:
         seq: Sequence number of the entry that records the loss.
         ts_ms: When the loss was noticed.
-        reason: "tail_removed" (newest entries were gone), "damaged" (the
-            file was damaged and set aside), or "missing" (no log file, but
-            traces of an earlier one).
-        lost_from: First lost sequence number, for "tail_removed".
-        lost_to: Last lost sequence number, for "tail_removed".
+        reason: "tail_removed" (newest entries were gone), "rolled_back" (an
+            older copy of the file took its place), "replaced" (a file with
+            other entries took its place), "damaged" (the file was damaged
+            and set aside), or "missing" (no log file, but traces of an
+            earlier one).
+        lost_from: First lost sequence number, when it is known.
+        lost_to: Last lost sequence number, when it is known.
         kept_files: Names of the files that were kept, in the log folder.
     """
 
@@ -899,6 +903,11 @@ class ActionLog:
         """True while a file is open. Not a health signal, see the module."""
         return self._conn is not None
 
+    @property
+    def writable(self) -> bool:
+        """False when the last attempt to store an entry failed."""
+        return self.available and self.last_write_error is None
+
     @classmethod
     def open(cls, db_path: str | None = None) -> "ActionLog":
         """Open the log, creating it when no file exists.
@@ -1051,6 +1060,39 @@ class ActionLog:
         finally:
             self._lock.release()
 
+    def unfinished(self, action: str) -> list[NewActionLogEntry]:
+        """Return the `start` entries of an action that have no `finish`.
+
+        Empty when the log is unavailable. Raises ActionLogError on failure.
+        """
+        deadline = time.monotonic() + BUSY_TIMEOUT_SECONDS
+        self._acquire(deadline)
+        try:
+            if self._conn is None:
+                return []
+            try:
+                rows = self._conn.execute(
+                    f"SELECT {', '.join(_ENTRY_COLUMNS)} FROM action_log"
+                    " WHERE action = ? AND phase = 'start' AND request_id NOT IN"
+                    " (SELECT request_id FROM action_log WHERE action = ?"
+                    " AND phase = 'finish' AND request_id IS NOT NULL) ORDER BY seq",
+                    (action, action),
+                ).fetchall()
+            except sqlite3.Error as err:
+                raise ActionLogError(
+                    f"Unable to read the log: {err}", _cause_of(err, self._db_path)
+                ) from err
+        finally:
+            self._lock.release()
+
+        starts = []
+        for row in rows:
+            values = dict(zip(_ENTRY_COLUMNS, row, strict=True))
+            if values["details"] is not None:
+                values["details"] = json.loads(values["details"])
+            starts.append(NewActionLogEntry(**values))
+        return starts
+
     def append(self, entry: NewActionLogEntry) -> ActionLogEntry:
         """Durably append one entry and return it with seq and hashes.
 
@@ -1061,17 +1103,35 @@ class ActionLog:
         return self.append_batch([entry])[0]
 
     def append_batch(self, entries: list[NewActionLogEntry]) -> list[ActionLogEntry]:
-        """Atomically append several entries as one committed transaction.
+        """Atomically append several entries as one committed transaction."""
+        return self._store(entries)
+
+    def _lock_wait(self) -> float:
+        """How long a write waits for another program to release the file."""
+        return BUSY_TIMEOUT_SECONDS
+
+    def _store(
+        self,
+        entries: list[NewActionLogEntry],
+        known_head: tuple[int, str] | None = None,
+    ) -> list[ActionLogEntry]:
+        """Append entries, comparing the log with the last known head first.
 
         Either every entry is durably stored or none is. Returns the stored
         entries with their sequence numbers and hashes. They carry the cleaned
         values that were stored, so they are as safe to show as the log.
 
-        When the newest entries are gone, which the sequence counter still
-        remembers, the transaction starts with an entry that records the loss.
+        When the newest entries are gone, which the sequence counter or the
+        known head still remembers, the transaction starts with an entry that
+        records the loss, and its number continues after the lost ones.
+
+        Args:
+            entries: What to write.
+            known_head: Number and hash of an entry known to be in the log,
+                written by this process or taken from the checkpoint.
         """
         prepared = [self._validate(entry) for entry in entries]
-        deadline = time.monotonic() + BUSY_TIMEOUT_SECONDS
+        deadline = time.monotonic() + self._lock_wait()
         self._acquire(deadline)
         try:
             conn = self._conn
@@ -1092,18 +1152,15 @@ class ActionLog:
                     "SELECT seq, hash FROM action_log ORDER BY seq DESC LIMIT 1"
                 ).fetchone()
                 head_seq, prev_hash = row if row else (0, GENESIS_PREV_HASH)
-                allocated = _allocated_seq(conn)
-                seq = max(head_seq, allocated) + 1
+                loss = self._find_loss(conn, head_seq, known_head)
+                seq = head_seq + 1
 
-                if allocated > head_seq:
-                    marker = _integrity_columns(
-                        {
-                            "reason": "tail_removed",
-                            "lost_from": head_seq + 1,
-                            "lost_to": allocated,
-                        }
+                if loss is not None:
+                    # numbers of lost entries are never used again
+                    seq = max(head_seq, loss.get("lost_to", 0)) + 1
+                    prev_hash = _insert_entry(
+                        conn, _integrity_columns(loss), seq, prev_hash
                     )
-                    prev_hash = _insert_entry(conn, marker, seq, prev_hash)
                     seq += 1
 
                 for entry, columns in zip(entries, prepared):
@@ -1131,6 +1188,48 @@ class ActionLog:
 
         self._secure_files()
         return written
+
+    @staticmethod
+    def _find_loss(
+        conn: sqlite3.Connection, head_seq: int, known_head: tuple[int, str] | None
+    ) -> dict[str, Any] | None:
+        """Describe entries that were in the log and are not there any more."""
+        allocated = _allocated_seq(conn)
+        known_seq, known_hash = known_head or (0, "")
+
+        if max(allocated, known_seq) > head_seq:
+            loss: dict[str, Any] = {
+                "reason": "tail_removed",
+                "lost_from": head_seq + 1,
+                "lost_to": max(allocated, known_seq),
+            }
+            if known_seq > allocated:
+                # the counter does not know them either: another or an older file
+                loss["reason"] = "rolled_back" if head_seq else "missing"
+                first = conn.execute(
+                    "SELECT action, details FROM action_log WHERE seq = 1"
+                ).fetchone()
+                if head_seq == 1 and first and first[0] == INTEGRITY_ACTION:
+                    # a new log after a loss that is recorded already
+                    try:
+                        loss["reason"] = json.loads(first[1])["reason"]
+                    except (TypeError, ValueError, KeyError):
+                        pass
+                loss["known_seq"] = known_seq
+                loss["known_hash"] = known_hash
+            return loss
+
+        if known_seq:
+            stored = conn.execute(
+                "SELECT hash FROM action_log WHERE seq = ?", (known_seq,)
+            ).fetchone()
+            if stored is None or stored[0] != known_hash:
+                return {
+                    "reason": "replaced",
+                    "known_seq": known_seq,
+                    "known_hash": known_hash,
+                }
+        return None
 
     @staticmethod
     def _stored_entry(
@@ -1254,8 +1353,8 @@ class ActionLog:
         transaction, so an append during verification cannot look like tail
         loss. Never raises: a damaged or unreadable file is reported as
         status "error". Removing the newest entries is flagged through
-        sqlite_sequence; an editor can fix that counter too, so the
-        checkpoint marker planned in a later step remains necessary.
+        sqlite_sequence; an editor can fix that counter too, which only
+        the checkpoint outside the folder can show (see checkpoint.py).
 
         Losses the program recorded itself do not break the chain. They are
         listed in `recorded_losses`, whatever the status is.

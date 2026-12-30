@@ -13,8 +13,8 @@ from frigate.analytics.schema import (
     InstallSection,
     InstallType,
 )
-from frigate.const import CONFIG_DIR, DEFAULT_FFMPEG_VERSION, INCLUDED_FFMPEG_VERSIONS
-from frigate.util.config import is_valid_ffmpeg_path
+from frigate.const import CONFIG_DIR, DEFAULT_FFMPEG_VERSION
+from frigate.util.config import bundled_ffmpeg_version
 from frigate.version import VERSION
 
 KERNEL_PATTERN = re.compile(r"^(\d{1,3})\.(\d{1,3})")
@@ -63,11 +63,8 @@ def kernel(release: str) -> str:
 
 
 def ffmpeg_source(path: str) -> FfmpegSource:
-    """Classify the configured ffmpeg.path, applying resolve_ffmpeg_path's alias fallbacks."""
-    if path.startswith("/") and is_valid_ffmpeg_path(path):
-        return FfmpegSource.custom
-
-    if path != DEFAULT_FFMPEG_VERSION and path in INCLUDED_FFMPEG_VERSIONS:
+    """Classify the configured ffmpeg.path. Other builds are not used any more."""
+    if bundled_ffmpeg_version(path) not in (None, DEFAULT_FFMPEG_VERSION):
         return FfmpegSource.bundled
 
     return FfmpegSource.default

@@ -5,6 +5,7 @@ import json
 import logging
 import os
 from collections.abc import Mapping
+from contextlib import suppress
 from typing import Any, Self
 
 import numpy as np
@@ -19,6 +20,7 @@ from pydantic import (
 )
 from ruamel.yaml import YAML
 
+from frigate.action_log.config_changes import parse_settings
 from frigate.const import REGEX_JSON
 from frigate.detectors import ModelConfig
 from frigate.detectors.detector_config import DEFAULT_SCENE
@@ -30,13 +32,25 @@ from frigate.util.builtin import (
 )
 from frigate.util.config import (
     CURRENT_CONFIG_VERSION,
+    ConfigUnreadableError,
     StreamInfoRetriever,
     convert_area_to_pixels,
     find_config_file,
     get_relative_coordinates,
+    last_good_candidates,
+    load_config_mapping,
     migrate_frigate_config,
 )
-from frigate.util.env import EnvVars, candidate_env_vars, reload_sources
+from frigate.util.env import (
+    EnvVars,
+    candidate_env_vars,
+    reload_sources,
+)
+from frigate.util.forbidden_settings import (
+    find_forbidden_settings,
+    ignore_forbidden_settings,
+    setting_name,
+)
 from frigate.util.image import create_mask
 from frigate.util.live_streams import (
     default_transcode_source,
@@ -758,6 +772,7 @@ class FrigateConfig(FrigateBaseModel):
     )
 
     _plus_api: PlusApi
+    _ignored_settings: list[str] = PrivateAttr(default_factory=list)
     _model_devices: dict[str, list[DeviceSpec]]
     # scene -> model, including the scenes of duplicate models folded into another
     _scene_models: dict[str, ModelConfig]
@@ -1053,6 +1068,15 @@ class FrigateConfig(FrigateBaseModel):
             DEFAULT_SCENE,
         )
         return default
+
+    @model_validator(mode="before")
+    @classmethod
+    def refuse_forbidden_settings(cls, data: Any) -> Any:
+        """Refuse settings that would let a program change the action log."""
+        if isinstance(data, Mapping):
+            for path, reason in find_forbidden_settings(data).items():
+                raise ValueError(f"{setting_name(path)} {reason}")
+        return data
 
     @model_validator(mode="before")
     @classmethod
@@ -1596,7 +1620,43 @@ class FrigateConfig(FrigateBaseModel):
             return FrigateConfig.parse(f, **kwargs)
 
     @classmethod
-    def parse(cls, config, *, is_json=None, safe_load=False, **context):
+    def load_safe(cls, **context):
+        """Build the minimal config of the safe mode, whatever the file holds.
+
+        Sign-in and database settings are carried over, so that the page asks
+        for the same users. They come from the last good copy when the file
+        itself cannot be read, and from the defaults, which ask for a password,
+        when no copy works either. The file is neither migrated nor written.
+        """
+        config_file = find_config_file()
+        sources: list[dict[str, Any]] = []
+
+        for path in (config_file, *last_good_candidates(config_file)):
+            with suppress(OSError, ConfigUnreadableError):
+                sources.append(load_config_mapping(path))
+
+        # a cut file can have lost the section that names the database
+        database = next((s["database"] for s in sources if s.get("database")), {})
+
+        for source in sources:
+            safe_config = {
+                "safe_mode": True,
+                "cameras": {},
+                "mqtt": {"enabled": False},
+                "auth": source.get("auth") or {},
+                "proxy": source.get("proxy") or {},
+                "database": source.get("database") or database,
+            }
+
+            with suppress(Exception):
+                return cls.parse_object(safe_config, **context)
+
+        return cls.parse_object(
+            {"safe_mode": True, "cameras": {}, "mqtt": {"enabled": False}}, **context
+        )
+
+    @classmethod
+    def parse(cls, config, *, is_json=None, **context):
         # Pick up secrets.yaml edits without a restart.
         reload_sources()
 
@@ -1623,19 +1683,6 @@ class FrigateConfig(FrigateBaseModel):
         else:
             config = yaml.load(config)
 
-        # load minimal Frigate config after the full config did not validate
-        if safe_load:
-            safe_config = {"safe_mode": True, "cameras": {}, "mqtt": {"enabled": False}}
-
-            # copy over auth and proxy config in case auth needs to be enforced
-            safe_config["auth"] = config.get("auth", {})
-            safe_config["proxy"] = config.get("proxy", {})
-
-            # copy over database config for auth and so a new db is not created
-            safe_config["database"] = config.get("database", {})
-
-            return cls.parse_object(safe_config, **context)
-
         # Validate and return the config dict.
         return cls.parse_object(config, **context)
 
@@ -1645,9 +1692,26 @@ class FrigateConfig(FrigateBaseModel):
 
     @classmethod
     def parse_object(
-        cls, obj: Any, *, plus_api: PlusApi | None = None, install: bool = False
+        cls,
+        obj: Any,
+        *,
+        plus_api: PlusApi | None = None,
+        install: bool = False,
+        saved: Any = None,
     ):
+        """Validate a raw config.
+
+        Args:
+            obj: The raw config.
+            install: Set by the start of the program, which ignores every
+                forbidden setting instead of refusing the config.
+            saved: The raw config or its text as it was in the file before. Its
+                forbidden settings stay ignored, new ones are refused.
+        """
         context = {"plus_api": plus_api, "install": install}
+        if isinstance(saved, str):
+            saved = parse_settings(saved)
+        obj, ignored = ignore_forbidden_settings(obj, saved, everything=install)
 
         # every config that starts or is swapped in passes here
         obj, disabled = without_restricted_features(obj)
@@ -1659,6 +1723,11 @@ class FrigateConfig(FrigateBaseModel):
             env_vars = obj.get("environment_vars") if isinstance(obj, Mapping) else None
             with candidate_env_vars(env_vars):
                 config = cls.model_validate(obj, context=context)
-
+        config._ignored_settings = ignored
         config._restricted_models_disabled = disabled
         return config
+
+    @property
+    def ignored_settings(self) -> list[str]:
+        """Names of the settings in the file that the program does not follow."""
+        return self._ignored_settings

@@ -1,0 +1,6 @@
+#!/bin/bash
+# Real findmnt; the container's own root file system is shown as the "system
+# partition" that the test names.
+out=$(/usr/bin/findmnt "$@"); rc=$?
+[ -z "$out" ] || sed "s#^overlay\$#$(cat /etc/ptmk-lab/root)#" <<<"$out"
+exit $rc

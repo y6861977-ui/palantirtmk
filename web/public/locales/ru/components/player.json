@@ -9,7 +9,7 @@
   "noPreviewFoundFor": "Не найдено предпросмотра для {{cameraName}}",
   "livePlayerRequiredIOSVersion": "iOS 17.1 или выше требуется для этого типа стрима.",
   "streamOffline": {
-    "title": "Поток оффлайн",
+    "title": "Нет связи",
     "desc": "С потока <code>detect</code> камеры {{cameraName}} не получено кадров, проверьте логи ошибок"
   },
   "stats": {
@@ -57,5 +57,6 @@
     "audioRate": "Звук {{rate}} кГц",
     "audioCodecRate": "{{codec}} {{rate}} кГц",
     "noRecordings": "Нет записей в этом временном диапазоне"
-  }
+  },
+  "openCamera": "Открыть камеру {{cameraName}}"
 }

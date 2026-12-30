@@ -2,6 +2,7 @@ from enum import Enum
 
 
 class Tags(Enum):
+    action_log = "Action Log"
     analytics = "Analytics"
     app = "App"
     auth = "Auth"

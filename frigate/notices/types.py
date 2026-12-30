@@ -30,6 +30,9 @@ class NoticeKind:
         link: app route or absolute URL for the row, filled in from params
         counts_repeats: whether raising an existing notice counts another
             occurrence, which also shows an acknowledged notice again
+        lasting: whether the notice stands for a condition that its producer
+            resolves when it ends, so an acknowledged one returns with the next
+            such condition although repeats do not count
         batch_repeats: whether repeats wait in memory for the next flush
         keep_latest: rows of this kind to keep; a new row drops the oldest
         reportable: whether a future analytics reporter may send this kind's counts
@@ -40,9 +43,15 @@ class NoticeKind:
     category: str
     link: str | None = None
     counts_repeats: bool = True
+    lasting: bool = False
     batch_repeats: bool = False
     keep_latest: int | None = None
     reportable: bool = True
+
+    @property
+    def acknowledgeable(self) -> bool:
+        """Whether a hidden notice can come back when it happens again."""
+        return self.counts_repeats or self.lasting
 
     def link_for(self, params: dict[str, Any]) -> str | None:
         """The link with params filled in, or None if a param is missing."""
@@ -59,6 +68,7 @@ _KINDS = (
     NoticeKind(
         "detector_stuck", NoticeSeverity.warning, "detector", link="/system#general"
     ),
+    # not raised any more, models_missing says it for the whole function
     NoticeKind("model_download_failed", NoticeSeverity.error, "model"),
     NoticeKind(
         "skipped_detections",
@@ -80,14 +90,49 @@ _KINDS = (
         link="/settings?page=cameraFfmpeg&camera={camera}",
     ),
     NoticeKind("shm_too_low", NoticeSeverity.warning, "system", link="/system#storage"),
-    # model files for smart search, faces or plates are absent and cannot be
-    # fetched; the smart features stay off until the files arrive
+    # the config did not load and Frigate runs in safe mode, without cameras
+    NoticeKind("config_broken", NoticeSeverity.error, "system", counts_repeats=False),
+    # a function is off because its model files are absent and cannot be
+    # fetched, or because they do not load; the scope is the function
+    NoticeKind("models_missing", NoticeSeverity.error, "system", counts_repeats=False),
+    NoticeKind("models_damaged", NoticeSeverity.error, "system", counts_repeats=False),
+    # the storage kinds are checked every few minutes, so a repeat is the same
+    # lasting condition and must not count or show a hidden notice again
+    # less than an hour of recording space left, and the cleanup can't free more
     NoticeKind(
-        "models_missing",
+        "storage_space_low",
         NoticeSeverity.error,
         "system",
-        link="/settings?page=systemModels",
+        link="/system#storage",
         counts_repeats=False,
+        lasting=True,
+    ),
+    # the disk is too small for the configured retention
+    NoticeKind(
+        "storage_retention_short",
+        NoticeSeverity.warning,
+        "system",
+        link="/system#storage",
+        counts_repeats=False,
+        lasting=True,
+    ),
+    # other files keep filling the recordings disk
+    NoticeKind(
+        "storage_filled_by_others",
+        NoticeSeverity.error,
+        "system",
+        link="/system#storage",
+        counts_repeats=False,
+        lasting=True,
+    ),
+    # recordings of one camera are not reaching the archive disk
+    NoticeKind(
+        "recording_failed",
+        NoticeSeverity.error,
+        "camera",
+        link="/system#cameras",
+        counts_repeats=False,
+        lasting=True,
     ),
     # features switched off at startup because their models have a
     # non-commercial or unclear licence and are not expressly allowed
@@ -133,6 +178,42 @@ _KINDS = (
         link="/logs",
         batch_repeats=True,
         keep_latest=100,
+    ),
+    # the action log; what went wrong is on its own screen and in its entries
+    NoticeKind(
+        "action_log_not_writing",
+        NoticeSeverity.error,
+        "system",
+        counts_repeats=False,
+        lasting=True,
+        reportable=False,
+    ),
+    NoticeKind(
+        "action_log_low_space",
+        NoticeSeverity.warning,
+        "system",
+        link="/system#storage",
+        counts_repeats=False,
+        lasting=True,
+        reportable=False,
+    ),
+    NoticeKind("action_log_changed", NoticeSeverity.error, "system", reportable=False),
+    NoticeKind(
+        "action_log_entries_lost", NoticeSeverity.warning, "system", reportable=False
+    ),
+    NoticeKind(
+        "action_log_checkpoint_missing",
+        NoticeSeverity.warning,
+        "system",
+        reportable=False,
+    ),
+    # settings in the file that the program does not follow
+    NoticeKind(
+        "settings_ignored",
+        NoticeSeverity.error,
+        "system",
+        counts_repeats=False,
+        reportable=False,
     ),
     # one row per release, so muting it lasts until the next release
     NoticeKind(

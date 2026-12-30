@@ -938,8 +938,14 @@ class TestDamagedFile(LogFolderTestCase):
 
         app = app_module.FrigateApp.__new__(app_module.FrigateApp)
         app.action_log = None
-        with mock.patch.object(
-            app_module, "default_action_log_db_path", return_value=self.db_path
+        with (
+            mock.patch(
+                "frigate.action_log.storage.default_db_path", return_value=self.db_path
+            ),
+            mock.patch(
+                "frigate.action_log.checkpoint.default_checkpoint_path",
+                return_value=os.path.join(os.path.dirname(self.db_path), "..", "head"),
+            ),
         ):
             app.init_action_log()
         self.addCleanup(app.action_log.close)

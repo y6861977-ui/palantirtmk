@@ -65,7 +65,7 @@ function walk(dir) {
 }
 
 function lintFile(file) {
-  if (file.includes("/specs/settings/")) return [];
+  if (file.replaceAll("\\", "/").includes("/specs/settings/")) return [];
 
   const errors = [];
   const text = readFileSync(file, "utf8");

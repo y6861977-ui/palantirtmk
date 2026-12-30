@@ -283,7 +283,17 @@
     "profiles": "Профили",
     "chat": "Чат",
     "actions": "Действия",
-    "features": "Функции"
+    "features": "Функции",
+    "nav": {
+      "label": "Главное меню",
+      "cameras": "Камеры",
+      "archive": "Архив",
+      "search": "Поиск",
+      "downloads": "Скачанное",
+      "more": "Ещё",
+      "moreTooltip": "Язык, вид, система",
+      "problems": "Проблемы"
+    }
   },
   "pagination": {
     "label": "пагинация",
@@ -385,5 +395,8 @@
     "action": {
       "toggleTheme": "Переключить светлый и тёмный режимы"
     }
+  },
+  "product": {
+    "name": "Видеонаблюдение"
   }
 }

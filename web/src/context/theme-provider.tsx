@@ -55,7 +55,10 @@ const ThemeProviderContext = createContext<ThemeProviderState>(initialState);
 function updateThemeMetaTags(theme: ActiveTheme): void {
   const isDark = theme === "dark";
   const metaDefinitions = [
-    { name: "theme-color", content: isDark ? "#000000" : "#ffffff" },
+    {
+      name: "theme-color",
+      content: getComputedStyle(document.body).backgroundColor,
+    },
     {
       name: "apple-mobile-web-app-status-bar-style",
       content: isDark ? "black" : "default",
@@ -80,7 +83,7 @@ function updateThemeMetaTags(theme: ActiveTheme): void {
 
 export function ThemeProvider({
   children,
-  defaultTheme = "system",
+  defaultTheme = "light",
   defaultColorScheme = "theme-default",
   storageKey = "frigate-ui-theme",
   ...props
@@ -134,14 +137,10 @@ export function ThemeProvider({
 
     root.classList.add(theme, colorScheme);
 
-    updateThemeMetaTags(systemTheme ?? (theme === "system" ? "light" : theme));
-
     if (systemTheme) {
       root.classList.add(systemTheme);
-      return;
     }
-
-    root.classList.add(theme);
+    updateThemeMetaTags(systemTheme ?? (theme === "system" ? "light" : theme));
   }, [theme, colorScheme, systemTheme]);
 
   const value = {

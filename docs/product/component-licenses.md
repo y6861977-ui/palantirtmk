@@ -50,7 +50,7 @@
 | Coral (libedgetpu), LiteRT/TensorFlow | Apache-2.0 | да | Текст лицензии |
 | libusb 1.0.26 | [LGPL-2.1](https://github.com/libusb/libusb/blob/v1.0.26/COPYING) | да, с условиями | Текст лицензии и исходный код |
 | OpenCV (`opencv-python-headless`, `opencv-contrib-python`) | Apache-2.0, но в пакетах лежат [FFmpeg под LGPL-2.1 и Qt 5 под LGPL-3.0](https://github.com/opencv/opencv-python#licensing) | да, с условиями | Тексты лицензий и исходный код этих двух библиотек |
-| PyAV (приходит с faster-whisper) | BSD, но внутри [FFmpeg с x264 и x265](https://github.com/PyAV-Org/pyav-ffmpeg), то есть GPL | да, с условиями | То же, что для FFmpeg. Состав смотрели у текущей сборки, а не у версии из образа |
+| PyAV (приходит с faster-whisper) | BSD, но внутри [FFmpeg с x264 и x265](https://github.com/PyAV-Org/pyav-ffmpeg), то есть GPL | лучше убрать | Когда расшифровка речи включена, этот код работает **внутри нашей программы**, а не отдельно, как программа FFmpeg. По умолчанию расшифровка выключена, и PyAV не загружается. PR 59 убирает пакет совсем: звук готовит отдельная программа FFmpeg. Пока PR 59 не принят, расшифровку речи не продавать без ответа юриста |
 | Shapely, soxr | BSD с [GEOS под LGPL-2.1](https://github.com/shapely/shapely#copyright--license); [LGPL-2.1](https://pypi.org/project/soxr/) | да, с условиями | Тексты лицензий и исходный код |
 | certifi, py-vapid, pywebpush | MPL-2.0 | да | Текст лицензии и ссылка на исходный код |
 | Остальные пакеты Python из `requirements-wheels.txt` | MIT, BSD, Apache-2.0, ISC, PSF по полям PyPI | да | Общий файл с текстами лицензий |

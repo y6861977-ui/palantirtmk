@@ -2,9 +2,11 @@
 
 import asyncio
 import datetime
+import errno
 import logging
 import os
 import random
+import shutil
 import string
 import threading
 import time
@@ -41,8 +43,10 @@ from frigate.const import (
     SUB_CACHE_TAG,
 )
 from frigate.models import Recordings, ReviewSegment
-from frigate.notices import raise_notice
+from frigate.notices import raise_notice, resolve_notice
+from frigate.record.disk import RecordingDisk
 from frigate.review.types import SeverityEnum
+from frigate.types import RecordingErrorReason
 from frigate.util.media import REMUX_FFMPEG_PATH, get_playback_index
 from frigate.util.ownership import chown_to_runtime
 from frigate.util.services import get_video_properties
@@ -166,12 +170,51 @@ class SegmentInfo:
         return not keep
 
 
+# seconds after the stop: how long to wait for the last segments of the cameras,
+# when to give up storing them, and when the main process ends this one
+CAMERA_STOP_WAIT = 3
+FINAL_SWEEP_LIMIT = 5
+RECORDING_STOP_LIMIT = 6
+
+MIN_SYSTEM_DISK_RESERVE = 5 * 2**30  # bytes
+
+# a failure without a known cause is reported after this many seconds in which
+# no segment of the camera was stored, because one broken segment proves nothing
+UNKNOWN_ERROR_DELAY = 30
+
+# errors of a disk that was unplugged, is failing or lost its network share
+DISK_ERRNOS = {
+    getattr(errno, name): text
+    for name, text in (
+        ("EIO", "Input/output error"),
+        ("ENODEV", "No such device"),
+        ("ENXIO", "No such device or address"),
+        ("ENOTCONN", "Transport endpoint is not connected"),
+        ("ESTALE", "Stale file handle"),
+    )
+    if hasattr(errno, name)
+}
+
+
+def system_disk_reserve(total_bytes: int) -> int:
+    """Bytes to keep free on the system disk: 5 GB or 5%, whichever is larger."""
+    return max(MIN_SYSTEM_DISK_RESERVE, total_bytes // 20)
+
+
 class RecordingMaintainer(threading.Thread):
     # move_files replaces this per cycle: an asyncio primitive binds to the
     # first event loop that contends it, and every cycle runs in a new loop
     probe_semaphore = asyncio.Semaphore(MAX_CONCURRENT_SEGMENT_PROBES)
 
-    def __init__(self, config: FrigateConfig, stop_event: MpEvent):
+    # the sweep that runs is the last one before the exit
+    final_sweep = False
+
+    def __init__(
+        self,
+        config: FrigateConfig,
+        stop_event: MpEvent,
+        camera_metrics: Any | None = None,
+    ):
         super().__init__(name="recording_maintainer")
         self.config = config
 
@@ -180,12 +223,25 @@ class RecordingMaintainer(threading.Thread):
         self.config_subscriber = CameraConfigUpdateSubscriber(
             self.config,
             self.config.cameras,
-            [CameraConfigUpdateEnum.add, CameraConfigUpdateEnum.record],
+            [
+                CameraConfigUpdateEnum.add,
+                CameraConfigUpdateEnum.enabled,
+                CameraConfigUpdateEnum.record,
+                CameraConfigUpdateEnum.remove,
+            ],
         )
         self.detection_subscriber = DetectionSubscriber(DetectionTypeEnum.all.value)
         self.recordings_publisher = RecordingsDataPublisher()
 
         self.stop_event = stop_event
+        self.camera_metrics = camera_metrics or {}
+        self.recording_disk = RecordingDisk()
+        # camera -> why its recordings are not reaching the archive disk. A
+        # camera is absent until its first segment, when its notice may still
+        # be one of the previous run
+        self.recording_errors: dict[str, RecordingErrorReason] = {}
+        # camera -> monotonic time of its first failure since a stored segment
+        self.failing_since: dict[str, float] = {}
         self.object_recordings_info: dict[str, list] = defaultdict(list)
         self.audio_recordings_info: dict[str, list] = defaultdict(list)
         # cache_path -> (end_time, duration, has_audio, audio_rate,
@@ -210,6 +266,98 @@ class RecordingMaintainer(threading.Thread):
         # length of each (camera, stream_type)'s current run of segments
         # with almost no audio
         self.audio_dropout_seconds: dict[tuple[str, str], float] = {}
+
+    def _system_disk_below_reserve(self) -> bool:
+        """Whether the disk recordings would land on has less than the reserve.
+
+        When the answer cannot be measured, writing video there is paused: the
+        system disk holds the database and the settings, which must keep
+        working even while the archive disk is missing.
+        """
+        try:
+            usage = shutil.disk_usage(RECORD_DIR)
+        except OSError:
+            return True
+        return usage.free < system_disk_reserve(usage.total)
+
+    def _classify_recording_error(
+        self, exc: BaseException | None, stderr: bytes | None
+    ) -> RecordingErrorReason:
+        """Map a failed segment move to the reason a user can act on."""
+        if self.recording_disk.is_missing():
+            return RecordingErrorReason.disk_missing
+
+        code = exc.errno if isinstance(exc, OSError) else None
+        text = (stderr or b"").decode(errors="replace")
+
+        if code == errno.ENOSPC or "No space left on device" in text:
+            return RecordingErrorReason.disk_full
+        if code == errno.EROFS or "Read-only file system" in text:
+            return RecordingErrorReason.disk_read_only
+        if code in DISK_ERRNOS or any(t in text for t in DISK_ERRNOS.values()):
+            return RecordingErrorReason.disk_error
+
+        # a missing file says nothing about the disk: it can be the cached
+        # segment that is gone
+        return RecordingErrorReason.other
+
+    def _set_recording_error(self, camera: str, reason: RecordingErrorReason) -> None:
+        """Mark a camera's recordings as failing and raise its notice once."""
+        failing_since = self.failing_since.setdefault(camera, time.monotonic())
+
+        if (
+            reason == RecordingErrorReason.other
+            and time.monotonic() - failing_since < UNKNOWN_ERROR_DELAY
+        ):
+            return
+
+        if self.recording_errors.get(camera) == reason:
+            return
+
+        self.recording_errors[camera] = reason
+        metrics = self.camera_metrics.get(camera)
+
+        if metrics is not None:
+            if metrics.record_error.value == int(RecordingErrorReason.none):
+                metrics.record_error_since.value = time.time()
+
+            metrics.record_error.value = int(reason)
+
+        raise_notice("recording_failed", scope=camera, params={"reason": reason.name})
+
+    def _clear_recording_error(self, camera: str) -> None:
+        """Mark a camera's recordings as healthy and drop its notice.
+
+        The first call for a camera also drops a notice of the previous run.
+        """
+        self.failing_since.pop(camera, None)
+
+        if self.recording_errors.get(camera) == RecordingErrorReason.none:
+            return
+
+        self.recording_errors[camera] = RecordingErrorReason.none
+        metrics = self.camera_metrics.get(camera)
+
+        if metrics is not None:
+            metrics.record_error.value = int(RecordingErrorReason.none)
+            metrics.record_error_since.value = 0
+
+        resolve_notice("recording_failed", camera)
+
+    def _clear_errors_of_idle_cameras(self) -> None:
+        """Drop the errors of cameras that are not supposed to record.
+
+        They store no segment that would clear the error.
+        """
+        for name, camera in self.config.cameras.items():
+            if not camera.enabled or not camera.record.enabled:
+                self._clear_recording_error(name)
+
+        # their notices are dropped when the camera is deleted
+        for name in list(self.recording_errors):
+            if name not in self.config.cameras:
+                del self.recording_errors[name]
+                self.failing_since.pop(name, None)
 
     def _get_last_segment_end(self, camera: str, stream_type: str) -> float | None:
         """Return the last known capture end time for a camera stream.
@@ -321,7 +469,32 @@ class RecordingMaintainer(threading.Thread):
 
         return filename_start
 
-    async def move_files(self) -> None:
+    def _files_in_use(self) -> set[str]:
+        """Names of the cache files that ffmpeg is still writing."""
+        in_use: set[str] = set()
+
+        for process in psutil.process_iter():
+            try:
+                if process.name() != "ffmpeg":
+                    continue
+
+                for file in process.open_files():
+                    if file.path.startswith(CACHE_DIR):
+                        in_use.add(file.path.split("/")[-1])
+            except psutil.Error:
+                continue
+
+        return in_use
+
+    async def move_files(self, time_limit: float | None = None) -> None:
+        """Store the finished segments of the cache.
+
+        Args:
+            time_limit: Seconds for the last sweep before the exit. It also
+                stores segments whose detection data is not complete, because
+                nothing more will arrive. None for a normal sweep
+        """
+        self.final_sweep = time_limit is not None
         self.probe_semaphore = asyncio.Semaphore(MAX_CONCURRENT_SEGMENT_PROBES)
 
         cache_files = [
@@ -382,18 +555,7 @@ class RecordingMaintainer(threading.Thread):
                         RecordingsDataTypeEnum.latest.value,
                     )
 
-        files_in_use = []
-        for process in psutil.process_iter():
-            try:
-                if process.name() != "ffmpeg":
-                    continue
-                file_list = process.open_files()
-                if file_list:
-                    for nt in file_list:
-                        if nt.path.startswith(CACHE_DIR):
-                            files_in_use.append(nt.path.split("/")[-1])
-            except psutil.Error:
-                continue
+        files_in_use = self._files_in_use()
 
         # group recordings by camera and stream type (skip in-use for validation/moving)
         grouped_recordings: defaultdict[tuple[str, str], list[dict[str, Any]]] = (
@@ -571,13 +733,27 @@ class RecordingMaintainer(threading.Thread):
 
         # one segment must not abort the cycle: an exception propagating out
         # of gather would abandon the other segments' in-flight probes
+        running = [asyncio.ensure_future(task) for task in tasks]
+
+        if time_limit is not None and running:
+            _, late = await asyncio.wait(running, timeout=time_limit)
+
+            for task in late:
+                task.cancel()
+
+            if late:
+                logger.warning("No time left to store %d recording segments", len(late))
+
         results: list[dict[str, Any] | None | BaseException] = await asyncio.gather(
-            *tasks, return_exceptions=True
+            *running, return_exceptions=True
         )
 
         recordings_to_insert: list[dict[str, Any]] = []
 
         for result in results:
+            if isinstance(result, asyncio.CancelledError):
+                continue
+
             if isinstance(result, BaseException):
                 logger.error(
                     "Failed to validate and move a recording segment", exc_info=result
@@ -755,7 +931,8 @@ class RecordingMaintainer(threading.Thread):
         # ensure delayed segment info does not lead to lost segments, every
         # retention decision below depends on complete stats for the segment
         if (
-            datetime.datetime.fromtimestamp(
+            not self.final_sweep
+            and datetime.datetime.fromtimestamp(
                 most_recently_processed_frame_time
             ).astimezone(datetime.UTC)
             < end_time
@@ -1013,6 +1190,23 @@ class RecordingMaintainer(threading.Thread):
     ) -> dict[str, Any] | None:
         path_time = segment_path_time(cache_path) or start_time
 
+        # the archive disk is gone and the reserve on the disk recordings now
+        # land on is reached: drop the segment instead of risking the system
+        # disk, which holds the database and the settings
+        if self.recording_disk.is_missing() and self._system_disk_below_reserve():
+            if (
+                self.recording_errors.get(camera)
+                != RecordingErrorReason.system_disk_reserve
+            ):
+                logger.error(
+                    f"Not storing recordings of {camera}: the disk for recordings "
+                    "is missing and the system disk has too little space left"
+                )
+
+            self._set_recording_error(camera, RecordingErrorReason.system_disk_reserve)
+            self.drop_segment(cache_path)
+            return None
+
         # directory will be in utc due to path_time being in utc
         # sub segments get a tagged directory to avoid filename collisions
         directory = os.path.join(
@@ -1021,12 +1215,20 @@ class RecordingMaintainer(threading.Thread):
             camera if stream_type == STREAM_TYPE_MAIN else f"{camera}{SUB_CACHE_TAG}",
         )
 
-        os.makedirs(directory, exist_ok=True)
-        # own every level makedirs creates so the host user can prune recordings
-        level = directory
-        while level != RECORD_DIR:
-            chown_to_runtime(level)
-            level = os.path.dirname(level)
+        try:
+            os.makedirs(directory, exist_ok=True)
+            # own every level makedirs creates so the host user can prune recordings
+            level = directory
+            while level != RECORD_DIR:
+                chown_to_runtime(level)
+                level = os.path.dirname(level)
+        except OSError as e:
+            # a full or read-only disk often fails first on the folder of a
+            # new hour. The segment stays in the cache and is tried again, so
+            # nothing is lost if the cleanup makes room in time
+            logger.error(f"Unable to create recording directory {directory}: {e}")
+            self._set_recording_error(camera, self._classify_recording_error(e, None))
+            return None
 
         # file will be in utc due to path_time being in utc
         file_name = f"{path_time.strftime('%M.%S.mp4')}"
@@ -1055,12 +1257,22 @@ class RecordingMaintainer(threading.Thread):
                     stderr=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.DEVNULL,
                 )
-                await p.wait()
+                try:
+                    await p.wait()
+                except asyncio.CancelledError:
+                    # out of time: a part of a file is worse than none
+                    p.kill()
+                    Path(file_path).unlink(missing_ok=True)
+                    raise
 
                 if p.returncode != 0:
                     logger.error(f"Unable to convert {cache_path} to {file_path}")
-                    if p.stderr:
-                        logger.error((await p.stderr.read()).decode("ascii"))
+                    stderr = await p.stderr.read() if p.stderr else b""
+                    if stderr:
+                        logger.error(stderr.decode("ascii", errors="replace"))
+                    self._set_recording_error(
+                        camera, self._classify_recording_error(None, stderr)
+                    )
                     Path(file_path).unlink(missing_ok=True)
                     return None
                 else:
@@ -1069,6 +1281,12 @@ class RecordingMaintainer(threading.Thread):
                     )
 
                 chown_to_runtime(file_path)
+                if self.recording_disk.is_missing():
+                    # the move succeeded but not onto the archive disk, so
+                    # recordings are landing on the system disk
+                    self._set_recording_error(camera, RecordingErrorReason.disk_missing)
+                else:
+                    self._clear_recording_error(camera)
 
                 try:
                     # get the segment size of the cache file
@@ -1107,93 +1325,128 @@ class RecordingMaintainer(threading.Thread):
                     Recordings.keyframes.name: keyframes,
                     Recordings.audio_duration.name: audio_duration,
                 }
-        except Exception:
+        except Exception as e:
             logger.exception(f"Unable to store recording segment {cache_path}")
+            self._set_recording_error(camera, self._classify_recording_error(e, None))
+
+        else:
+            # the segment is already stored, so recording is healthy unless
+            # it is landing on the wrong disk
+            if self.recording_disk.is_missing():
+                self._set_recording_error(camera, RecordingErrorReason.disk_missing)
+            else:
+                self._clear_recording_error(camera)
 
         self.drop_segment(cache_path)
         return None
+
+    def _read_detections(self, run_start: float) -> None:
+        """Take over the detection data that has arrived since the last cycle."""
+        stale_frame_count = 0
+        stale_frame_count_threshold = 10
+        # empty the object recordings info queue
+        while True:
+            result = self.detection_subscriber.check_for_update(
+                timeout=FAST_QUEUE_TIMEOUT
+            )
+
+            if not result:
+                break
+
+            topic, data = result
+
+            if not topic or not data:
+                break
+
+            if topic == DetectionTypeEnum.video.value:
+                (
+                    camera,
+                    _,
+                    frame_time,
+                    current_tracked_objects,
+                    motion_boxes,
+                    regions,
+                ) = data
+
+                camera_config = self.config.cameras.get(camera)
+
+                if camera_config is not None and camera_config.record.enabled:
+                    self.object_recordings_info[camera].append(
+                        (
+                            frame_time,
+                            current_tracked_objects,
+                            motion_boxes,
+                            regions,
+                        )
+                    )
+            elif topic == DetectionTypeEnum.audio.value:
+                (
+                    camera,
+                    frame_time,
+                    dBFS,
+                    audio_detections,
+                ) = data
+
+                camera_config = self.config.cameras.get(camera)
+
+                if camera_config is not None and camera_config.record.enabled:
+                    self.audio_recordings_info[camera].append(
+                        (
+                            frame_time,
+                            dBFS,
+                            audio_detections,
+                        )
+                    )
+            elif (
+                topic == DetectionTypeEnum.api.value
+                or topic == DetectionTypeEnum.lpr.value
+                or topic == DetectionTypeEnum.classification_state.value
+            ):
+                continue
+
+            if frame_time < run_start - stale_frame_count_threshold:
+                stale_frame_count += 1
+
+        if stale_frame_count > 0:
+            logger.debug(f"Found {stale_frame_count} old frames.")
+
+    def _store_last_segments(self) -> None:
+        """Store what is in the cache at the stop, it is gone with the container.
+
+        The cameras stop at the same moment, and ffmpeg then finishes the
+        segment it was writing. So this waits for them, but not for long:
+        Docker ends the container 10 seconds after the stop.
+        """
+        started = time.monotonic()
+
+        while time.monotonic() - started < CAMERA_STOP_WAIT and self._files_in_use():
+            time.sleep(0.1)
+
+        try:
+            self._read_detections(datetime.datetime.now().timestamp())
+            time_left = FINAL_SWEEP_LIMIT - (time.monotonic() - started)
+            asyncio.run(self.move_files(time_limit=max(1, time_left)))
+            logger.info(
+                "The last sweep of the recording cache took %.1f seconds",
+                time.monotonic() - started,
+            )
+        except Exception:
+            logger.exception("Unable to store the last recording segments")
 
     def run(self) -> None:
         # Check for new files every 5 seconds
         wait_time = 0.0
         while not self.stop_event.is_set():
-            time.sleep(wait_time)
-
-            if self.stop_event.is_set():
+            if self.stop_event.wait(wait_time):
                 break
 
             run_start = datetime.datetime.now().timestamp()
 
             # check if there is an updated config
             self.config_subscriber.check_for_updates()
+            self._clear_errors_of_idle_cameras()
 
-            stale_frame_count = 0
-            stale_frame_count_threshold = 10
-            # empty the object recordings info queue
-            while True:
-                result = self.detection_subscriber.check_for_update(
-                    timeout=FAST_QUEUE_TIMEOUT
-                )
-
-                if not result:
-                    break
-
-                topic, data = result
-
-                if not topic or not data:
-                    break
-
-                if topic == DetectionTypeEnum.video.value:
-                    (
-                        camera,
-                        _,
-                        frame_time,
-                        current_tracked_objects,
-                        motion_boxes,
-                        regions,
-                    ) = data
-
-                    camera_config = self.config.cameras.get(camera)
-
-                    if camera_config is not None and camera_config.record.enabled:
-                        self.object_recordings_info[camera].append(
-                            (
-                                frame_time,
-                                current_tracked_objects,
-                                motion_boxes,
-                                regions,
-                            )
-                        )
-                elif topic == DetectionTypeEnum.audio.value:
-                    (
-                        camera,
-                        frame_time,
-                        dBFS,
-                        audio_detections,
-                    ) = data
-
-                    camera_config = self.config.cameras.get(camera)
-
-                    if camera_config is not None and camera_config.record.enabled:
-                        self.audio_recordings_info[camera].append(
-                            (
-                                frame_time,
-                                dBFS,
-                                audio_detections,
-                            )
-                        )
-                elif (
-                    topic == DetectionTypeEnum.api.value
-                    or topic == DetectionTypeEnum.lpr.value
-                    or topic == DetectionTypeEnum.classification_state.value
-                ):
-                    continue
-
-                if frame_time < run_start - stale_frame_count_threshold:
-                    stale_frame_count += 1
-
-            if stale_frame_count > 0:
-                logger.debug(f"Found {stale_frame_count} old frames.")
+            self._read_detections(run_start)
 
             try:
                 asyncio.run(self.move_files())
@@ -1204,15 +1457,7 @@ class RecordingMaintainer(threading.Thread):
             duration = datetime.datetime.now().timestamp() - run_start
             wait_time = max(0, 5 - duration)
 
-        # one last sweep of the cache so segments that were already complete
-        # when the stop was requested are stored instead of vanishing with
-        # the container; a graceful restart used to lose more video than a
-        # hard stop because this pass never ran
-        try:
-            asyncio.run(self.move_files())
-            logger.info("Final recording cache sweep finished.")
-        except Exception:
-            logger.exception("Error occurred during the final recording cache sweep")
+        self._store_last_segments()
 
         self.requestor.stop()
         self.config_subscriber.stop()

@@ -22,6 +22,7 @@ import psutil
 import py3nvml.py3nvml as nvml
 import requests
 
+from frigate.action_log.guard import REFUSAL, points_at_action_log
 from frigate.const import (
     DRIVER_AMD,
     DRIVER_ENV_VAR,
@@ -1379,6 +1380,11 @@ def apply_go2rtc_ffmpeg_config(
 
 def ffprobe_stream(ffmpeg, path: str, detailed: bool = False) -> sp.CompletedProcess:
     """Run ffprobe on stream."""
+    if points_at_action_log(path):
+        return sp.CompletedProcess(
+            args=[], returncode=1, stdout=b"", stderr=f"The path {REFUSAL}".encode()
+        )
+
     clean_path = escape_special_characters(path)
 
     # Base entries that are always included
