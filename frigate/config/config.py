@@ -5,6 +5,7 @@ import json
 import logging
 import os
 from collections.abc import Mapping
+from contextlib import suppress
 from typing import Any, Self
 
 import numpy as np
@@ -29,10 +30,13 @@ from frigate.util.builtin import (
 )
 from frigate.util.config import (
     CURRENT_CONFIG_VERSION,
+    ConfigUnreadableError,
     StreamInfoRetriever,
     convert_area_to_pixels,
     find_config_file,
     get_relative_coordinates,
+    last_good_candidates,
+    load_config_mapping,
     migrate_frigate_config,
 )
 from frigate.util.env import EnvVars, candidate_env_vars, reload_sources
@@ -1541,7 +1545,43 @@ class FrigateConfig(FrigateBaseModel):
             return FrigateConfig.parse(f, **kwargs)
 
     @classmethod
-    def parse(cls, config, *, is_json=None, safe_load=False, **context):
+    def load_safe(cls, **context):
+        """Build the minimal config of the safe mode, whatever the file holds.
+
+        Sign-in and database settings are carried over, so that the page asks
+        for the same users. They come from the last good copy when the file
+        itself cannot be read, and from the defaults, which ask for a password,
+        when no copy works either. The file is neither migrated nor written.
+        """
+        config_file = find_config_file()
+        sources: list[dict[str, Any]] = []
+
+        for path in (config_file, *last_good_candidates(config_file)):
+            with suppress(OSError, ConfigUnreadableError):
+                sources.append(load_config_mapping(path))
+
+        # a cut file can have lost the section that names the database
+        database = next((s["database"] for s in sources if s.get("database")), {})
+
+        for source in sources:
+            safe_config = {
+                "safe_mode": True,
+                "cameras": {},
+                "mqtt": {"enabled": False},
+                "auth": source.get("auth") or {},
+                "proxy": source.get("proxy") or {},
+                "database": source.get("database") or database,
+            }
+
+            with suppress(Exception):
+                return cls.parse_object(safe_config, **context)
+
+        return cls.parse_object(
+            {"safe_mode": True, "cameras": {}, "mqtt": {"enabled": False}}, **context
+        )
+
+    @classmethod
+    def parse(cls, config, *, is_json=None, **context):
         # Pick up secrets.yaml edits without a restart.
         reload_sources()
 
@@ -1567,19 +1607,6 @@ class FrigateConfig(FrigateBaseModel):
             config = json.load(config)
         else:
             config = yaml.load(config)
-
-        # load minimal Frigate config after the full config did not validate
-        if safe_load:
-            safe_config = {"safe_mode": True, "cameras": {}, "mqtt": {"enabled": False}}
-
-            # copy over auth and proxy config in case auth needs to be enforced
-            safe_config["auth"] = config.get("auth", {})
-            safe_config["proxy"] = config.get("proxy", {})
-
-            # copy over database config for auth and so a new db is not created
-            safe_config["database"] = config.get("database", {})
-
-            return cls.parse_object(safe_config, **context)
 
         # Validate and return the config dict.
         return cls.parse_object(config, **context)

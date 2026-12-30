@@ -426,9 +426,11 @@ def atomic_write_file(path: str, content: str, *, mode: int | None = None) -> No
     try:
         fd, tmp_file = tempfile.mkstemp(prefix=f".{name}.", suffix=".tmp", dir=folder)
     except OSError as e:
-        if e.errno not in (errno.EACCES, errno.EPERM, errno.EROFS) or not os.path.isfile(
-            real
-        ):
+        if e.errno not in (
+            errno.EACCES,
+            errno.EPERM,
+            errno.EROFS,
+        ) or not os.path.isfile(real):
             raise
 
         _write_in_place(real, data)
@@ -491,22 +493,17 @@ def save_last_good_config(config_file: str) -> None:
         logger.error("Unable to keep a last good copy of the config: %s", e)
 
 
-def update_yaml_file_bulk(file_path: str, updates: dict[str, Any]):
+def apply_yaml_updates(raw: str, updates: dict[str, Any]) -> str:
+    """Apply updates to a YAML document and return the new text.
+
+    Dumping reformats the document, so it comes back unchanged when no update
+    applied. Raises when the document cannot be parsed.
+    """
     yaml = YAML()
     yaml.indent(mapping=2, sequence=4, offset=2)
-
-    try:
-        with open(file_path) as f:
-            data = yaml.load(f)
-    except FileNotFoundError:
-        logger.error(
-            f"Unable to read from Frigate config file {file_path}. Make sure it exists and is readable."
-        )
-        return
-
+    data = yaml.load(raw)
     changed = False
 
-    # Apply all updates
     for key_path_str, new_value in updates.items():
         key_path = split_config_key_path(key_path_str)
         for i in range(len(key_path)):
@@ -524,21 +521,37 @@ def update_yaml_file_bulk(file_path: str, updates: dict[str, Any]):
         data = update_yaml(data, key_path, new_value)
         changed = True
 
-    # dumping reformats the file, so leave it alone when nothing was applied
     if not changed:
-        return
+        return raw
 
     buffer = StringIO()
+    yaml.dump(data, buffer)
+    return buffer.getvalue()
+
+
+def update_yaml_file_bulk(file_path: str, updates: dict[str, Any]) -> bool:
+    """Apply updates to a YAML file. Returns whether the file holds them now."""
     try:
-        yaml.dump(data, buffer)
-    except Exception as e:
-        logger.error(f"Unable to serialize Frigate config {file_path}: {e}")
-        return
+        with open(file_path, encoding="utf-8") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        logger.error(
+            f"Unable to read from Frigate config file {file_path}. Make sure it exists and is readable."
+        )
+        return False
+
+    updated = apply_yaml_updates(raw, updates)
+
+    if updated == raw:
+        return True
 
     try:
-        atomic_write_file(file_path, buffer.getvalue())
-    except Exception as e:
+        atomic_write_file(file_path, updated)
+    except OSError as e:
         logger.error(f"Unable to write to Frigate config file {file_path}: {e}")
+        return False
+
+    return True
 
 
 def clear_orphaned_comments(collection, parent, parent_key) -> None:

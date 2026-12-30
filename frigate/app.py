@@ -82,7 +82,7 @@ from frigate.models import (
     Trigger,
     User,
 )
-from frigate.notices import install_registry
+from frigate.notices import install_registry, raise_notice, resolve_kind
 from frigate.notices.registry import NoticeRegistry
 from frigate.object_detection.base import ObjectDetectProcess
 from frigate.object_detection.util import create_detection_input_shm
@@ -112,8 +112,14 @@ logger = logging.getLogger(__name__)
 
 class FrigateApp:
     def __init__(
-        self, config: FrigateConfig, manager: SyncManager, stop_event: MpEvent
+        self,
+        config: FrigateConfig,
+        manager: SyncManager,
+        stop_event: MpEvent,
+        *,
+        config_error: str | None = None,
     ) -> None:
+        self.config_error = config_error
         self.metrics_manager = manager
         self.audio_process: mp.Process | None = None
         self.stop_event = stop_event
@@ -385,6 +391,12 @@ class FrigateApp:
     def install_notice_registry(self) -> None:
         self.notice_registry = NoticeRegistry()
         install_registry(self.notice_registry)
+
+        # the safe mode records nothing, so say why it is on
+        if self.config_error is not None:
+            raise_notice("config_broken", params={"reason": self.config_error})
+        else:
+            resolve_kind("config_broken")
 
     def init_embeddings_client(self) -> None:
         # Create a client for other processes to use

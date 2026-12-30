@@ -1,6 +1,5 @@
 """Creates a go2rtc config file."""
 
-import json
 import os
 import sys
 from typing import Any
@@ -11,8 +10,8 @@ sys.path.insert(0, "/opt/frigate")
 from frigate.const import BIRDSEYE_PIPE
 from frigate.ffmpeg_presets import parse_preset_hardware_acceleration_encode
 from frigate.util.config import (
-    find_config_file,
     is_valid_ffmpeg_path,
+    load_startup_config,
     resolve_ffmpeg_path,
 )
 from frigate.util.env import apply_config_env_vars, substitute_frigate_vars
@@ -27,18 +26,7 @@ sys.path.remove("/opt/frigate")
 
 yaml = YAML()
 
-config_file = find_config_file()
-
-try:
-    with open(config_file) as f:
-        # from the file, not a string: a YAML error for a string quotes the
-        # faulty line, which can hold a password, into the container log
-        if config_file.endswith((".yaml", ".yml")):
-            config: dict[str, Any] = yaml.load(f)
-        elif config_file.endswith(".json"):
-            config: dict[str, Any] = json.load(f)
-except FileNotFoundError:
-    config: dict[str, Any] = {}
+config: dict[str, Any] = load_startup_config()
 
 # No validator runs here, so install environment_vars ourselves.
 config_env_vars = config.get("environment_vars")
@@ -49,6 +37,12 @@ apply_config_env_vars(
 )
 
 go2rtc_config: dict[str, Any] = config.get("go2rtc", {})
+
+# a section with the wrong form fails Frigate's validation; dropping it here
+# keeps go2rtc from crash-looping alongside it
+for key in ("api", "hass", "log", "rtsp", "streams", "webrtc"):
+    if key in go2rtc_config and not isinstance(go2rtc_config[key], dict):
+        del go2rtc_config[key]
 
 # Need to enable CORS for go2rtc so the frigate integration / card work automatically
 if go2rtc_config.get("api") is None:
@@ -92,7 +86,7 @@ if go2rtc_config.get("rtsp", {}).get("password") is not None:
     )
 
 # ensure ffmpeg path is set correctly
-path = config.get("ffmpeg", {}).get("path", "default")
+path = str(config.get("ffmpeg", {}).get("path", "default"))
 if not is_valid_ffmpeg_path(path):
     print(
         "[ERROR] ffmpeg path contains spaces, quotes or shell characters, using the default ffmpeg instead."
@@ -129,6 +123,9 @@ for name in list(go2rtc_config.get("streams", {})):
     elif isinstance(stream, list):
         filtered_streams = []
         for i, stream_item in enumerate(stream):
+            if not isinstance(stream_item, str):
+                continue
+
             try:
                 formatted_stream = substitute_frigate_vars(stream_item)
                 if is_restricted_go2rtc_source(formatted_stream):
@@ -170,7 +167,11 @@ for name in list(go2rtc_config.get("streams", {})):
 
 # add transcoded live streams; a user stream with the same name wins here and
 # fails Frigate's config validation
-transcoded_streams = raw_transcode_streams(config)
+try:
+    transcoded_streams = raw_transcode_streams(config)
+except (AttributeError, KeyError, TypeError, ValueError) as e:
+    print(f"[ERROR] Transcoded live streams are off: {type(e).__name__} in cameras.")
+    transcoded_streams = {}
 
 if transcoded_streams:
     if go2rtc_config.get("streams") is None:

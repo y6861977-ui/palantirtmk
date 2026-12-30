@@ -80,6 +80,8 @@ _KINDS = (
         link="/settings?page=cameraFfmpeg&camera={camera}",
     ),
     NoticeKind("shm_too_low", NoticeSeverity.warning, "system", link="/system#storage"),
+    # the config did not load and Frigate runs in safe mode, without cameras
+    NoticeKind("config_broken", NoticeSeverity.error, "system", counts_repeats=False),
     # model files for smart search, faces or plates are absent and cannot be
     # fetched; the smart features stay off until the files arrive
     NoticeKind(

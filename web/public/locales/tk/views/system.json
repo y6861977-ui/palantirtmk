@@ -53,6 +53,7 @@
         "ffmpeg_high_cpu": "FFmpeg prosessory köp ýükleýär (ortaça {{cpu}}%)",
         "detect_high_cpu": "Anyklama prosessory köp ýükleýär (ortaça {{cpu}}%)",
         "recording_audio_dropout": "Ýazgylarda wideo bar, ýöne ses diýen ýaly ýok, şonuň üçin «Taryh» sahypasynda oýnatmak saklanyp biler. Kameranyň sesini ýa-da go2rtc-däki ses öwrülişini barlaň ýa-da «Record (Generic, no audio)» sazlamasy bilen sessiz ýazyň",
+        "config_broken": "Sazlama faýlyny ýükläp bolmady: {{reason}}. Kameralar görkezilmeýär we ýazgy edilmeýär. Faýly düzediň ýa-da iň soňky işlän nusgany dikeldiň, soňra ulgamy täzeden işlediň",
         "shm_too_low": "/dev/shm göwrümini ({{total}} MB) azyndan {{min}} MB çenli artdyrmaly",
         "object_processing_behind": "Obýektleri işlemek ýetişmedi, şonuň üçin kameranyň käbir kadrlary ýitirildi. Prosessoryň ýüküni, şeýle hem konteýneriň ýa-da wirtual maşynyň Frigate üçin ýeterlik prosessor güýjüni berýändigini barlaň",
         "failed_login_one": "Girip bilmedik ulanyjy: {{user}}",

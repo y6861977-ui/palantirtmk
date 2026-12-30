@@ -1,16 +1,23 @@
 """configuration utils."""
 
 import asyncio
+import contextlib
+import glob
 import ipaddress
+import json
 import logging
 import os
 import re
 import shutil
+import sys
+from datetime import datetime
 from functools import cache
 from io import StringIO
 from typing import Any
 
+from pydantic import ValidationError
 from ruamel.yaml import YAML
+from ruamel.yaml.error import MarkedYAMLError, YAMLError
 
 from frigate.const import (
     BASE_DIR,
@@ -24,6 +31,9 @@ from frigate.const import (
 from frigate.util.builtin import (
     atomic_write_file,
     deep_merge,
+    last_good_config_path,
+    remove_stale_temp_files,
+    save_last_good_config,
 )
 from frigate.util.services import get_video_properties
 
@@ -228,6 +238,204 @@ def find_config_file() -> str:
     return config_path
 
 
+# sections every reader below expects to be a mapping
+_MAPPING_SECTIONS = (
+    "birdseye",
+    "cameras",
+    "environment_vars",
+    "ffmpeg",
+    "go2rtc",
+    "live",
+    "networking",
+    "tls",
+)
+
+
+def describe_config_error(error: Exception) -> str:
+    """Say why a config does not load, without quoting any of it.
+
+    The text of a YAML error repeats the faulty line and that of a validation
+    error the faulty value. Either can be a password, and this goes to the log.
+    """
+    if isinstance(error, ValidationError):
+        errors = error.errors()
+        where = " -> ".join(map(str, errors[0]["loc"])) or "whole file"
+        return f"{len(errors)} invalid setting(s), the first one at {where}"
+
+    if isinstance(error, MarkedYAMLError):
+        mark = error.problem_mark or error.context_mark
+        return "not valid YAML" + (f" near line {mark.line + 1}" if mark else "")
+
+    if isinstance(error, (YAMLError, UnicodeDecodeError)):
+        return "damaged, it contains bytes that are not text"
+
+    if isinstance(error, json.JSONDecodeError):
+        return f"not valid JSON near line {error.lineno}"
+
+    if isinstance(error, ConfigUnreadableError):
+        return str(error)
+
+    if isinstance(error, OSError):
+        return error.strerror or type(error).__name__
+
+    return f"a section has an unexpected form ({type(error).__name__})"
+
+
+class ConfigUnreadableError(Exception):
+    """A config file holds no settings. The text is safe to log."""
+
+
+def load_config_mapping(path: str) -> dict[str, Any]:
+    """Load a config file as a mapping, without validating the settings.
+
+    Raises:
+        OSError: The file cannot be read
+        ConfigUnreadableError: It is empty, damaged or no mapping
+    """
+    try:
+        with open(path, encoding="utf-8") as f:
+            config = json.load(f) if path.endswith(".json") else YAML().load(f)
+    except (YAMLError, ValueError) as e:
+        raise ConfigUnreadableError(describe_config_error(e)) from None
+
+    if config is None:
+        raise ConfigUnreadableError("the file is empty")
+
+    if not isinstance(config, dict):
+        raise ConfigUnreadableError("the file holds no settings")
+
+    return config
+
+
+def explain_failed_config(path: str, error: Exception) -> str:
+    """Why Frigate could not start with this file, safe to log."""
+    try:
+        load_config_mapping(path)
+    except (OSError, ConfigUnreadableError) as e:
+        # what is wrong with the file says more than what failed because of it
+        return describe_config_error(e)
+
+    return describe_config_error(error)
+
+
+def last_good_candidates(config_file: str) -> list[str]:
+    """Paths of the kept copies, newest first."""
+    last_good = last_good_config_path(config_file)
+    return [last_good, f"{last_good}.previous"]
+
+
+def load_startup_config() -> dict[str, Any]:
+    """The settings for the services that start before Frigate validates them.
+
+    nginx and go2rtc have to come up with any config, or there is no page to
+    repair it on. A file that cannot be read is replaced by the last good copy,
+    so the listen addresses and certificates stay what they were. Never raises.
+    """
+    config_file = find_config_file()
+
+    if not os.path.isfile(config_file):
+        return {}
+
+    for path in (config_file, *last_good_candidates(config_file)):
+        try:
+            config = load_config_mapping(path)
+        except FileNotFoundError:
+            continue
+        except (OSError, ConfigUnreadableError) as e:
+            print(f"[WARN] {path}: {describe_config_error(e)}", file=sys.stderr)
+            continue
+
+        return {
+            key: value
+            for key, value in config.items()
+            if key not in _MAPPING_SECTIONS or isinstance(value, dict)
+        }
+
+    return {}
+
+
+def keep_started_config(config_file: str) -> None:
+    """Keep the config Frigate just started with as the last good copy.
+
+    A cut file can still be valid and only have lost its last cameras. So when
+    the file changed outside Frigate, the copy it replaces is kept as well.
+    Never raises.
+    """
+    remove_stale_temp_files(config_file)
+    last_good, previous = last_good_candidates(config_file)
+
+    try:
+        with open(config_file, "rb") as f:
+            started = f.read()
+
+        if os.path.isfile(last_good):
+            with open(last_good, "rb") as f:
+                kept = f.read()
+
+            if kept != started:
+                atomic_write_file(previous, kept.decode("utf-8"), mode=0o600)
+    except (OSError, UnicodeDecodeError) as e:
+        logger.error("Unable to keep the previous last good config: %s", e)
+
+    save_last_good_config(config_file)
+
+
+def save_last_good_if_valid(config_file: str) -> None:
+    """Update the last good copy after a change that nothing validated."""
+    from frigate.config import FrigateConfig
+
+    try:
+        with open(config_file, encoding="utf-8") as f:
+            FrigateConfig.parse(f.read())
+    except Exception as e:
+        logger.warning("Last good config not updated: %s", describe_config_error(e))
+        return
+
+    save_last_good_config(config_file)
+
+
+def keep_replaced_config(config_file: str) -> str | None:
+    """Copy a config that is about to be replaced as a whole.
+
+    Returns the path of the copy, or None when there is nothing in the file to
+    keep. Raises OSError when it cannot be copied, so that the caller does not
+    replace it.
+    """
+    try:
+        with open(config_file, "rb") as f:
+            content = f.read()
+    except FileNotFoundError:
+        return None
+
+    if not content.strip():
+        return None
+
+    prefix = f"{os.path.realpath(config_file)}.replaced-"
+
+    # a start that fails again and again must not fill the folder
+    for kept in glob.glob(f"{glob.escape(prefix)}*"):
+        with contextlib.suppress(OSError), open(kept, "rb") as f:
+            if f.read() == content:
+                return kept
+
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    path = f"{prefix}{stamp}"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.remove(path)
+        raise
+
+    logger.warning("The replaced config is kept as %s", path)
+    return path
+
+
 def _write_config(config_file: str, yaml: YAML, config: dict[str, Any]) -> None:
     buffer = StringIO()
     yaml.dump(config, buffer)
@@ -281,7 +489,6 @@ def migrate_frigate_config(config_file: str):
     if previous_version < "0.14":
         logger.info(f"Migrating frigate config from {previous_version} to 0.14...")
         new_config = migrate_014(new_config)
-        _write_config(config_file, yaml, new_config)
         previous_version = "0.14"
 
         logger.info("Migrating export file names...")
@@ -298,49 +505,44 @@ def migrate_frigate_config(config_file: str):
     if previous_version < "0.15-0":
         logger.info(f"Migrating frigate config from {previous_version} to 0.15-0...")
         new_config = migrate_015_0(new_config)
-        _write_config(config_file, yaml, new_config)
         previous_version = "0.15-0"
 
     if previous_version < "0.15-1":
         logger.info(f"Migrating frigate config from {previous_version} to 0.15-1...")
         new_config = migrate_015_1(new_config)
-        _write_config(config_file, yaml, new_config)
         previous_version = "0.15-1"
 
     if previous_version < "0.16-0":
         logger.info(f"Migrating frigate config from {previous_version} to 0.16-0...")
         new_config = migrate_016_0(new_config)
-        _write_config(config_file, yaml, new_config)
         previous_version = "0.16-0"
 
     if previous_version < "0.17-0":
         logger.info(f"Migrating frigate config from {previous_version} to 0.17-0...")
         new_config = migrate_017_0(new_config)
-        _write_config(config_file, yaml, new_config)
         previous_version = "0.17-0"
 
     if previous_version < "0.18-0":
         logger.info(f"Migrating frigate config from {previous_version} to 0.18-0...")
         new_config = migrate_018_0(new_config)
-        _write_config(config_file, yaml, new_config)
         previous_version = "0.18-0"
 
     if previous_version < "0.19-0":
         logger.info(f"Migrating frigate config from {previous_version} to 0.19-0...")
         new_config = migrate_019_0(new_config)
-        _write_config(config_file, yaml, new_config)
         previous_version = "0.19-0"
 
     if needs_models:
         logger.info("Migrating frigate detectors and model to models...")
         new_config = migrate_models(new_config)
-        _write_config(config_file, yaml, new_config)
 
     if needs_detector_rename:
         logger.info("Migrating renamed frigate detectors...")
         new_config = rename_hailo_detector(new_config)
-        _write_config(config_file, yaml, new_config)
 
+    # written once: a step that fails must leave the file as it was, or the next
+    # start would replace the backup with a half migrated config
+    _write_config(config_file, yaml, new_config)
     logger.info("Finished frigate config migration...")
 
 

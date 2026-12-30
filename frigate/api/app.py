@@ -62,22 +62,24 @@ from frigate.plus import PlusKeyStatus, PlusRateLimitError, load_plus_model_info
 from frigate.stats.prometheus import get_metrics, update_metrics
 from frigate.types import JobStatusTypesEnum
 from frigate.util.builtin import (
+    apply_yaml_updates,
     atomic_write_file,
     clean_camera_user_pass,
     deep_merge,
     flatten_config_data,
     is_masked_camera_path,
-    last_good_config_path,
     load_labels,
     process_config_query_string,
     save_last_good_config,
     scope_stats_for_non_admin,
     split_config_key_path,
-    update_yaml_file_bulk,
 )
 from frigate.util.config import (
     apply_section_update,
+    describe_config_error,
     find_config_file,
+    keep_replaced_config,
+    last_good_candidates,
     redact_credential,
 )
 from frigate.util.env import candidate_env_vars, substitute_frigate_vars
@@ -601,23 +603,40 @@ def config_raw_paths(request: Request):
     return JSONResponse(content=raw_paths)
 
 
+def _loads(raw_config: str) -> bool:
+    """Whether Frigate could start with this config."""
+    try:
+        FrigateConfig.parse_yaml(raw_config)
+    except Exception:
+        return False
+
+    return True
+
+
+def _read_config_text(path: str) -> str | None:
+    """Text of a config file, None when it cannot be read.
+
+    A damaged file must still be shown, so bytes that are not text become the
+    replacement character.
+    """
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
 @router.get("/config/raw", dependencies=[Depends(require_role(["admin"]))])
 def config_raw():
-    config_file = find_config_file()
+    raw_config = _read_config_text(find_config_file())
 
-    if not os.path.isfile(config_file):
+    if raw_config is None:
         return JSONResponse(
             content=({"success": False, "message": "Could not find file"}),
             status_code=404,
         )
 
-    with open(config_file) as f:
-        raw_config = f.read()
-        f.close()
-
-        return JSONResponse(
-            content=raw_config, media_type="text/plain", status_code=200
-        )
+    return JSONResponse(content=raw_config, media_type="text/plain", status_code=200)
 
 
 def _go2rtc_config(raw_config: str) -> tuple[dict[str, Any], Any]:
@@ -688,22 +707,91 @@ def _restricted_go2rtc_response(
 
 
 @router.get("/config/last_good", dependencies=[Depends(require_role(["admin"]))])
-def config_last_good() -> JSONResponse:
-    """The last config that validated, offered for restoring a corrupted file.
+def config_last_good(previous: bool = False) -> JSONResponse:
+    """The last config Frigate worked with, for repairing a damaged one.
 
-    Saved automatically after every config change that passed validation, so
-    a power cut that corrupts config.yml never means silent loss of settings.
+    Kept after every successful start and every change made in Frigate. With
+    `previous=true` it is the version before config.yml was last changed from
+    outside. The content holds camera passwords.
+    """
+    paths = last_good_candidates(find_config_file())
+    content = _read_config_text(paths[1] if previous else paths[0])
+
+    return JSONResponse(
+        content={
+            "exists": content is not None,
+            "content": content or "",
+            "previous_exists": os.path.isfile(paths[1]),
+        }
+    )
+
+
+@router.post(
+    "/config/last_good/restore", dependencies=[Depends(require_role(["admin"]))]
+)
+def config_restore_last_good(request: Request, previous: bool = False) -> JSONResponse:
+    """Replace config.yml with a kept copy. A restart applies it.
+
+    The replaced file is kept next to it as config.yml.replaced-<time>, and
+    nothing is replaced when that copy cannot be written.
     """
     config_file = find_config_file()
-    path = last_good_config_path(config_file)
+    paths = last_good_candidates(config_file)
+    content = _read_config_text(paths[1] if previous else paths[0])
+
+    if content is None:
+        return JSONResponse(
+            content={"success": False, "message": "There is no last good config"},
+            status_code=404,
+        )
 
     try:
-        with open(path) as f:
-            content = f.read()
-    except OSError:
-        return JSONResponse(content={"exists": False, "content": ""})
+        FrigateConfig.parse_yaml(content)
+    except Exception as e:
+        return JSONResponse(
+            content={
+                "success": False,
+                "message": f"The kept config is not valid: {describe_config_error(e)}",
+            },
+            status_code=400,
+        )
 
-    return JSONResponse(content={"exists": True, "content": content})
+    try:
+        with FileLock(f"{config_file}.lock", timeout=5):
+            replaced = _read_config_text(config_file)
+            kept = keep_replaced_config(config_file)
+            atomic_write_file(config_file, content)
+    except Timeout:
+        return JSONResponse(
+            content={
+                "success": False,
+                "message": "Another process is currently updating the config. Please try again in a few seconds.",
+            },
+            status_code=503,
+        )
+    except OSError as e:
+        logger.error("Unable to restore the last good config: %s", e)
+        return JSONResponse(
+            content={
+                "success": False,
+                "message": "Could not write config file, be sure that Frigate has write permission on the config file and that the disk is not full.",
+            },
+            status_code=500,
+        )
+
+    record_config_change(
+        request,
+        parse_settings(replaced) if replaced is not None else None,
+        parse_settings(content),
+    )
+
+    return JSONResponse(
+        content={
+            "success": True,
+            "message": "Config restored, restart to apply",
+            "replaced": os.path.basename(kept) if kept else None,
+        }
+    )
 
 
 @router.post("/config/save", dependencies=[Depends(require_role(["admin"]))])
@@ -793,11 +881,7 @@ def config_save(
 
     config_file = find_config_file()
 
-    try:
-        with open(config_file) as f:
-            old_raw_config = f.read()
-    except OSError:
-        old_raw_config = ""
+    old_raw_config = _read_config_text(config_file) or ""
 
     restricted_response = _restricted_go2rtc_response(old_raw_config, new_config)
     if restricted_response is not None:
@@ -805,19 +889,24 @@ def config_save(
 
     # Save the config to file
     try:
+        # a damaged file may still hold settings that are not in the new one
+        if not _loads(old_raw_config):
+            keep_replaced_config(config_file)
+
         atomic_write_file(config_file, new_config)
-        save_last_good_config(config_file)
-    except Exception:
+    except OSError as e:
+        logger.error("Unable to write config file: %s", e)
         return JSONResponse(
             content=(
                 {
                     "success": False,
-                    "message": "Could not write config file, be sure that Frigate has write permission on the config file.",
+                    "message": "Could not write config file, be sure that Frigate has write permission on the config file and that the disk is not full.",
                 }
             ),
             status_code=400,
         )
 
+    save_last_good_config(config_file)
     record_config_change(
         request, parse_settings(old_raw_config), parse_settings(new_config)
     )
@@ -1248,17 +1337,13 @@ def config_set(request: Request, body: AppConfigSetBody):
                         **updates,
                     }
 
-                # apply all updates in a single operation
-                update_yaml_file_bulk(config_file, updates)
-
-                # validate the updated config
-                with open(config_file) as f:
-                    new_raw_config = f.read()
+                # validated before it is written: a stop in between must not
+                # leave a config on disk that does not load
+                new_raw_config = apply_yaml_updates(old_raw_config, updates)
 
                 try:
                     config = FrigateConfig.parse(new_raw_config)
                 except ValidationError as e:
-                    atomic_write_file(config_file, old_raw_config)
                     logger.error(
                         f"Config Validation Error:\n\n{str(traceback.format_exc())}"
                     )
@@ -1284,7 +1369,6 @@ def config_set(request: Request, body: AppConfigSetBody):
                         status_code=400,
                     )
                 except Exception:
-                    atomic_write_file(config_file, old_raw_config)
                     logger.error(f"\nConfig Error:\n\n{str(traceback.format_exc())}")
                     return JSONResponse(
                         content=(
@@ -1299,17 +1383,27 @@ def config_set(request: Request, body: AppConfigSetBody):
                     old_raw_config, new_raw_config
                 )
                 if restricted_response is not None:
-                    atomic_write_file(config_file, old_raw_config)
                     return restricted_response
 
                 refusal = database_path_refusal(config.database.path)
                 if refusal is not None:
-                    with open(config_file, "w") as f:
-                        f.write(old_raw_config)
                     mark_denied(request)
                     return JSONResponse(
                         content={"success": False, "message": refusal},
                         status_code=400,
+                    )
+
+                try:
+                    if new_raw_config != old_raw_config:
+                        atomic_write_file(config_file, new_raw_config)
+                except OSError as e:
+                    logger.error("Unable to write config file: %s", e)
+                    return JSONResponse(
+                        content={
+                            "success": False,
+                            "message": "Could not write config file, be sure that Frigate has write permission on the config file and that the disk is not full.",
+                        },
+                        status_code=500,
                     )
 
                 record_config_change(
