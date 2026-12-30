@@ -3,8 +3,6 @@
 import logging
 import os
 import threading
-import time
-from pathlib import Path
 from typing import Any
 
 from peewee import DoesNotExist
@@ -13,10 +11,12 @@ from frigate.comms.inter_process import InterProcessRequestor
 from frigate.config import FrigateConfig
 from frigate.config.classification import AudioTranscriptionModelEnum
 from frigate.const import (
-    CACHE_DIR,
     MODEL_CACHE_DIR,
     UPDATE_AUDIO_TRANSCRIPTION_STATE,
     UPDATE_EVENT_DESCRIPTION,
+)
+from frigate.data_processing.common.audio_transcription.whisper import (
+    load_faster_whisper,
 )
 from frigate.data_processing.types import PostProcessDataEnum
 from frigate.embeddings.embeddings import Embeddings
@@ -26,6 +26,7 @@ from frigate.util.audio import (
     clean_transcript,
     get_audio_from_recording,
     resolve_language,
+    wav_to_float32,
 )
 
 from ..types import DataProcessorMetrics
@@ -70,9 +71,9 @@ class AudioTranscriptionPostProcessor(PostProcessorApi):
     def __build_recognizer(self) -> None:
         try:
             # Import dynamically to avoid crashes on systems without AVX support
-            from faster_whisper import WhisperModel
+            faster_whisper = load_faster_whisper()
 
-            self.recognizer = WhisperModel(
+            self.recognizer = faster_whisper.WhisperModel(
                 model_size_or_path="small",
                 device="cuda"
                 if self.config.audio_transcription.device == "GPU"
@@ -194,15 +195,17 @@ class AudioTranscriptionPostProcessor(PostProcessorApi):
             logger.debug("Recognizer not initialized")
             return None
 
-        # Save audio data to a temporary wav (faster-whisper expects a file)
-        temp_wav = os.path.join(CACHE_DIR, f"temp_audio_{int(time.time())}.wav")  # type: ignore[unreachable]
+        try:  # type: ignore[unreachable]
+            # ffmpeg already decoded the recording, so whisper gets the samples
+            # and never needs a decoder of its own
+            samples = wav_to_float32(audio_data)
 
-        try:
-            with open(temp_wav, "wb") as f:
-                f.write(audio_data)
+            if samples.size == 0:
+                logger.debug("Recording has no audio samples to transcribe")
+                return None
 
             segments, info = self.recognizer.transcribe(
-                temp_wav,
+                samples,
                 language=resolve_language(self.config.audio_transcription.language),
                 beam_size=5,
             )
@@ -222,8 +225,6 @@ class AudioTranscriptionPostProcessor(PostProcessorApi):
         except Exception as e:
             logger.error(f"Error transcribing audio: {e}")
             return None
-        finally:
-            Path(temp_wav).unlink(missing_ok=True)
 
     def _transcription_wrapper(self, event: dict[str, Any]) -> None:
         """Wrapper to run transcription and reset running flag when done."""
