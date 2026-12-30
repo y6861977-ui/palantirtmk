@@ -1,0 +1,5 @@
+#!/bin/bash
+# Fake ss -H -ln. A running container shows its own ports, as docker-proxy does.
+cat /fake/ports 2>/dev/null
+[ "$(cat /fake/docker/state 2>/dev/null)" != running ] || printf 'tcp LISTEN 0 4096 0.0.0.0:%s 0.0.0.0:*\n' 8971 8555
+exit 0

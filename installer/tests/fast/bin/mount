@@ -1,0 +1,15 @@
+#!/bin/bash
+# Fake mount: the files of a disk live in /fake/content/<disk>.
+while [ $# -gt 0 ]; do case "$1" in -t) type=$2; shift 2 ;; -o) opts=$2; shift 2 ;; *) args+=("$1"); shift ;; esac; done
+dev=${args[0]} dir=${args[1]:-}
+if [ -z "$dir" ]; then
+  dir=$dev; uuid=$(awk -v d="$dir" '$1 !~ /^#/ && $2 == d { sub("UUID=", "", $1); print $1 }' /etc/fstab)
+  dev=$(grep -l "^$uuid\$" /fake/uuid/* 2>/dev/null | head -n 1); [ -n "$uuid" ] && [ -n "$dev" ] || { echo "mount: can't find $dir" >&2; exit 1; }
+  dev=/dev/${dev##*/}
+fi
+have=$(wipefs -n --noheadings --output TYPE "$dev") || exit 32
+[ -n "$have" ] && [ "${type:-$have}" = "$have" ] || { echo "mount: wrong fs type" >&2; exit 32; }
+[ -d "$dir" ] || { echo "mount: $dir: no mount point" >&2; exit 32; }
+echo "$dev $dir" >> /fake/mounts; mkdir -p "/fake/content/${dev##*/}"
+case ",${opts:-}," in *,ro,*) touch "/fake/ro-${dev##*/}" ;; esac
+cp -a "/fake/content/${dev##*/}/." "$dir/"

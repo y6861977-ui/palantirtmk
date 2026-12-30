@@ -1,0 +1,2 @@
+#!/bin/bash
+p="${*: -1}"; case "$p" in docker-ce) [ -x /usr/bin/docker ] || exit 1 ;; esac; echo 'install ok installed'

@@ -1,0 +1,5 @@
+#!/bin/bash
+line=$(grep " $1\$" /fake/mounts | tail -n 1); [ -n "$line" ] || { echo "umount: $1: not mounted" >&2; exit 32; }
+dev=${line%% *}; name=${dev##*/}
+if [ -e "/fake/ro-$name" ]; then rm "/fake/ro-$name"; else rm -rf "/fake/content/$name"; mkdir "/fake/content/$name"; cp -a "$1/." "/fake/content/$name/"; fi
+find "$1" -mindepth 1 -delete; grep -vxF "$line" /fake/mounts > /fake/mounts.new; mv /fake/mounts.new /fake/mounts

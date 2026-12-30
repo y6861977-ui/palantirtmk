@@ -62,8 +62,21 @@
         "action_log_changed": "The action log was changed or replaced outside the program, or its file was damaged. Open the action log for details",
         "action_log_entries_lost": "{{count}} action log entries were lost while the log could not be written",
         "action_log_checkpoint_missing": "The checkpoint of the action log is missing. This is normal after the recordings disk was replaced; otherwise someone may have removed it",
+        "settings_ignored": "These settings in the configuration file are ignored: {{settings}}. They point at the action log, or name an FFmpeg that did not come with the program. Cameras keep recording; please correct the file",
         "update_available": "Frigate {{version}} is available",
-        "analytics_prompt": "Consider sharing anonymous usage statistics to help the developers improve Frigate"
+        "analytics_prompt": "Consider sharing anonymous usage statistics to help the developers improve Frigate",
+        "storage_space_low": "The disk is almost full ({{free_gb}} GB free), and deleting old recordings does not help. Recording may stop. Remove other files from the disk or install a larger one",
+        "storage_retention_short": "The disk is too small for the chosen retention: about {{needed_gb}} GB are needed, {{available_gb}} GB are available for recordings. The oldest video will be deleted early. Reduce the retention days in the recording settings or install a larger disk",
+        "recording_failed": "Problem with recording. {{reason}}",
+        "storage_filled_by_others": "Something other than recordings is filling the disk: {{used_gb}} GB are used, only {{recordings_gb}} GB of them are recordings. Recordings may have gaps. Remove the other files from the disk or stop the program that writes them"
+      },
+      "reasons": {
+        "disk_full": "The disk is full, new video is not saved. Remove other files from the disk or reduce the retention days",
+        "disk_read_only": "The disk is write-protected, new video is not saved. The disk is often failing in this case: restart the computer, and if that does not help, replace the disk",
+        "disk_missing": "The disk for recordings is not connected. Video is saved to the system disk for now, where space is limited. Check the cable and power of the disk, then restart the computer",
+        "disk_error": "The disk does not respond, new video is not saved. Check the cable and power of the disk, then restart the computer. If that does not help, replace the disk",
+        "system_disk_reserve": "The disk for recordings is not connected and the system disk is almost full, so new video is not saved. Check the cable and power of the disk, then restart the computer",
+        "other": "New video cannot be saved to the disk. Restart the computer, and if that does not help, contact whoever installed the system"
       },
       "streamPrefix": "Stream {{index}}: {{message}}",
       "streamPrefixRestream": "Stream {{index}} (via go2rtc): {{message}}",
