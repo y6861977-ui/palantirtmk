@@ -114,13 +114,77 @@ else
 
     "${gen[@]}" mkdir -p "$cert_path"
 
-    if [ ! \( -f "$cert_path/privkey.pem" -a -f "$cert_path/fullchain.pem" \) ]; then
+    # Only a certificate carrying this name is ever replaced; one a customer put
+    # into /config/tls is left alone, also when it has expired.
+    selfsigned_org="FRIGATE DEFAULT CERT"
+    selfsigned_days=3650
+    selfsigned_renew_slack=$((30 * 24 * 3600))
+
+    # The clock may be wrong at the first start (no battery, no NTP yet) and be
+    # corrected while nginx runs. So the start date is fixed rather than "now",
+    # and the end is counted from it if the clock is behind: whichever way the
+    # clock was wrong, the certificate is still valid once it is right.
+    selfsigned_start="2026-01-01 00:00:00"
+    now=$(date -u +%s)
+    start=$(date -u -d "$selfsigned_start" +%s)
+
+    need_cert=0
+    if [ ! -f "$cert_path/privkey.pem" ] || [ ! -f "$cert_path/fullchain.pem" ]; then
         echo "[INFO] No TLS certificate found. Generating a self signed certificate..."
-        "${gen[@]}" openssl req -new -newkey rsa:4096 -days 365 -nodes -x509 \
-            -subj "/O=FRIGATE DEFAULT CERT/CN=*" \
-            -keyout "$cert_path/privkey.pem" -out "$cert_path/fullchain.pem" 2>/dev/null
-        "${gen[@]}" chmod 600 "$cert_path/privkey.pem"
-        "${gen[@]}" chmod 644 "$cert_path/fullchain.pem"
+        need_cert=1
+    elif "${gen[@]}" openssl x509 -noout -subject -in "$cert_path/fullchain.pem" 2>/dev/null \
+        | grep -q "$selfsigned_org"; then
+        not_before=$("${gen[@]}" openssl x509 -noout -startdate -in "$cert_path/fullchain.pem")
+        if [ "$(date -u -d "${not_before#*=}" +%s)" -gt "$((now > start ? now : start))" ]; then
+            echo "[INFO] Self signed certificate is not valid yet. Replacing..."
+            need_cert=1
+        elif ! "${gen[@]}" openssl x509 -checkend "$selfsigned_renew_slack" -noout \
+            -in "$cert_path/fullchain.pem" >/dev/null; then
+            echo "[INFO] Self signed certificate is near or past expiry. Renewing..."
+            need_cert=1
+        fi
+    fi
+
+    if [ "$need_cert" -eq 1 ]; then
+        end=$(((now > start ? now : start) + selfsigned_days * 24 * 3600))
+        # `openssl req` cannot set dates before OpenSSL 3.4, `openssl ca` can.
+        # Built aside and moved in, so an interrupted start leaves no half pair.
+        work=$("${gen[@]}" mktemp -d)
+        "${gen[@]}" tee "$work/ca.cnf" >/dev/null <<EOF
+[ca]
+default_ca = selfsigned
+[selfsigned]
+database = $work/index.txt
+new_certs_dir = $work
+rand_serial = yes
+default_md = sha256
+policy = names
+x509_extensions = extensions
+[names]
+organizationName = supplied
+commonName = supplied
+[extensions]
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid
+basicConstraints = critical, CA:true
+EOF
+        "${gen[@]}" touch "$work/index.txt"
+        if ! output=$("${gen[@]}" openssl req -new -newkey rsa:4096 -nodes \
+            -subj "/O=$selfsigned_org/CN=*" \
+            -keyout "$work/privkey.pem" -out "$work/request.pem" 2>&1 &&
+            "${gen[@]}" openssl ca -batch -selfsign -notext -config "$work/ca.cnf" \
+                -startdate "$(date -u -d "@$start" +%Y%m%d%H%M%SZ)" \
+                -enddate "$(date -u -d "@$end" +%Y%m%d%H%M%SZ)" \
+                -keyfile "$work/privkey.pem" -in "$work/request.pem" \
+                -out "$work/fullchain.pem" 2>&1); then
+            echo "[ERROR] Could not create a self signed certificate: ${output}" >&2
+            "${gen[@]}" rm -rf "$work"
+            exit 1
+        fi
+        "${gen[@]}" chmod 600 "$work/privkey.pem"
+        "${gen[@]}" chmod 644 "$work/fullchain.pem"
+        "${gen[@]}" mv -f "$work/privkey.pem" "$work/fullchain.pem" "$cert_path/"
+        "${gen[@]}" rm -rf "$work"
     fi
 fi
 

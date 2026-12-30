@@ -1,6 +1,7 @@
 import datetime
 import logging
 import os
+import shutil
 import struct
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ from peewee_migrate import Router
 from playhouse.sqliteq import SqliteQueueDatabase
 from pydantic import Json
 
+from frigate.action_log import ActionLog
 from frigate.api.fastapi_app import create_fastapi_app
 from frigate.config import FrigateConfig
 from frigate.const import BASE_DIR, CACHE_DIR
@@ -29,6 +31,21 @@ UTC_TZIF = (
     + struct.pack(">lBB", 0, 0, 0)
     + b"UTC\0"
 )
+
+
+def open_test_action_log(testcase: unittest.TestCase) -> ActionLog:
+    """Open a real action log on a temp file, tied to the test cleanup.
+
+    Strict routes answer 503 when the log is unavailable, so suites that
+    build the app themselves must pass a working log.
+    """
+    action_log_dir = tempfile.mkdtemp(prefix="frigate_action_log_")
+    testcase.addCleanup(shutil.rmtree, action_log_dir, True)
+    action_log = ActionLog.open(
+        os.path.join(action_log_dir, "action_log", "action_log.db")
+    )
+    testcase.addCleanup(action_log.close)
+    return action_log
 
 
 class AuthTestClient(TestClient):
@@ -180,6 +197,8 @@ class BaseTestHttp(unittest.TestCase):
     ):
         from frigate.api.auth import get_allowed_cameras_for_filter, get_current_user
 
+        action_log = open_test_action_log(self)
+
         app = create_fastapi_app(
             FrigateConfig(**self.minimal_config),
             self.db,
@@ -193,6 +212,7 @@ class BaseTestHttp(unittest.TestCase):
             DebugReplayManager(),
             enforce_default_admin=enforce_default_admin,
             notice_registry=notice_registry,
+            action_log=action_log,
         )
 
         # Default test mocks for authentication

@@ -23,6 +23,8 @@ from markupsafe import escape
 from peewee import SQL, fn, operator
 from pydantic import ValidationError
 
+from frigate.action_log.api import mark_denied, record_config_change
+from frigate.action_log.config_changes import database_path_refusal, parse_settings
 from frigate.api.auth import (
     _get_stream_owner_cameras,
     allow_any_authenticated,
@@ -705,7 +707,9 @@ def config_last_good() -> JSONResponse:
 
 
 @router.post("/config/save", dependencies=[Depends(require_role(["admin"]))])
-def config_save(save_option: str, body: Any = Body(media_type="text/plain")):
+def config_save(
+    request: Request, save_option: str, body: Any = Body(media_type="text/plain")
+):
     new_config = body.decode()
     if not new_config:
         return JSONResponse(
@@ -722,7 +726,7 @@ def config_save(save_option: str, body: Any = Body(media_type="text/plain")):
         yaml_config.preserve_quotes = True
         full_config = yaml_config.load(StringIO(new_config))
 
-        FrigateConfig.parse_yaml(new_config)
+        config = FrigateConfig.parse_yaml(new_config)
 
     except ValidationError as e:
         error_message = []
@@ -780,6 +784,13 @@ def config_save(save_option: str, body: Any = Body(media_type="text/plain")):
             status_code=400,
         )
 
+    refusal = database_path_refusal(config.database.path)
+    if refusal is not None:
+        mark_denied(request)
+        return JSONResponse(
+            content={"success": False, "message": refusal}, status_code=400
+        )
+
     config_file = find_config_file()
 
     try:
@@ -806,6 +817,10 @@ def config_save(save_option: str, body: Any = Body(media_type="text/plain")):
             ),
             status_code=400,
         )
+
+    record_config_change(
+        request, parse_settings(old_raw_config), parse_settings(new_config)
+    )
 
     if save_option == "restart":
         try:
@@ -1131,6 +1146,17 @@ def _config_set_in_memory(request: Request, body: AppConfigSetBody) -> JSONRespo
         )
 
 
+def _running_camera_settings(config: FrigateConfig, cameras: Any) -> dict[str, Any]:
+    """The running settings of the named cameras, to compare before and after."""
+    return {
+        "cameras": {
+            name: config.cameras[name].model_dump(mode="json", warnings="none")
+            for name in cameras or {}
+            if name in config.cameras
+        }
+    }
+
+
 def _config_path_exists(data: Any, key_path: str) -> bool:
     """Return whether a dotted config path is present in parsed yaml."""
     for key in split_config_key_path(key_path):
@@ -1147,7 +1173,15 @@ def config_set(request: Request, body: AppConfigSetBody):
     config_file = find_config_file()
 
     if body.skip_save:
-        return _config_set_in_memory(request, body)
+        config = request.app.frigate_config
+        cameras = (body.config_data or {}).get("cameras")
+        before = _running_camera_settings(config, cameras)
+        response = _config_set_in_memory(request, body)
+        after = _running_camera_settings(config, cameras)
+        # an update that fails halfway has still changed something
+        if response.status_code < 400 or before != after:
+            record_config_change(request, before, after, saved=False)
+        return response
 
     lock = FileLock(f"{config_file}.lock", timeout=5)
 
@@ -1267,6 +1301,22 @@ def config_set(request: Request, body: AppConfigSetBody):
                 if restricted_response is not None:
                     atomic_write_file(config_file, old_raw_config)
                     return restricted_response
+
+                refusal = database_path_refusal(config.database.path)
+                if refusal is not None:
+                    with open(config_file, "w") as f:
+                        f.write(old_raw_config)
+                    mark_denied(request)
+                    return JSONResponse(
+                        content={"success": False, "message": refusal},
+                        status_code=400,
+                    )
+
+                record_config_change(
+                    request,
+                    parse_settings(old_raw_config),
+                    parse_settings(new_raw_config),
+                )
             except Exception as e:
                 logging.error(f"Error updating config: {e}")
                 return JSONResponse(

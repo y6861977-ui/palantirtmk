@@ -19,6 +19,7 @@ from ruamel.yaml import YAML
 from zeep.exceptions import Fault, TransportError
 from zeep.transports import AsyncTransport
 
+from frigate.action_log.api import set_finish_details
 from frigate.api.auth import (
     _get_stream_owner_cameras,
     allow_any_authenticated,
@@ -1418,6 +1419,8 @@ async def delete_camera(
     counts, export_paths = await asyncio.to_thread(
         cleanup_camera_db, camera_name, delete_exports
     )
+
+    set_finish_details(request, {"deleted": counts})
 
     # Clean up media files in background thread
     await asyncio.to_thread(
