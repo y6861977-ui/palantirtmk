@@ -24,6 +24,7 @@ from playhouse.shortcuts import model_to_dict
 from frigate.action_log.api import (
     IDS_IN_DETAILS_LIMIT,
     camera_details,
+    is_head_request,
     set_finish_details,
 )
 from frigate.api.auth import (
@@ -611,7 +612,10 @@ def download_export_case(
         archive_base = case_id
 
     return StreamingResponse(
-        _stream_case_archive(exports, request.app.frigate_config.ui.timezone),
+        # for HEAD only the headers go out, so do not read the files
+        iter(())
+        if is_head_request(request)
+        else _stream_case_archive(exports, request.app.frigate_config.ui.timezone),
         media_type="application/zip",
         headers={
             "Content-Disposition": _content_disposition(
