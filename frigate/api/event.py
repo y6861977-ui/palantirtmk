@@ -62,7 +62,7 @@ from frigate.api.plus_util import plus_rate_limited_response
 from frigate.comms.event_metadata_updater import EventMetadataTypeEnum
 from frigate.config.classification import ObjectClassificationType
 from frigate.const import CLIPS_DIR
-from frigate.embeddings import EmbeddingsContext
+from frigate.embeddings import EmbeddingsContext, semantic_search_problem
 from frigate.models import Event, Timeline, Trigger
 from frigate.plus import PlusRateLimitError
 from frigate.track.object_processing import TrackedObject
@@ -578,12 +578,13 @@ def events_search(
             status_code=400,
         )
 
-    if not request.app.frigate_config.semantic_search.enabled:
+    problem = semantic_search_problem(request.app)
+    if problem is not None:
         return JSONResponse(
             content=(
                 {
                     "success": False,
-                    "message": "Semantic search is not enabled",
+                    "message": problem,
                 }
             ),
             status_code=400,
@@ -1526,7 +1527,7 @@ async def set_description(
     if context is not None:
         if len(new_description) > 0:
             # If semantic search is enabled, update the index
-            if request.app.frigate_config.semantic_search.enabled:
+            if semantic_search_problem(request.app) is None:
                 await asyncio.to_thread(
                     context.update_description, event_id, new_description
                 )
@@ -1618,9 +1619,10 @@ def generate_description_embedding(
     body: EventsDescriptionBody,
 ):
     new_description = body.description
+    result = None
 
     # If semantic search is enabled, update the index
-    if request.app.frigate_config.semantic_search.enabled:
+    if semantic_search_problem(request.app) is None:
         context: EmbeddingsContext = request.app.embeddings
         if len(new_description) > 0:
             result = context.generate_description_embedding(
@@ -1873,11 +1875,12 @@ def create_trigger_embedding(
     name: str,
 ):
     try:
-        if not request.app.frigate_config.semantic_search.enabled:
+        problem = semantic_search_problem(request.app)
+        if problem is not None:
             return JSONResponse(
                 content={
                     "success": False,
-                    "message": "Semantic search is not enabled",
+                    "message": problem,
                 },
                 status_code=400,
             )
@@ -2026,11 +2029,12 @@ def update_trigger_embedding(
     body: TriggerEmbeddingBody,
 ):
     try:
-        if not request.app.frigate_config.semantic_search.enabled:
+        problem = semantic_search_problem(request.app)
+        if problem is not None:
             return JSONResponse(
                 content={
                     "success": False,
-                    "message": "Semantic search is not enabled",
+                    "message": problem,
                 },
                 status_code=400,
             )

@@ -66,6 +66,7 @@
         "settings_ignored": "These settings in the configuration file are ignored: {{settings}}. They point at the action log, name an FFmpeg that did not come with the program, or set a variable that can load other code. Cameras keep recording; please correct the file",
         "update_available": "Frigate {{version}} is available",
         "analytics_prompt": "Consider sharing anonymous usage statistics to help the developers improve Frigate",
+        "smart_search_unavailable": "Smart search is switched off: its part of the database could not be opened. Everything else keeps working; the program tries again at the next start",
         "models_missing": "$t(views/system:health.notices.functions.{{feature}}) is off: the model files {{files}} are missing and could not be downloaded. Connect this computer to the internet, or copy the files to {{folder}}. It then starts by itself",
         "models_damaged": "$t(views/system:health.notices.functions.{{feature}}) is off: the model files {{files}} in {{folder}} could not be loaded and are probably damaged. Replace them, or delete them to download them again. It then starts by itself",
         "storage_space_low": "The disk is almost full ({{free_gb}} GB free), and deleting old recordings does not help. Recording may stop. Remove other files from the disk or install a larger one",

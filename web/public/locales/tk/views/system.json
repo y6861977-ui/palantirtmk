@@ -66,6 +66,7 @@
         "settings_ignored": "Sazlama faýlyndaky şu sazlamalar işlemeýär: {{settings}}. Olar hereketler žurnalyna barýar, programma bilen gelmedik FFmpeg-i görkezýär ýa-da başga kody ýükläp bilýän üýtgeýjini goýýar. Kameralar ýazýar; faýly düzediň",
         "update_available": "Frigate {{version}} çykdy",
         "analytics_prompt": "Işläp düzüjilere Frigate-i gowulandyrmaga kömek etmek üçin anonim ulanyş maglumatyny paýlaşyp bilersiňiz",
+        "smart_search_unavailable": "Akylly gözleg öçürildi: maglumat bazasynyň oňa degişli bölegi açylmady. Galan ähli zat işleýär; programma indiki gezek işledilende ýene synanyşar",
         "models_missing": "$t(views/system:health.notices.functions.{{feature}}) işlemeýär: {{files}} model faýllary ýok we olary ýükläp bolmady. Kompýuteri internete birikdiriň ýa-da faýllary {{folder}} papkasyna göçüriň. Soňra ol özi işläp başlar",
         "models_damaged": "$t(views/system:health.notices.functions.{{feature}}) işlemeýär: {{folder}} papkasyndaky {{files}} model faýllary açylmady, olar zaýalanan bolmagy mümkin. Olary çalşyň ýa-da täzeden ýüklenmegi üçin pozuň. Soňra ol özi işläp başlar",
         "storage_space_low": "Disk dolup barýar (boş ýer: {{free_gb}} GB), köne ýazgylary pozmak kömek etmeýär. Ýazgy bes edilip bilner. Diskden artykmaç faýllary pozuň ýa-da uly disk goýuň",

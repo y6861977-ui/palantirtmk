@@ -51,6 +51,24 @@ class SqliteVecQueueDatabase(SqliteQueueDatabase):
         finally:
             conn.enable_load_extension(False)
 
+    def check_vec_extension(self) -> None:
+        """Raise DatabaseError when the sqlite-vec extension is not loaded.
+
+        Creating the tables does not show it: when they are there from an
+        earlier run, that succeeds without the extension.
+        """
+        self.execute_sql("SELECT vec_version()").fetchone()
+
+    def embeddings_usable(self) -> bool:
+        """Tell whether the embeddings can be read. False before they are created."""
+        try:
+            self.check_vec_extension()
+            return self._table_exists("vec_thumbnails") and self._table_exists(
+                "vec_descriptions"
+            )
+        except (sqlite3.Error, DatabaseError):
+            return False
+
     def _register_regexp(self, conn: sqlite3.Connection) -> None:
         def regexp(expr: str, item: str | None) -> bool:
             if item is None:
