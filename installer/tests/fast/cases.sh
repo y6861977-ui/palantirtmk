@@ -17,13 +17,35 @@ silent() { refuse "$1" grep -qF -- "$2" /tmp/log; }
 make_kit() { # make_kit <folder> <version> <built at>
   mkdir -p "$1"/{docker/debian-12,docker/debian-13,docker/ubuntu-24.04,compose,config,scripts}
   cp /src/offline/kit-install.sh "$1/install.sh"
-  cp /src/offline/{install.sh,guard-and-start.sh,ptmk} "$1/scripts/"
+  cp /src/offline/{install.sh,guard-and-start.sh,settings.py,ptmk} "$1/scripts/"
   cp /src/compose/docker-compose.yml "$1/compose/"; cp /src/compose/config/config.yml "$1/config/"
   echo "docker-ce=1" | tee "$1"/docker/{debian-12,debian-13,ubuntu-24.04}/VERSIONS.txt >/dev/null
   printf 'IMAGE=palantirtmk:%s\nIMAGE_MB=10\nBUILT_AT=%s\n' "$2" "$3" > "$1/kit.env"
   echo "IMAGE=palantirtmk:$2" > "$1/image.tar"
   sums "$1"
 }
+sql() { python3 -c "import sqlite3, sys; print(' '.join(str(r[0]) for r in sqlite3.connect('file:' + sys.argv[1] + '?mode=ro', uri=True).execute(sys.argv[2])))" "$@"; }
+users() { sql $R/config/frigate.db "select count(*) from user"; }
+opened() { sql $R/config/frigate.db "select version from opened"; }
+actions() { sql "${1:-$R/config}/action_log/action_log.db" "select action from action_log order by seq"; }
+# an entry like the program writes it; the process dies, so it stays in the -wal
+act() { PYTHONPATH=/app python3 -c "
+import os, sys
+from storage import ActionLog, NewActionLogEntry
+ActionLog.open('$R/config/action_log/action_log.db').append(NewActionLogEntry(ts_ms=1, actor_kind='user', via='web', action=sys.argv[1], phase='single', result='ok'))
+os._exit(0)" "$1"; }
+intact() { PYTHONPATH=/app python3 -c "
+from storage import ActionLog
+result = ActionLog.open('$R/config/action_log/action_log.db').verify(); print(result); raise SystemExit(not result.valid)"; }
+no_password() { refuse "$1" grep -qE 'пароль: +[0-9a-f]{32}' /tmp/log; }
+break_database() { dd if=/dev/urandom of=$R/config/frigate.db bs=4096 seek=1 count=1 conv=notrunc status=none; }
+SETTINGS=$A/ptmk-settings
+names() { ls $SETTINGS | grep -- "-$1"; }
+new_system_disk() { # the computer gets a new system disk, the archive disk stays
+  umount $A; rm -rf /tmp/keep; mkdir /tmp/keep; cp -a /fake/content /fake/uuid /tmp/keep/
+  fresh; cp -a /tmp/keep/. /fake/; printf 'SIG ext4\0' | dd of=/dev/sdc conv=notrunc status=none
+}
+
 sums() { ( cd "$1" && rm -f SHA256SUMS && find . -type f ! -name SHA256SUMS | LC_ALL=C sort | xargs sha256sum > /tmp/sums && mv /tmp/sums SHA256SUMS ); }
 
 os() { printf 'ID=%s\nVERSION_ID="%s"\nPRETTY_NAME="%s %s"\n' "$1" "$2" "$1" "$2" > /etc/os-release; }
@@ -121,12 +143,12 @@ echo "--- installation"
 fresh; run "да\n1\nСТЕРЕТЬ\n0\n65\nдесять\n\n08\n"; check "installation" test $? -eq 0
 check "only the chosen disk is written to" test "$(sort -u /fake/writes)" = "$(printf 'mkfs /dev/sdc\nwipefs /dev/sdc')"
 says "limits for the number of cameras" "Нужно число от 1 до 64"
-says "first password" "0123456789abcdef0123456789abcdef"
+check "first password" grep -qE 'пароль: +[0-9a-f]{32}$' /tmp/log
 check "08 cameras are eight" grep -q PTMK_SHM_SIZE=1024m $R/compose/.env
 check "address for WebRTC" grep -q 192.168.1.20:8555 $R/config/config.yml
 check "settings are closed" test "$(stat -c %a $R $R/compose/.env | paste -sd,)" = 700,600
 check "Docker comes only from the kit" grep -q 'Dir::Etc::sourceparts=/dev/null' /fake/apt
-run ""; says "same kit again" "уже установлена"; silent "password is shown once" 0123456789abcdef
+run ""; says "same kit again" "уже установлена"; no_password "password is shown once"
 ptmk "" status; check "status is good" test $? -eq 0
 echo '2: enp1s0    inet 192.168.1.77/24 scope global enp1s0\ ' > /fake/ip
 ptmk "" status; says "status sees a new address" "сменился, был 192.168.1.20"
@@ -141,11 +163,12 @@ run "" /media/kit3; check "second try keeps the good copy" test "$good" = "$(sed
 run "" /media/kit2; says "kit of the running version after a broken update" "не закончено"
 cp -R "$good" /tmp/copy; echo x >> "$good/config.tgz"; ptmk "да\n" rollback; says "damaged copy" "ничего не изменено"; check "settings stay" test -s $R/config/config.yml
 rm -rf "$good"; cp -R /tmp/copy "$good"; ptmk "" rollback; says "closed input is no consent" "ввод закончился"; check "still version 3" grep -q palantirtmk:3 $R/compose/.env
+act after-update
 ptmk "да\n" rollback; check "rollback" grep -q palantirtmk:2 $R/compose/.env
-refuse "database is from before the update" grep -q "opened by 3" $R/config/frigate.db
-check "newer database is kept aside" grep -q "opened by 3" $R/backups/*-before-rollback/config/frigate.db
+check "database is from before the update" grep -qvE "3|^$" <<<"$(opened)"
+check "newer database is kept aside" bash -c "ls $R/backups/*-before-rollback/config/frigate.db"
 ptmk "да\n" rollback; says "no second rollback" "возвращаться не к чему"
-echo BROKEN >> $R/config/frigate.db; rm $R/config/broken-3; run "" /media/kit3; says "broken database: no update" "без проверенной копии настроек"
+break_database; rm $R/config/broken-3; run "" /media/kit3; says "broken database: no update" "без проверенной копии настроек"
 check "and version 2 runs on" test "$(cat /fake/docker/image /fake/docker/state | paste -sd,)" = palantirtmk:2,running
 ptmk "DELETE\nнет\n" uninstall; says "uninstall with a broken database keeps the only copy" "остались в $R-"
 check "the only copy is there" bash -c "test -s $R-*/config/frigate.db"
@@ -157,13 +180,95 @@ fresh; run "yes\n1\nERASE\n4\n"
 check "the second copy gets its own folder" bash -c "tar -tzf $R/backups/same-2/config.tgz | grep -q second"
 refuse "the first copy is unchanged" bash -c "ls $R/backups/same | grep part"
 
+echo "--- action log"
+says_log() { check "$1" grep -qF "$2" <<<"$(actions)"; }
+# (the rollback above) version 3 wrote into the log, the last entry only in -wal
+fresh; run "yes\n1\nERASE\n4\n"; run "" /media/kit2; act before; touch $R/config/broken-3; run "" /media/kit3; act after-update
+ptmk "да\n" rollback; says "rollback says that the log stays" "Журнал действий назад не вернётся"
+check "rollback keeps the newest log" test "$(actions)" = "start.1 start.2 before start.3 after-update start.2"
+check "and its chain is intact" intact
+act later; rm $R/config/broken-3 2>/dev/null; run "" /media/kit3; check "the next update goes on with it" test "$(actions)" = "start.1 start.2 before start.3 after-update start.2 later start.3"
+
+fresh; mkdir -p $R/config; cp $K/config/config.yml $R/config/; touch $R/config/nolog-1; run "yes\n1\nERASE\n4\n"; run "" /media/kit2; act entry
+ptmk "да\n" rollback; says "older version without a log: warning" "не ведёт журнал действий"
+check "the log is kept unchanged" test "$(actions)" = "start.2 entry"
+run "" /media/kit2; check "and goes on after the update" test "$(actions)" = "start.2 entry start.2"; check "chain is intact" intact
+
+fresh; run "yes\n1\nERASE\n4\n"; touch $R/config/newlog-2; run "" /media/kit2; check "newer log format" test "$(sql $R/config/action_log/action_log.db 'pragma user_version')" = 2
+ptmk "да\n" rollback; says "older version cannot write it: warning" "не умеет писать в нынешний журнал"
+check "the newer log is not changed" test "$(actions)" = "start.1 start.2"; check "the program refuses it" grep -q "action log: newer_version" /fake/docker/logs
+
+fresh; run "yes\n1\nERASE\n4\n"; run "" /media/kit2; act after-update
+aside=$R/backups/19990101-000000-before-rollback; mkdir -p $aside; mv $R/config $aside/config; echo "ROLLBACK_ASIDE=$aside" >> $R/state.env
+ptmk "да\n" rollback; check "power cut in the middle of a rollback" test "$(actions)" = "start.1 start.2 after-update start.1"
+
+fresh; run "yes\n1\nERASE\n4\n"; run "" /media/kit2; rm -r $R/config/action_log; act other
+ptmk "да\n" rollback; says "two different logs: warning" "ни один не продолжает другой"
+check "the present one stays" test "$(actions)" = "other start.1"; check "the other one is beside it" bash -c "ls $R/config/action_log.other-*/action_log.db"
+fresh; run "yes\n1\nERASE\n4\n"; run "" /media/kit2; echo damaged > $R/config/action_log/action_log.db
+ptmk "да\n" rollback; says "damaged log: rollback says so" "Оба сохранены"; check "damaged log is kept" bash -c "ls $R/config/action_log/*damaged*"
+check "the good older log is kept" bash -c "ls $R/config/action_log.other-*/action_log.db"
+
+echo "--- nightly copy"
+fresh; run "yes\n1\nERASE\n4\n"; check "first copy right after the installation" test "$(names nightly | wc -l)" = 1
+check "timer catches up" grep -q '^OnBootSec=' /etc/systemd/system/ptmk-backup.timer
+night() { bash $R/scripts/install.sh nightly > /tmp/log 2>&1; }
+night; check "one copy a night is enough" test "$(names nightly | wc -l)" = 1
+sed -i "s/^CREATED=.*/CREATED=$(( $(date +%s) - 90000 ))/" $SETTINGS/*/info.env; mkdir $SETTINGS/20990101-000000-nightly.part
+night; check "a copy cut off by a power cut does not count" test "$(names nightly | wc -l)" = 2
+echo "rtsp://admin:geheim@10.0.0.5" >> $R/config/config.yml; act entry
+python3 -c "
+import sqlite3, time
+db = sqlite3.connect('$R/config/frigate.db', isolation_level=None); db.execute('create table if not exists busy (n)')
+for n in range(100000): db.execute('insert into busy values (?)', (n,)); time.sleep(0.0005)" & writer=$!
+/usr/bin/sleep 0.5; ptmk "" backup; check "copy while the program writes" test $? -eq 0; kill $writer; wait 2>/dev/null
+last=$SETTINGS/$(names nightly | tail -n 1)
+check "owner and rights" test "$(find $last -type f -printf '%u %m\n' | sort -u)" = "root 600"
+check "folders are closed" test "$(find $SETTINGS -type d -printf '%m\n' | sort -u)" = 700
+rm -rf /tmp/x; mkdir /tmp/x; tar -xzf $last/config.tgz -C /tmp/x
+check "database in the copy is sound" test "$(sql /tmp/x/config/frigate.db 'pragma integrity_check')" = ok
+check "all numbers up to one moment, none missing" test "$(sql /tmp/x/config/frigate.db 'select count(*) = max(n) + 1 and count(*) > 10 from busy')" = 1
+check "log with the entries from the -wal" test "$(actions /tmp/x/config)" = "start.1 entry"
+check "no half files" test -z "$(ls -d $SETTINGS/*.part 2>/dev/null)"
+ptmk "" status; says "status shows the age" "копия настроек: меньше часа назад, проверена"
+mkdir $SETTINGS/19990101-000000-before-update $SETTINGS/19990101-000000-uninstall
+for i in 1 2 3 4 5 6 7 8 9; do ptmk "" backup; done
+check "seven nightly copies stay" test "$(names nightly | wc -l)" = 7
+check "copies of update and uninstall stay" test "$(names before-update | wc -l)$(names uninstall | wc -l)" = 11
+rmdir $SETTINGS/1999*; check "nothing was renamed" test -z "$(names kept)"
+sed -i "s/^CREATED=.*/CREATED=$(( $(date +%s) - 5 * 86400 ))/" $SETTINGS/*/info.env
+break_database; ptmk "" backup; check "broken database makes no copy, not even a half one" test "$(names nightly | wc -l)" = 7
+ptmk "" status; check "status is not good" test $? -ne 0; says "status shows an old copy and why" "СТАРАЯ, 5 дн. назад. копия не получилась"
+run "" /media/kit2; says "broken database: no update either" "без проверенной копии"
+fresh; run "yes\n1\nERASE\n4\n"; for i in 1 2 3; do ptmk "" backup; done; echo 1500 > /fake/free; ptmk "" backup
+says "full disk: refused" "мало места для копии"; check "the last copy stays" test "$(names nightly | wc -l)" = 1; rm /fake/free
+umount $A; ptmk "" backup; says "no disk: refused" "диск записей не подключён"; check "nothing on the system disk" test -z "$(ls -A $A)"
+
+echo "--- system disk is lost"
+fresh; run "yes\n1\nERASE\n4\n"; echo "# customer change" >> $R/config/config.yml; act one; ptmk "" backup; act lost; echo x > $A/recordings/video.mp4
+new_system_disk; : > /fake/writes; run "yes\n1\nyes\nyes\n4\n"
+says "the log is named in the question" "Журнал действий вернётся вместе с ними, по день и час копии"
+check "settings are back" grep -q "customer change" $R/config/config.yml; check "users are back" test "$(users)" = 1
+check "log is back up to the copy" test "$(actions)" = "start.1 one start.1"; check "chain is intact" intact
+check "recordings are there, nothing was erased" bash -c "test -s $A/recordings/video.mp4 && ! test -s /fake/writes"; no_password "old password stays"
+echo x >> "$SETTINGS/$(ls $SETTINGS | tail -n 1)/config.tgz"
+new_system_disk; run "yes\n1\nyes\nyes\n4\n"; says "damaged newest copy: the older one is taken" "беру более старую"; check "and works" test "$(users)" = 1
+new_system_disk; run "yes\n1\nyes\nno\n4\n"; check "answer no: a new log" test "$(actions)" = start.1
+for i in 1 2 3 4 5 6 7 8 9 10 11; do ptmk "" backup; done
+check "the only copies of the old log are kept" test "$(names kept | wc -l)" -ge 1; check "and seven nightly ones" test "$(names nightly | wc -l)" = 7
+kept=$(names kept | tail -n 1); rm -rf /tmp/x; mkdir /tmp/x; tar -xzf "$SETTINGS/$kept/config.tgz" -C /tmp/x; check "the old log is in them" grep -q one <<<"$(actions /tmp/x/config)"
+# leftovers of a first try without config.yml, with a newer log than the copy
+fresh; run "yes\n1\nERASE\n4\n"; ptmk "" backup; act newer; cp -a $R/config/action_log /tmp/newer-log
+new_system_disk; mkdir -p $R/config; cp -a /tmp/newer-log $R/config/action_log; run "yes\n1\nyes\nyes\n4\n"
+check "a newer log is not overwritten by the copy" test "$(actions)" = "start.1 newer start.1"
+
 echo "--- uninstall"
 fresh; run "yes\n1\nERASE\n4\n"; ptmk "delete\n" uninstall; says "wrong word" "ничего не удалено"
 ptmk "DELETE\n\n" uninstall; says "recordings stay" "Записи видео остались"; refuse "program is gone" test -e $R
 check "fstab is clean" test "$(cat /etc/fstab)" = 'UUID=x / ext4 defaults 0 1'
-check "settings are on the archive disk" bash -c 'test -s /fake/content/sdc/ptmk-settings/*/config.tgz'
-: > /fake/writes; run "yes\n1\nyes\nyes\n4\n"; check "installation with the old settings" test "$(grep -c '^user$' $R/config/frigate.db)" = 1
-check "nothing was erased" test ! -s /fake/writes; says "earlier passwords" "прежними именами и паролями"; silent "no new password" 0123456789abcdef
+check "settings are on the archive disk" bash -c 'ls /fake/content/sdc/ptmk-settings/*-uninstall/config.tgz'
+: > /fake/writes; run "yes\n1\nyes\nyes\n4\n"; check "installation with the old settings" test "$(users) $(opened)" = "1 1 1"
+check "nothing was erased" test ! -s /fake/writes; says "earlier passwords" "прежними именами и паролями"; no_password "no new password"
 umount $A; ptmk "" status; says "disk is missing" "НЕ ПОДКЛЮЧЁН"
 ptmk "DELETE\n" uninstall; says "without the disk the settings stay" "остались в $R-"
 

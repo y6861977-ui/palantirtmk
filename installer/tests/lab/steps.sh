@@ -11,7 +11,7 @@ step_prepare() {
   for t in wipefs mkfs.ext4 blockdev; do install -m 755 /lab/shims/write-guard "/usr/local/sbin/$t"; done
   local stick
   stick=$(bash /lab/disks.sh add stick)
-  mkfs.ext4 -q -F "$stick" && mount "$stick" /media && cp -R /kits/. /media/
+  mkfs.ext4 -q -F "$stick" && mount "$stick" /media
   bash /lab/disks.sh add archive >/dev/null
   local sys
   sys=$(bash /lab/disks.sh add system)
@@ -99,19 +99,20 @@ python_md() {
 }
 
 step_kit() {
-  cp -R /media/kit1 /kits/bad
-  echo x > /kits/bad/docker/docker-0.deb
-  run /tmp/k1 "" bash /kits/bad/install.sh; check "extra file in the kit is refused" has /tmp/k1 "лишние файлы"
-  rm /kits/bad/docker/docker-0.deb; echo 'touch /tmp/pwned' >> /kits/bad/kit.env
-  run /tmp/k2 "" bash /kits/bad/install.sh; check "changed kit is refused" has /tmp/k2 "повреждены или изменены"
+  cp -R /media/kit1 /media/bad
+  echo x > /media/bad/docker/docker-0.deb
+  run /tmp/k1 "" bash /media/bad/install.sh; check "extra file in the kit is refused" has /tmp/k1 "лишние файлы"
+  rm /media/bad/docker/docker-0.deb; echo 'touch /tmp/pwned' >> /media/bad/kit.env
+  run /tmp/k2 "" bash /media/bad/install.sh; check "changed kit is refused" has /tmp/k2 "повреждены или изменены"
   refuse "kit.env is not executed" test -e /tmp/pwned
-  rm -rf /kits/bad
+  rm -rf /media/bad
   refuse "nothing was installed" test -e "$R/compose"
 }
 
 step_install() {
   local archive other n m
-  archive=$(bash /lab/disks.sh dev archive); other=$(bash /lab/disks.sh dev other)
+  archive=$(bash /lab/disks.sh dev archive)
+  other=$(bash /lab/disks.sh dev other) || { other=$(bash /lab/disks.sh add other); mkfs.xfs -q -f "$other"; }
   n=$(number_of "$archive"); m=$(number_of "$other")
 
   run /tmp/i0 "yes\n$n\n" bash /media/kit1/install.sh
@@ -136,8 +137,9 @@ step_install() {
   refuse "another account cannot read the settings" setpriv --reuid 65534 --clear-groups cat "$R/config/config.yml"
   check "server address is in the settings" grep -qE '^ +- ([0-9]+\.){3}[0-9]+:8555$' "$R/config/config.yml"
   check "archive is in fstab once" test "$(grep -c " $A " /etc/fstab)" = 1
-  check "recordings go to the archive disk" wait_for 20 test -s "$A/recordings/recordings/segments.log"
+  check "recordings go to the archive disk" wait_for 20 recorded
   check "status is good" ptmk status
+  check "first copy of the settings is made" test "$(nightly)" = 1
 }
 
 step_again() {
@@ -168,12 +170,58 @@ step_update() {
   check "settings are still there" has "$R/config/config.yml" "customer change"
   cp /tmp/good.tgz "$backup/config.tgz"
   run /tmp/r1 "no\n" ptmk rollback; check "rollback can be cancelled" has /tmp/r1 "отменено"
+  local before; before=$(last_action)
   run /tmp/r2 "да\n" ptmk rollback || { bad "rollback"; tail -n 30 /tmp/r2; return; }
   check "version 2 runs again" test "$(docker inspect -f '{{.Config.Image}}' palantirtmk)" = palantirtmk:standin-2
   check "database is from before the update" test "$(db "select count(*) from opened where version='3'")" = 0
   check "settings are back" has "$R/config/config.yml" "customer change"
+  check "action log did not go back" test "$(last_action)" -ge "$before"
+  check "action log knows the broken version" grep -q "start.3 " <<<"$(actions) "
+  check "chain of the action log is intact" intact
   check "newer settings were kept aside" bash -c "ls -d $R/backups/*-before-rollback/config"
-  check "recordings untouched" test -s "$A/recordings/recordings/segments.log"
+  check "recordings untouched" recorded
+}
+
+step_nightly() { # as systemd does it at night, while the system records
+  check "timer is on" systemctl is-active ptmk-backup.timer
+  systemctl start ptmk-backup.service
+  check "no second copy in the same night" test "$(nightly)" = 1
+  a_day_later
+  check "copy by the service" systemctl start ptmk-backup.service
+  check "one more copy" test "$(nightly)" = 2
+  check "recording went on" healthy
+  local last; last=$(find "$A/ptmk-settings" -maxdepth 1 -name '*-nightly' | sort | tail -n 1)
+  check "only root can read it" test "$(find "$last" -type f -printf '%u %m\n' | sort -u)" = "root 600"
+  rm -rf /tmp/copy; mkdir /tmp/copy; tar -xzf "$last/config.tgz" -C /tmp/copy
+  check "database in the copy is sound" test "$(db 'pragma integrity_check' /tmp/copy/config)" = ok
+  check "recordings are listed in it" test "$(db 'select count(*) from recordings' /tmp/copy/config)" -gt 5
+  run /tmp/st "" ptmk status; check "status shows the copy" has /tmp/st "копия настроек: меньше часа назад"
+  # the computer was off at night; five minutes are too long for the test
+  a_day_later
+  mkdir -p /etc/systemd/system/ptmk-backup.timer.d
+  printf '[Timer]\nOnBootSec=15s\n' > /etc/systemd/system/ptmk-backup.timer.d/lab.conf
+}
+a_day_later() { sed -i "s/^CREATED=.*/CREATED=$(( $(date +%s) - 90000 ))/" "$A"/ptmk-settings/*-nightly/info.env; }
+
+step_before_loss() {
+  echo "# last customer change" >> "$R/config/config.yml"
+  sleep 8
+  check "last night's copy" ptmk backup
+  last_action > "$A/lab-last-action"
+}
+
+step_lost() { # a new computer, only the archive disk is the old one
+  local n files; n=$(number_of "$(bash /lab/disks.sh dev archive)")
+  run /tmp/lost "yes\n$n\nyes\nyes\n4\n" bash /media/kit1/install.sh || { bad "installation after the loss"; tail -n 40 /tmp/lost; return; }
+  check "it offers the copy with the log" has /tmp/lost "Журнал действий вернётся вместе с ними"
+  check "system is healthy" healthy
+  check "settings are back" has "$R/config/config.yml" "last customer change"
+  check "users are back" test "$(db "select count(*) from user")" = 1
+  check "no new password" hasnt /tmp/lost "Первый вход"
+  check "recordings are visible again" visible
+  check "action log goes on" test "$(last_action)" -ge "$(cat "$A/lab-last-action")"
+  check "chain of the action log is intact" intact
+  check "status is good" ptmk status
 }
 
 step_power_no_disk() { # after a hard stop, archive disk missing at boot
@@ -190,6 +238,7 @@ step_power_no_disk() { # after a hard stop, archive disk missing at boot
 step_power() { # after a hard stop with all disks
   check "system starts by itself" wait_for 100 healthy
   check "archive disk is mounted" mountpoint -q "$A"
+  check "the missed night is made up for" wait_for 120 bash -c "test \$(find $A/ptmk-settings -maxdepth 1 -name '*-nightly' | wc -l) -ge 3"
   check "password is not asked again, data is there" test "$(db "select count(*) from user")" = 1
 }
 
@@ -210,7 +259,7 @@ step_uninstall() {
   run /tmp/re "yes\n$n\nyes\nyes\n8\n" bash /media/kit2/install.sh || { bad "installation with old settings"; tail -n 30 /tmp/re; return; }
   check "settings came back from the archive disk" has "$R/config/config.yml" "customer change"
   check "database came back" test "$(db "select count(*) from user")" = 1
-  check "old recordings are still there" test -s "$A/recordings/recordings/segments.log"
+  check "old recordings are still there" recorded
 
   run /tmp/un2 "УДАЛИТЬ\nСТЕРЕТЬ-АРХИВ\n" ptmk uninstall
   check "message after erasing is right" has /tmp/un2 "Записи видео стёрты"

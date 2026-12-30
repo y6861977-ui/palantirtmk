@@ -16,8 +16,22 @@ has() { grep -qF -- "$2" "$1"; }
 hasnt() { ! grep -qF -- "$2" "$1"; }
 db() { # db <sql> [file]: ask the database with the python of the stand-in image
   docker run --rm --network none --entrypoint python3 -v "${2:-$R/config}:/c" palantirtmk:standin-1 -c \
-    "import sqlite3, sys; print(' '.join(str(r[0]) for r in sqlite3.connect('/c/frigate.db').execute(sys.argv[1])))" "$1"
+    "import sqlite3, sys; print(' '.join(str(r[0]) for r in sqlite3.connect('/c/${3:-frigate.db}').execute(sys.argv[1])))" "$1"
 }
+actions() { db "select distinct action from action_log where action != 'tick' order by seq" "$R/config" action_log/action_log.db; }
+last_action() { db "select max(seq) from action_log" "$R/config" action_log/action_log.db; }
+intact() { # the program's own check of the chain
+  docker run --rm --network none --entrypoint python3 -e PYTHONPATH=/app -v "$R/config:/c" palantirtmk:standin-1 -c \
+    "from storage import ActionLog; r = ActionLog.open('/c/action_log/action_log.db').verify(); raise SystemExit(not r.valid)"
+}
+recorded() { find "$A/recordings/recordings" -name '*.mp4' | grep -q .; }
+visible() { # every recording in the list exists on the disk, and there are some
+  docker exec palantirtmk python3 -c "
+import os, sqlite3
+names = [r[0] for r in sqlite3.connect('/config/frigate.db').execute('select path from recordings')]
+raise SystemExit(not (len(names) > 5 and all(os.path.exists('/media/frigate/' + n) for n in names)))"
+}
+nightly() { find "$A/ptmk-settings" -maxdepth 1 -name '*-nightly' | wc -l; }
 wait_for() { # wait_for <seconds> <command...>
   local end=$((SECONDS + $1)); shift
   until "$@" >/dev/null 2>&1; do [ "$SECONDS" -lt "$end" ] || return 1; sleep 1; done

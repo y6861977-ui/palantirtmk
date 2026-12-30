@@ -73,7 +73,7 @@ mkdir -p "$WORK/docker" "$WORK/compose" "$WORK/config" "$WORK/scripts"
 
 log "copying scripts and settings"
 cp "$HERE/kit-install.sh" "$WORK/install.sh"
-cp "$HERE/install.sh" "$HERE/ptmk" "$HERE/guard-and-start.sh" "$WORK/scripts/"
+cp "$HERE/install.sh" "$HERE/ptmk" "$HERE/guard-and-start.sh" "$HERE/settings.py" "$WORK/scripts/"
 cp "$SRC/compose/docker-compose.yml" "$WORK/compose/"
 cp "$SRC/compose/config/config.yml" "$WORK/config/"
 cp "$SRC/docs/installer-guide-ru.md" "$WORK/GUIDE-RU.txt"

@@ -4,13 +4,14 @@
 # From the USB kit:   sudo bash install.sh        install, or update
 # On the server:      sudo ptmk status            is everything working?
 #                     sudo ptmk address           the server got a new address
+#                     sudo ptmk backup            copy the settings to the archive disk now
 #                     sudo ptmk rollback          back to the version before the update
 #                     sudo ptmk support-info      report without passwords
 #                     sudo ptmk uninstall         remove, keep recordings and settings
 #
 # Messages are in Russian for the installer person. Two rules guide the code:
 # when in doubt about a disk, refuse it; never delete the only copy of the
-# settings, the users or the database.
+# settings, the users, the database or the action log.
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -29,11 +30,16 @@ STATE_FILE="$PTMK_ROOT/state.env"
 PENDING_FORMAT="$PTMK_ROOT/format-pending"
 SETTINGS_ON_ARCHIVE="$PTMK_ARCHIVE/ptmk-settings"
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVER_TZ=Asia/Ashgabat
+KEEP_NIGHTLY=7
 
 TMP=""
 HINT=""
 FAILED_AT=""
+REASON=""
+IN_BACKUP=""
+HALF_COPY=""
 
 # ---------------------------------------------------------------------------
 # helpers
@@ -41,11 +47,16 @@ FAILED_AT=""
 say() { printf '%s\n' "$*"; }
 log() { printf '\n==> %s\n' "$*"; }
 warn() { printf 'ВНИМАНИЕ: %s\n' "$*" >&2; }
-die() { FAILED_AT=""; printf '\nОШИБКА: %s\n' "$*" >&2; exit 1; }
+die() { FAILED_AT=""; REASON="$*"; printf '\nОШИБКА: %s\n' "$*" >&2; exit 1; }
 
 # shellcheck disable=SC2317  # called by the trap
 on_exit() {
   local rc=$?
+  # "ptmk status" shows why the last nightly copy failed
+  if [ "$rc" -ne 0 ] && [ -n "$IN_BACKUP" ]; then
+    [ -z "$HALF_COPY" ] || rm -rf --one-file-system "$HALF_COPY"
+    echo "${REASON:-неожиданная остановка, строка ${FAILED_AT:-?}}" > "$PTMK_ROOT/backup-error" 2>/dev/null || true
+  fi
   if [ -n "$TMP" ]; then
     umount "$TMP/peek" 2>/dev/null || true
     rm -rf --one-file-system "$TMP"
@@ -99,7 +110,9 @@ need_root() { [ "$(id -u)" -eq 0 ] || die "запустите с sudo"; }
 
 take_lock() {
   exec 9> "${PTMK_LOCK:-/run/ptmk-install.lock}"
-  flock -n 9 || die "установщик уже запущен в другом окне"
+  flock -n 9 && return 0
+  say "Идёт копирование настроек, или установщик открыт в другом окне. Жду до 10 минут."
+  flock -w "${1:-600}" 9 || die "установщик уже запущен в другом окне"
 }
 
 # read one KEY=value; the files are never executed
@@ -471,6 +484,7 @@ choose_archive_disk() {
     fi
     say ""
     say "  ВСЁ на этом диске будет стёрто без возврата:"
+    if [ "$OLD_ARCHIVE" = yes ]; then say "  записи, копии настроек и прежний журнал действий."; fi
     say "  $(describe_disk "$dev")"
     if [ -n "$CONTENT" ]; then printf '%s' "$CONTENT"; else say "      пустой"; fi
     ask "Чтобы стереть, введите большими буквами ERASE или СТЕРЕТЬ. Что-то другое: вернуться к списку"
@@ -588,6 +602,64 @@ load_image() {
 # ---------------------------------------------------------------------------
 # settings: copies, checks, restore
 # ---------------------------------------------------------------------------
+# settings_tool <image> <docker options...> -- <arguments>: settings.py of this
+# kit, run by the Python of the image
+settings_tool() {
+  local image="$1" opts=()
+  shift
+  while [ "$1" != -- ]; do opts+=("$1"); shift; done
+  shift
+  docker run --rm -i --network none --memory 512m --cpu-shares 128 --entrypoint python3 \
+    "${opts[@]}" "$image" - "$@" < "$SCRIPT_DIR/settings.py"
+}
+
+# LOG of a settings folder: none, damaged or <last number>:<hash>:<schema>
+log_of() { # log_of <config folder> <image>
+  local out
+  out=$(settings_tool "$2" -v "$1:/check" -- check /check 2>/dev/null) || true
+  out=$(sed -n 's/^LOG=//p' <<<"$out")
+  printf '%s\n' "${out:-damaged}"
+}
+
+# does the action log in this folder continue the other one? (log_of <...>)
+log_knows() { # log_knows <config folder> <image> <LOG of the other>
+  [ -n "$(settings_tool "$2" -v "$1:/check" -- knows /check "$3" 2>/dev/null || true)" ]
+}
+
+log_empty() { case "$1" in none|0:*) return 0 ;; esac; return 1; }
+
+# The action log is kept for ever: settings that go back in time must not take
+# it with them. keep_newest_log <other config folder> <config folder that will be
+# used> <image> <other|used>: the last word decides between two logs of which
+# neither continues the other; the other one is kept beside it, in
+# action_log.other-<time>. Nothing is deleted from the first folder.
+keep_newest_log() {
+  local other="$1" used="$2" image="$3" prefer="$4" a b beside
+  a=$(log_of "$other" "$image")
+  b=$(log_of "$used" "$image")
+  # a damaged file is a log too; the program puts it aside and says so
+  if log_empty "$a"; then return 0; fi
+  if ! log_empty "$b"; then
+    if [ "$b" != damaged ] && [ "$a" != damaged ] && log_knows "$other" "$image" "$b"; then
+      :
+    elif [ "$a" != damaged ] && [ "$b" != damaged ] && log_knows "$used" "$image" "$a"; then
+      return 0
+    else
+      warn "есть два журнала действий, и ни один не продолжает другой. Оба сохранены, сообщите в поддержку"
+      beside=$(new_path "$used/action_log.other-$(date +%Y%m%d-%H%M%S)")
+      if [ "$prefer" = used ]; then
+        cp -a "$other/action_log" "$beside" || die "журнал действий не скопировался"
+        return 0
+      fi
+      mv -T "$used/action_log" "$beside" || die "журнал действий не скопировался"
+    fi
+  fi
+  rm -rf "$used/action_log"
+  cp -a "$other/action_log" "$used/action_log"
+  diff -r "$other/action_log" "$used/action_log" >/dev/null || die "журнал действий не скопировался"
+  sync
+}
+
 # unpack_settings <folder with config.tgz> <new folder> <image>: unpack and
 # prove that the copy is complete and the database is sound
 unpack_settings() {
@@ -597,11 +669,22 @@ unpack_settings() {
   ( cd "$from" && sha256sum -c --quiet --strict config.sha256 ) 2>/dev/null || return 1
   tar -xzpf "$from/config.tgz" -C "$to" || return 1
   [ -s "$to/config/config.yml" ] || return 1
-  [ -f "$to/config/frigate.db" ] || return 0
-  docker run --rm --network none --entrypoint python3 -v "$to/config:/check" "$image" -c '
-import sqlite3, sys
-db = sqlite3.connect("/check/frigate.db")
-sys.exit(db.execute("pragma integrity_check").fetchone()[0] != "ok")' 2>/dev/null
+  COPY_LOG=$(settings_tool "$image" -v "$to/config:/check" -- check /check 2>/dev/null) || return 1
+  COPY_LOG=$(sed -n 's/^LOG=//p' <<<"$COPY_LOG")
+}
+
+# finish_copy <folder.part>: it holds config.tgz; add the rest and check it
+finish_copy() {
+  local part="$1" image
+  image=$(value "$ENV_FILE" PTMK_IMAGE)
+  ( cd "$part" && sha256sum config.tgz > config.sha256 ) || return 1
+  cp "$COMPOSE_FILE" "$ENV_FILE" "$part/" || return 1
+  unpack_settings "$part" "$part/check" "$image" || return 1
+  rm -rf "$part/check"
+  printf 'IMAGE=%s\nKIT_BUILT_AT=%s\nCREATED=%s\nLOG=%s\n' \
+    "$image" "$(state RUNNING_BUILT_AT)" "$(date +%s)" "$COPY_LOG" > "$part/info.env" || return 1
+  find "$part" -type f -exec chmod 600 {} + || return 1
+  sync
 }
 
 stop_system() {
@@ -620,14 +703,130 @@ copy_settings() {
   rm -rf "$part"
   mkdir -p "$part"
   tar -czpf "$part/config.tgz" -C "$PTMK_ROOT" config || return 1
-  ( cd "$part" && sha256sum config.tgz > config.sha256 ) || return 1
-  cp "$COMPOSE_FILE" "$ENV_FILE" "$part/" || return 1
-  printf 'IMAGE=%s\nKIT_BUILT_AT=%s\n' "$(value "$ENV_FILE" PTMK_IMAGE)" "$(state KIT_BUILT_AT)" > "$part/info.env"
-  unpack_settings "$part" "$part/check" "$(value "$ENV_FILE" PTMK_IMAGE)" \
-    || { warn "копия настроек не прошла проверку, база данных может быть повреждена"; return 1; }
-  rm -rf "$part/check"
-  sync
+  finish_copy "$part" || { warn "копия настроек не прошла проверку, база данных может быть повреждена"; return 1; }
   mv -T "$part" "$BACKUP"
+}
+
+# ---------------------------------------------------------------------------
+# copies on the archive disk, for the day when the system disk dies
+# ---------------------------------------------------------------------------
+archive_ready() { mountpoint -q "$PTMK_ARCHIVE" && [ -f "$PTMK_ARCHIVE/.ptmk-archive" ]; }
+
+# names of the copies, oldest first; the names begin with the time
+copies() { # copies [pattern]
+  [ -d "$SETTINGS_ON_ARCHIVE" ] || return 0
+  find "$SETTINGS_ON_ARCHIVE" -mindepth 1 -maxdepth 1 -type d ! -name '*.part' -name "${1:-*}" -printf '%f\n' | LC_ALL=C sort
+}
+
+# The archive disk is meant to be nearly full of recordings. Two GB stay free,
+# the program deletes old recordings before it needs them.
+archive_has_room() { [ "$(free_mb "$PTMK_ARCHIVE")" -ge $(($1 + 2048)) ]; }
+
+# copy the checked copy in $BACKUP to the archive disk
+copy_to_archive() {
+  local part target
+  archive_ready || return 1
+  archive_has_room "$(du -sm "$BACKUP" | cut -f1)" || return 1
+  mkdir -p "$SETTINGS_ON_ARCHIVE"
+  target=$(new_path "$SETTINGS_ON_ARCHIVE/$(basename "$BACKUP")")
+  part="$target.part"
+  rm -rf "$part"
+  cp -R "$BACKUP" "$part" && sync && cmp -s "$BACKUP/config.tgz" "$part/config.tgz" || return 1
+  mv -T "$part" "$target"
+}
+
+# Drop old nightly copies, but never the only copy of entries of the action log:
+# a copy whose log is not continued by the present one is renamed and stays.
+# drop_nightly <how many to keep>
+drop_nightly() {
+  local name log
+  while read -r name; do
+    log=$(value "$SETTINGS_ON_ARCHIVE/$name/info.env" LOG)
+    if [ "$log" = none ] || { [ -n "$log" ] && [ "$log" != damaged ] \
+      && log_knows "$CONFIG_DIR" "$(value "$ENV_FILE" PTMK_IMAGE)" "$log"; }; then
+      rm -rf --one-file-system "${SETTINGS_ON_ARCHIVE:?}/$name"
+    else
+      mv -T "$SETTINGS_ON_ARCHIVE/$name" "$(new_path "$SETTINGS_ON_ARCHIVE/${name%-nightly*}-kept")"
+    fi
+  done < <(copies '*-nightly*' | head -n "-$1")
+}
+
+# a copy while the system is recording
+nightly_copy() {
+  local size part keep image name
+  archive_ready || die "диск записей не подключён"
+  mkdir -p "$SETTINGS_ON_ARCHIVE"
+  find "$SETTINGS_ON_ARCHIVE" -mindepth 1 -maxdepth 1 -name '*.part' -exec rm -rf --one-file-system {} +
+  # needed for a moment: the copy, its archive and the unpacked check
+  size=$(( $(du -sm "$CONFIG_DIR" 2>/dev/null | cut -f1) * 3 ))
+  keep=$((KEEP_NIGHTLY - 1))
+  while ! archive_has_room "$size"; do
+    [ "$keep" -ge 1 ] || die "на диске записей мало места для копии, нужно $((size + 2048)) МБ"
+    drop_nightly "$keep"
+    keep=$((keep - 1))
+  done
+  image=$(value "$ENV_FILE" PTMK_IMAGE)
+  name=$(new_path "$SETTINGS_ON_ARCHIVE/$(date +%Y%m%d-%H%M%S)-nightly")
+  part="$name.part"
+  HALF_COPY="$part"
+  mkdir -p "$part/snapshot" || die "диск записей не принимает файлы"
+  docker rm -f ptmk-copy >/dev/null 2>&1 || true
+  settings_tool "$image" --name ptmk-copy -v "$CONFIG_DIR:/from" -v "$part/snapshot:/to" -- snapshot /from /to/config >/dev/null \
+    || die "копия не получилась, база данных может быть повреждена"
+  tar -czpf "$part/config.tgz" -C "$part/snapshot" config || die "копия не записалась"
+  rm -rf "$part/snapshot"
+  finish_copy "$part" || die "копия не прошла проверку"
+  mv -T "$part" "$name" || die "копия не записалась"
+  sync
+  drop_nightly "$KEEP_NIGHTLY"
+  rm -f "$PTMK_ROOT/backup-error"
+  say "  Копия настроек, пользователей и журнала действий: $name"
+}
+
+cmd_backup() {
+  need_root
+  take_lock 7200
+  [ -f "$CONFIG_DIR/config.yml" ] && [ -f "$ENV_FILE" ] || die "система не установлена"
+  IN_BACKUP=yes
+  nightly_copy
+}
+
+# run by ptmk-backup.timer: only if there is no finished copy since the last 03:30
+cmd_nightly() {
+  local due created last
+  need_root
+  due=$(date -d "today 03:30" +%s)
+  [ "$due" -le "$(date +%s)" ] || due=$(date -d "yesterday 03:30" +%s)
+  if archive_ready; then
+    last=$(copies '*-nightly*' | tail -n 1)
+    [ -z "$last" ] || created=$(value "$SETTINGS_ON_ARCHIVE/$last/info.env" CREATED)
+    if [ "${created:-0}" -ge "$due" ]; then say "  Копия за эту ночь уже есть."; return 0; fi
+  fi
+  cmd_backup
+}
+
+show_last_copy() { # for "ptmk status"; 1: there is something to do
+  local last created hours text log
+  last=$(copies | grep -v -e '-kept' | tail -n 1 || true)
+  if [ -z "$last" ]; then
+    say "  копия настроек: НЕТ. Сделайте: sudo ptmk backup"
+    return 1
+  fi
+  created=$(value "$SETTINGS_ON_ARCHIVE/$last/info.env" CREATED)
+  hours=$(( ($(date +%s) - ${created:-0}) / 3600 ))
+  text="$hours ч назад"
+  [ "$hours" -ge 1 ] || text="меньше часа назад"
+  [ "$hours" -lt 48 ] || text="$((hours / 24)) дн. назад"
+  log=$(value "$SETTINGS_ON_ARCHIVE/$last/info.env" LOG)
+  if [ "$log" = damaged ]; then
+    say "  журнал действий: ПОВРЕЖДЁН. Позвоните в поддержку"
+    return 1
+  elif [ "$hours" -ge 50 ]; then
+    say "  копия настроек: СТАРАЯ, $text. $(cat "$PTMK_ROOT/backup-error" 2>/dev/null || true)"
+    say "                 Сделайте новую: sudo ptmk backup"
+    return 1
+  fi
+  say "  копия настроек: $text, проверена, на диске записей"
 }
 
 # asked with the other questions, done after the program is loaded
@@ -636,24 +835,49 @@ ask_old_settings() {
   # no settings yet, so no earlier attempt has shown or restored a password
   [ -e "$CONFIG_DIR/config.yml" ] || save_state "PASSWORD_SHOWN="
   [ ! -e "$CONFIG_DIR/config.yml" ] && [ -d "$SETTINGS_ON_ARCHIVE" ] || return 0
-  local last built
-  last=$(find "$SETTINGS_ON_ARCHIVE" -mindepth 1 -maxdepth 1 -type d ! -name '*.part' | sort | tail -n 1)
+  local name last="" built log
+  # the newest copy that is complete
+  while read -r name; do
+    if ( cd "$SETTINGS_ON_ARCHIVE/$name" && sha256sum -c --quiet --strict config.sha256 ) >/dev/null 2>&1; then
+      last="$SETTINGS_ON_ARCHIVE/$name"
+      break
+    fi
+    warn "копия $name повреждена, беру более старую"
+  done < <(copies | tac)
   [ -n "$last" ] || return 0
   log "Настройки прошлой установки"
   built=$(value "$last/info.env" KIT_BUILT_AT)
   if [[ "$built" > "$KIT_BUILT_AT" ]]; then
     die "на диске настройки более новой версии ($(value "$last/info.env" IMAGE)). Попросите набор этой версии или новее"
   fi
-  say "  На диске архива есть настройки, пользователи и список записей: $(basename "$last")."
-  if ask_yes "Вернуть их? Если нет, старые записи не будут видны в программе"; then RESTORE="$last"; fi
+  log=$(value "$last/info.env" LOG)
+  say "  На диске архива есть копия от $(TZ='<+05>-5' date -d "@$(value "$last/info.env" CREATED)" '+%d.%m.%Y %H:%M')."
+  say "  В ней камеры, пользователи с паролями, список записей и журнал действий."
+  if [ "$log" = none ]; then
+    say "  Журнала действий в этой копии нет, он начнётся заново."
+  else
+    say "  Журнал действий вернётся вместе с ними, по день и час копии. Того, что"
+    say "  было записано в него позже, в копии нет, и программа может об этом предупредить."
+  fi
+  say "  Если ответить «нет», старые записи не будут видны в программе, а журнал"
+  say "  начнётся заново. Прежний журнал останется в копии на диске архива."
+  if ask_yes "Вернуть настройки?"; then RESTORE="$last"; fi
 }
 
 restore_old_settings() {
   [ -n "$RESTORE" ] || return 0
+  local aside=""
   unpack_settings "$RESTORE" "$PTMK_ROOT/config.restore" "$IMAGE" || die "копия настроек повреждена: $RESTORE"
-  save_state "PASSWORD_SHOWN=restored"
   rmdir "$CONFIG_DIR" 2>/dev/null || true
-  mv "$PTMK_ROOT/config.restore/config" "$CONFIG_DIR"
+  if [ -e "$CONFIG_DIR" ]; then
+    # leftovers without config.yml; a log in them may be newer than the copy
+    keep_newest_log "$CONFIG_DIR" "$PTMK_ROOT/config.restore/config" "$IMAGE" used
+    mkdir -p "$PTMK_ROOT/backups"
+    aside=$(new_path "$PTMK_ROOT/backups/unfinished-$(date +%Y%m%d-%H%M%S)")
+    mv -T "$CONFIG_DIR" "$aside"
+  fi
+  save_state "PASSWORD_SHOWN=restored"
+  mv -T "$PTMK_ROOT/config.restore/config" "$CONFIG_DIR"
   rm -rf "$PTMK_ROOT/config.restore"
 }
 
@@ -682,6 +906,7 @@ install_files() {
   write_file "$COMPOSE_FILE" < "$KIT_DIR/compose/docker-compose.yml"
   write_file "$PTMK_ROOT/scripts/install.sh" 700 < "$KIT_DIR/scripts/install.sh"
   write_file "$PTMK_ROOT/scripts/guard-and-start.sh" 700 < "$KIT_DIR/scripts/guard-and-start.sh"
+  write_file "$PTMK_ROOT/scripts/settings.py" 600 < "$KIT_DIR/scripts/settings.py"
   write_file /usr/local/bin/ptmk 755 < "$KIT_DIR/scripts/ptmk"
   local unit
   unit=$(systemd-escape --path --suffix=mount "$PTMK_ARCHIVE")
@@ -708,8 +933,38 @@ TimeoutStopSec=90
 [Install]
 WantedBy=multi-user.target
 EOF
+  # OnBootSec: a night without power is made up for after the next start. The
+  # service looks for a finished copy itself; systemd's own memory (Persistent)
+  # would also count one that a power cut has interrupted.
+  # Restart: the archive disk or Docker may not be ready at that moment.
+  write_file /etc/systemd/system/ptmk-backup.service 644 <<EOF
+[Unit]
+Description=palantirtmk copy of the settings on the archive disk
+After=docker.service ptmk.service $unit
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env bash $PTMK_ROOT/scripts/install.sh nightly
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=3h
+Restart=on-failure
+RestartSec=15min
+EOF
+  write_file /etc/systemd/system/ptmk-backup.timer 644 <<EOF
+[Unit]
+Description=palantirtmk copy of the settings every night
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+OnBootSec=5min
+
+[Install]
+WantedBy=timers.target
+EOF
   systemctl daemon-reload
   systemctl enable ptmk.service >/dev/null 2>&1 || die "не смог включить автозапуск"
+  systemctl enable --now ptmk-backup.timer >/dev/null 2>&1 || die "не смог включить ночную копию"
 }
 
 # ---------------------------------------------------------------------------
@@ -771,6 +1026,7 @@ show_address() {
 # commands
 # ---------------------------------------------------------------------------
 cmd_install() {
+  local unfinished
   need_root
   take_lock
   verify_kit
@@ -804,19 +1060,22 @@ cmd_install() {
     && [ -z "$(first_password)" ]; then
     stop_system
     mkdir -p "$PTMK_ROOT/backups"
-    mv -T "$CONFIG_DIR" "$(new_path "$PTMK_ROOT/backups/unfinished-$(date +%Y%m%d-%H%M%S)")"
+    unfinished=$(new_path "$PTMK_ROOT/backups/unfinished-$(date +%Y%m%d-%H%M%S)")
+    mv -T "$CONFIG_DIR" "$unfinished"
     mkdir -p "$CONFIG_DIR"
+    keep_newest_log "$unfinished" "$CONFIG_DIR" "$IMAGE" other
     write_file "$CONFIG_DIR/config.yml" < "$KIT_DIR/config/config.yml"
   fi
 
   apply_address
   write_env
-  save_state "KIT_BUILT_AT=$KIT_BUILT_AT"
+  save_state "KIT_BUILT_AT=$KIT_BUILT_AT" "RUNNING_BUILT_AT=$KIT_BUILT_AT"
   install_files
   start_system
   wait_healthy
   save_state "INSTALLED_IMAGE=$IMAGE" "INSTALLED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   HINT=""
+  ( nightly_copy ) || warn "первая копия настроек не получилась. Повторите позже: sudo ptmk backup"
   log "Готово"
   case "$(state PASSWORD_SHOWN)" in
     restored) say "  Входите с прежними именами и паролями." ;;
@@ -864,6 +1123,7 @@ update_system() {
     fi
     save_state "PREVIOUS_IMAGE=$current" "PREVIOUS_BACKUP=$BACKUP" \
       "PREVIOUS_KIT_BUILT_AT=$(state KIT_BUILT_AT)" "UPDATE_TO=$IMAGE"
+    copy_to_archive || warn "копия есть только на системном диске, на диск записей она не поместилась"
     [ "$previous" = "$current" ] || save_state "OLD_IMAGE=$previous"
   else
     # a second try: the copy from before the first try is the only one that
@@ -873,6 +1133,7 @@ update_system() {
   fi
 
   HINT="Обновление не удалось. Записи и настройки целы. Вернуть прошлую версию: sudo ptmk rollback"
+  save_state "RUNNING_BUILT_AT=$KIT_BUILT_AT"
   sed "s|^PTMK_IMAGE=.*|PTMK_IMAGE=$IMAGE|" "$ENV_FILE" | write_file "$ENV_FILE"
   install_files
   start_system
@@ -897,7 +1158,7 @@ drop_image() {
 cmd_rollback() {
   need_root
   take_lock
-  local image backup restore="$PTMK_ROOT/config.restore" now
+  local image backup restore="$PTMK_ROOT/config.restore" now log_now log_then
   image=$(state PREVIOUS_IMAGE)
   backup=$(state PREVIOUS_BACKUP)
   [ -n "$image" ] && [ -n "$backup" ] || die "прошлой версии нет, возвращаться не к чему"
@@ -907,19 +1168,36 @@ cmd_rollback() {
   [ "$(free_mb "$PTMK_ROOT")" -ge $(( $(du -sm "$backup" | cut -f1) * 5 + 200 )) ] || die "мало места на системном диске"
   unpack_settings "$backup" "$restore" "$image" || die "копия настроек повреждена, ничего не изменено. Позвоните в поддержку"
 
+  # a power cut during an earlier try, after the settings were put aside
+  now=$(state ROLLBACK_ASIDE)
+  if [ ! -e "$CONFIG_DIR" ] && [ -n "$now" ] && [ -d "$now/config" ]; then mv -T "$now/config" "$CONFIG_DIR"; fi
+  log_then="$COPY_LOG"
+  log_now=$(log_of "$CONFIG_DIR" "$image")
+
   say "Вернётся версия ${image#*:} и её настройки, пользователи и камеры на момент обновления."
   say "Записи, сделанные после обновления, останутся на диске, но в программе видны не будут."
   say "Нынешние настройки не удаляю, они останутся в $PTMK_ROOT/backups."
+  say "Журнал действий назад не вернётся: он останется нынешний, из него ничего не пропадёт."
+  if log_empty "$log_now"; then
+    :
+  elif [ "$log_then" = none ]; then
+    warn "прошлая версия не ведёт журнал действий. Он сохранится и продолжится после обновления"
+  elif [ "$log_now" != damaged ] && [ "$log_then" != damaged ] && [ "${log_now##*:}" -gt "${log_then##*:}" ]; then
+    warn "прошлая версия не умеет писать в нынешний журнал действий. Камеры будут записываться,
+но до обновления нельзя будет сохранять и удалять видео и менять настройки"
+  fi
   ask_yes "Вернуть прошлую версию?" || die "отменено, ничего не изменено"
 
   HINT="Возврат не закончен. Запустите ещё раз: sudo ptmk rollback"
   stop_system
+  # with the system stopped: the last entries are in the -wal file
+  [ ! -e "$CONFIG_DIR" ] || keep_newest_log "$CONFIG_DIR" "$restore/config" "$image" other
   now=$(new_path "$PTMK_ROOT/backups/$(date +%Y%m%d-%H%M%S)-before-rollback")
   mkdir -p "$now"
   cp "$ENV_FILE" "$COMPOSE_FILE" "$now/" 2>/dev/null || true
-  # after a power cut between the two moves the folder may already be gone
-  [ ! -e "$CONFIG_DIR" ] || mv "$CONFIG_DIR" "$now/config"
-  mv "$restore/config" "$CONFIG_DIR"
+  save_state "ROLLBACK_ASIDE=$now"
+  [ ! -e "$CONFIG_DIR" ] || mv -T "$CONFIG_DIR" "$now/config"
+  mv -T "$restore/config" "$CONFIG_DIR"
   rm -rf "$restore"
   write_file "$ENV_FILE" < "$backup/.env"
   write_file "$COMPOSE_FILE" < "$backup/docker-compose.yml"
@@ -928,7 +1206,8 @@ cmd_rollback() {
   start_system
   wait_healthy
   save_state "INSTALLED_IMAGE=$image" "INSTALLED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    "KIT_BUILT_AT=$(state PREVIOUS_KIT_BUILT_AT)" "UPDATE_TO=" "OLD_IMAGE=" \
+    "KIT_BUILT_AT=$(state PREVIOUS_KIT_BUILT_AT)" "UPDATE_TO=" "OLD_IMAGE=" "ROLLBACK_ASIDE=" \
+    "RUNNING_BUILT_AT=$(state PREVIOUS_KIT_BUILT_AT)" \
     "PREVIOUS_IMAGE=" "PREVIOUS_BACKUP=" "PREVIOUS_KIT_BUILT_AT="
   HINT=""
   log "Прошлая версия работает: ${image#*:}"
@@ -971,6 +1250,7 @@ cmd_status() {
   say "  версия:        $(value "$ENV_FILE" PTMK_IMAGE)"
   [ -z "$(state UPDATE_TO)" ] || say "  обновление до $(state UPDATE_TO) не закончено"
   say "  время:         $(local_time '+%d.%m.%Y %H:%M')"
+  if archive_ready; then show_last_copy || ok=no; else say "  копия настроек: неизвестно, диск записей не подключён"; fi
   if grep -qxF "$(state ADDRESS)" <<<"$(ip -4 -o addr show scope global | awk '{ split($4, a, "/"); print a[1] }')"; then
     say "  адрес:         https://$(state ADDRESS):8971"
   else
@@ -985,7 +1265,7 @@ cmd_uninstall() {
   take_lock
   [ -d "$PTMK_ROOT" ] || [ -e /etc/systemd/system/ptmk.service ] || die "система не установлена"
   say "Программа будет удалена с этого компьютера."
-  say "Записи, настройки, пользователи и камеры останутся на диске архива:"
+  say "Записи, настройки, пользователи, камеры и журнал действий останутся на диске архива:"
   say "при новой установке их можно вернуть."
   ask "Чтобы продолжить, введите большими буквами DELETE или УДАЛИТЬ"
   case "$REPLY" in DELETE|УДАЛИТЬ) ;; *) die "отменено, ничего не удалено" ;; esac
@@ -999,12 +1279,7 @@ cmd_uninstall() {
   if [ -f "$CONFIG_DIR/config.yml" ]; then
     kept="$PTMK_ROOT"
     if [ "$archive" = yes ] && copy_settings "$name"; then
-      mkdir -p "$SETTINGS_ON_ARCHIVE"
-      if cp -R "$BACKUP" "$SETTINGS_ON_ARCHIVE/$name.part" && sync \
-        && cmp -s "$BACKUP/config.tgz" "$SETTINGS_ON_ARCHIVE/$name.part/config.tgz"; then
-        mv -T "$SETTINGS_ON_ARCHIVE/$name.part" "$(new_path "$SETTINGS_ON_ARCHIVE/$name")"
-        kept=""
-      fi
+      if copy_to_archive; then kept=""; fi
     fi
   fi
 
@@ -1017,11 +1292,12 @@ cmd_uninstall() {
   fi
 
   systemctl disable ptmk.service >/dev/null 2>&1 || true
+  systemctl disable --now ptmk-backup.timer >/dev/null 2>&1 || true
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   docker network rm palantirtmk_default >/dev/null 2>&1 || true
   local image
   for image in $images; do docker rmi "$image" >/dev/null 2>&1 || true; done
-  rm -f /etc/systemd/system/ptmk.service /usr/local/bin/ptmk
+  rm -f /etc/systemd/system/ptmk{,-backup}.service /etc/systemd/system/ptmk-backup.timer /usr/local/bin/ptmk
   edit_fstab
   if [ "$archive" = yes ]; then
     if umount "$PTMK_ARCHIVE"; then rmdir "$PTMK_ARCHIVE" || true; else warn "диск архива занят, он отключится после перезагрузки"; fi
@@ -1031,10 +1307,10 @@ cmd_uninstall() {
   if [ -n "$kept" ]; then
     # no checked copy on the archive disk: this is the only one
     mv -T "$PTMK_ROOT" "$PTMK_ROOT-$name"
-    say "  Настройки и пользователи не скопированы на диск архива и остались в $PTMK_ROOT-$name"
+    say "  Настройки, пользователи и журнал действий не скопированы на диск архива и остались в $PTMK_ROOT-$name"
   else
     rm -rf --one-file-system "$PTMK_ROOT"
-    [ "$archive" = no ] || say "  Настройки и пользователи сохранены на диске архива, в папке ptmk-settings."
+    [ "$archive" = no ] || say "  Настройки, пользователи и журнал действий сохранены на диске архива, в папке ptmk-settings."
   fi
   if [ "$erased" = yes ]; then
     say "  Записи видео стёрты."
@@ -1059,12 +1335,13 @@ cmd_support_info() {
     date -Is; uname -a; cat /etc/os-release; free -h; df -h
     lsblk -o NAME,SIZE,TYPE,FSTYPE,MODEL,SERIAL,MOUNTPOINTS
     findmnt --mountpoint "$PTMK_ARCHIVE" || echo "archive not mounted"
-    cat "$STATE_FILE" "$ENV_FILE"; ls -la "$PTMK_ROOT/backups"
+    cat "$STATE_FILE" "$ENV_FILE"; ls -la "$PTMK_ROOT/backups" "$SETTINGS_ON_ARCHIVE"
+    cat "$PTMK_ROOT/backup-error"; systemctl list-timers ptmk-backup.timer --no-pager
     systemctl status ptmk.service docker.service --no-pager
     docker version; docker ps -a; docker images
   } 2>&1 | hide > "$dir/system.txt" || true
   { docker logs --tail 5000 "$CONTAINER" 2>&1 || true; } | hide > "$dir/container.txt"
-  { journalctl -u ptmk.service -u docker.service --no-pager -n 2000 2>&1 || true; } | hide > "$dir/journal.txt"
+  { journalctl -u ptmk.service -u ptmk-backup.service -u docker.service --no-pager -n 2000 2>&1 || true; } | hide > "$dir/journal.txt"
   tar -czf "$out" -C "$dir" system.txt container.txt journal.txt
   [ -z "${SUDO_UID:-}" ] || chown "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$out"
   say "Готово: $(pwd)/$out"
@@ -1076,9 +1353,11 @@ main() {
     status) cmd_status ;;
     address) cmd_address ;;
     rollback) cmd_rollback ;;
+    backup) cmd_backup ;;
+    nightly) cmd_nightly ;;
     uninstall) cmd_uninstall ;;
     support-info) cmd_support_info ;;
-    *) sed -n '2,10p' "${BASH_SOURCE[0]}"; exit 1 ;;
+    *) sed -n '2,11p' "${BASH_SOURCE[0]}"; exit 1 ;;
   esac
 }
 

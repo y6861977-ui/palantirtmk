@@ -9,7 +9,9 @@ a USB stick. The plan behind it is in [docs/product/install.md](../docs/product/
   they need in a clean container of each target system. The key of Docker's
   repository is compared with its known fingerprint, apt checks the signatures.
 - `offline/install.sh`: the installer. After the installation the server has it
-  as `ptmk` (`status`, `address`, `rollback`, `support-info`, `uninstall`).
+  as `ptmk` (`status`, `address`, `backup`, `rollback`, `support-info`, `uninstall`).
+- `offline/settings.py`: copies and checks the SQLite files; `install.sh` runs it
+  with the Python of the system image.
 - `offline/guard-and-start.sh`: starts the system only if the archive disk is mounted.
 - `docs/installer-guide-ru.md`: the guide for the installer person, also in the
   kit as `GUIDE-RU.txt`.
@@ -42,6 +44,16 @@ the comparison of this code finds a kit that somebody has changed on purpose.
   does not start; it starts by itself when the disk is back.
 - An update begins with a checked copy of settings and database. `rollback` and
   `uninstall` never delete the only copy.
+- Every night (`ptmk-backup.timer`, made up for five minutes after the next start) a checked
+  copy of settings, users, list of recordings and action log goes to
+  `ptmk-settings/` on the archive disk, while the system records. SQLite files
+  are copied with its backup API. The last 7 stay, and all copies of updates and
+  uninstalls. 2 GB of the disk always stay free. `ptmk status` shows the age.
+- The action log is kept for ever. A rollback keeps the present log, not the one
+  from the copy. When settings come back from the archive disk, a newer log on
+  the computer is not overwritten. Of two logs that do not continue each other
+  both are kept (`action_log.other-<time>`). An old nightly copy is dropped only if the
+  present log contains its last entry; otherwise it is renamed to `-kept`.
 - Nothing from the kit is used before all checksums are right. Files that are
   not in the list are refused, `kit.env` is read, never executed.
 - Only 8971 and 8555 are published. 5000 has no password and stays closed, 8554 too.
@@ -49,13 +61,14 @@ the comparison of this code finds a kit that somebody has changed on purpose.
 ## Tests
 
 ```sh
-installer/tests/run-fast.sh               # under a minute, fake disks and fake Docker
+installer/tests/run-fast.sh               # about two minutes, fake disks and fake Docker
 installer/tests/run-lab.sh debian-13      # about 15 minutes per system
 ```
 
 `run-lab.sh` builds real kits with a small stand-in image and installs them in a
 container with systemd: real Docker packages, mkfs, mount, fstab, a killed
-"computer" and a missing disk. Its disks are sparse files behind loop devices.
+"computer", a missing disk, and a lost system disk: a new computer that gets the
+old archive disk. Its disks are sparse files behind loop devices.
 Three guards keep it away from real disks, they are described at the top of the
 script. It needs a privileged-like container, so run it on a developer computer.
 `PTMK_TEST_WORK` sets the folder for its files, `PTMK_KEEP_KITS=1` uses the kits

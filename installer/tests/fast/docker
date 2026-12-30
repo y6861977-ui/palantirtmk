@@ -14,7 +14,14 @@ case "$1" in
   stop) echo exited > "$D/state" ;;
   restart) echo running > "$D/state" ;;
   logs) cat "$D/logs" ;;
-  run) for a in "$@"; do case "$a" in *:/check) f=${a%:/check}/frigate.db ;; esac; done; ! grep -q BROKEN "$f" ;;
+  run) # settings.py really runs; the folders of -v take the place of the names
+    declare -A at; args=()
+    while [ "$1" != - ]; do [ "$1" != -v ] || at[${2##*:}]=${2%:*}; shift; done
+    for a in "$@"; do
+      for to in "${!at[@]}"; do case "$a" in "$to"|"$to"/*) a=${at[$to]}${a#"$to"}; break ;; esac; done
+      args+=("$a")
+    done
+    exec python3 "${args[@]}" ;;
   inspect) [ -e "$D/state" ] || { echo "Error: No such object" >&2; exit 1; }
     st=$(cat "$D/state"); h=healthy; [ ! -e "$PTMK_ROOT/config/broken-$(sed 's/.*://' "$D/image")" ] || h=starting; [ "$st" = running ] || h=unhealthy
     case "$3" in *Status*Health*) echo "$st $h" ;; *Health*) echo $h ;; *) echo "$st" ;; esac ;;
@@ -23,8 +30,7 @@ case "$1" in
     image=$(sed -n 's/^PTMK_IMAGE=//p' "$env"); [ -e "$(img "$image")" ] || { echo "no such image: $image" >&2; exit 1; }
     [ "$(cat "$D/state" 2>/dev/null)" = running ] && [ "$(cat "$D/image")" = "$image" ] && exit 0
     [ "$(cat "$D/image" 2>/dev/null)" = "$image" ] || : > "$D/logs"
-    db=$PTMK_ROOT/config/frigate.db
-    [ -e "$db" ] || { echo "user" > "$db"; echo "*** Password: 0123456789abcdef0123456789abcdef ***" >> "$D/logs"; }
-    echo "opened by ${image##*:}" >> "$db"; echo "$image" > "$D/image"; echo running > "$D/state" ;;
+    STANDIN_CONFIG=$PTMK_ROOT/config STANDIN_VERSION=${image##*:} python3 /app/app.py once >> "$D/logs" 2>&1 < /dev/null
+    echo "$image" > "$D/image"; echo running > "$D/state" ;;
   *) echo "fake docker: unknown $*" >&2; exit 1 ;;
 esac
