@@ -810,3 +810,233 @@ def _insert_mock_recording(
         segment_size=seg_size,
         stream_type=stream_type,
     ).execute()
+
+
+class TestStorageMaintainerDiskFailures(unittest.TestCase):
+    """The maintainer thread must survive the failure modes of its database."""
+
+    def setUp(self):
+        migrate_db = SqliteDatabase(TEST_DB, pragmas=TEST_DB_PRAGMAS)
+        del logging.getLogger("peewee_migrate").handlers[:]
+        Router(migrate_db).run()
+        migrate_db.close()
+        self.db = SqliteQueueDatabase(TEST_DB, pragmas=TEST_DB_PRAGMAS)
+        self.db.bind([Event, Recordings])
+
+        self.subscriber_patch = patch("frigate.storage.CameraConfigUpdateSubscriber")
+        self.subscriber_patch.start()
+        self.addCleanup(self.subscriber_patch.stop)
+
+        self.config = FrigateConfig(
+            **{
+                "mqtt": {"host": "mqtt"},
+                "cameras": {
+                    "front_door": {
+                        "ffmpeg": {
+                            "inputs": [
+                                {
+                                    "path": "rtsp://10.0.0.1:554/video",
+                                    "roles": ["record"],
+                                }
+                            ]
+                        },
+                        "detect": {"height": 1080, "width": 1920, "fps": 5},
+                        "record": {"enabled": True, "continuous": {"days": 7}},
+                    }
+                },
+            }
+        )
+        self.storage = StorageMaintainer(self.config, MagicMock())
+        self.storage.camera_storage_stats = {
+            "front_door": {
+                "bandwidth_by_stream": {STREAM_TYPE_MAIN: 1.0},
+                "needs_refresh": False,
+            }
+        }
+        self.test_dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        if not self.db.is_closed():
+            self.db.close()
+        try:
+            for file in TEST_DB_CLEANUPS:
+                os.remove(file)
+        except OSError:
+            pass
+
+    def _seed(self, name: str, size_mb: int = 2) -> str:
+        path = os.path.join(self.test_dir, name)
+        with open(path, "wb") as f:
+            f.write(b"x" * int(size_mb * 1024 * 1024))
+        Recordings.create(
+            id=name,
+            camera="front_door",
+            path=path,
+            start_time=1,
+            end_time=2,
+            duration=1,
+            segment_size=size_mb,
+            motion=0,
+            objects=0,
+            dBFS=0,
+            audio_duration=0,
+        )
+        return path
+
+    def _fresh_rows(self) -> set[str]:
+        # a fresh connection is not held to a snapshot an earlier query began
+        fresh = SqliteDatabase(TEST_DB)
+        fresh.bind([Recordings])
+        try:
+            return {r.id for r in Recordings.select(Recordings.id)}
+        finally:
+            fresh.close()
+
+    def test_locked_database_does_not_kill_cleanup(self):
+        self._seed("old")
+        locked = sqlite3_operational_error()
+        with patch("frigate.storage.Recordings") as mock_model, patch(
+            "frigate.storage.clear_and_unlink"
+        ):
+            from types import SimpleNamespace
+
+            rec = SimpleNamespace(
+                id="x", camera="front_door", start_time=1, end_time=2,
+                segment_size=1, path="/nonexistent",
+            )
+            mock_model.select.return_value.order_by.return_value.namedtuples.return_value \
+                .iterator.return_value = iter([rec])
+            mock_model.delete.side_effect = locked
+            # must not raise: the maintainer thread lives on to retry
+            self.storage.reduce_storage_consumption()
+
+    def test_cleanup_after_a_failed_cycle_still_deletes(self):
+        """An early break must not leave a query open that hides new rows.
+
+        After the first cleanup breaks early, a row added later must still be
+        visible to the next cleanup (the query must not hold an old snapshot).
+        """
+        self._seed("first", 2)
+        self._seed("second", 2)
+        time_import = __import__("time")
+
+        # hourly bandwidth is 1 MB/h and segments are 2 MB, so both rows are
+        # deleted and the loop breaks with the query unfinished
+        self.storage.reduce_storage_consumption()
+        for _ in range(20):
+            if not self._fresh_rows():
+                break
+            time_import.sleep(0.2)
+        self.assertEqual(self._fresh_rows(), set())
+
+        # a new recording lands; the next cleanup must see and delete it
+        third = self._seed("third", 2)
+        self.storage.reduce_storage_consumption()
+        for _ in range(20):
+            if not self._fresh_rows():
+                break
+            time_import.sleep(0.2)
+        self.assertFalse(os.path.exists(third))
+        self.assertEqual(self._fresh_rows(), set())
+
+    def test_switched_off_camera_does_not_count_in_expected_rate(self):
+        config = FrigateConfig(
+            **{
+                "mqtt": {"host": "mqtt"},
+                "cameras": {
+                    "off": {
+                        "enabled": False,
+                        "ffmpeg": {
+                            "inputs": [
+                                {
+                                    "path": "rtsp://10.0.0.2:554/video",
+                                    "roles": ["record"],
+                                }
+                            ]
+                        },
+                        "detect": {"height": 1080, "width": 1920, "fps": 5},
+                        "record": {"enabled": True, "continuous": {"days": 7}},
+                    },
+                    "on": {
+                        "ffmpeg": {
+                            "inputs": [
+                                {
+                                    "path": "rtsp://10.0.0.1:554/video",
+                                    "roles": ["record"],
+                                }
+                            ]
+                        },
+                        "detect": {"height": 1080, "width": 1920, "fps": 5},
+                        "record": {"enabled": True, "continuous": {"days": 7}},
+                    },
+                },
+            }
+        )
+        storage = StorageMaintainer(config, MagicMock())
+        storage.camera_storage_stats = {
+            "off": {
+                "bandwidth_by_stream": {STREAM_TYPE_MAIN: 100.0},
+                "needs_refresh": False,
+            },
+            "on": {
+                "bandwidth_by_stream": {STREAM_TYPE_MAIN: 1.0},
+                "needs_refresh": False,
+            },
+        }
+
+        self.assertEqual(storage.expected_hourly_bandwidth(), 1.0)
+
+    def test_retention_days_cover_motion_and_event_retention(self):
+        config = FrigateConfig(
+            **{
+                "mqtt": {"host": "mqtt"},
+                "record": {"continuous": {"days": 7}},
+                "cameras": {
+                    "motion_only": {
+                        "ffmpeg": {
+                            "inputs": [
+                                {
+                                    "path": "rtsp://10.0.0.1:554/video",
+                                    "roles": ["record"],
+                                }
+                            ]
+                        },
+                        "detect": {"height": 1080, "width": 1920, "fps": 5},
+                        "record": {
+                            "enabled": True,
+                            "continuous": {"days": 0},
+                            "motion": {"days": 5},
+                        },
+                    },
+                    "events_only": {
+                        "ffmpeg": {
+                            "inputs": [
+                                {
+                                    "path": "rtsp://10.0.0.2:554/video",
+                                    "roles": ["record"],
+                                }
+                            ]
+                        },
+                        "detect": {"height": 1080, "width": 1920, "fps": 5},
+                        "record": {
+                            "enabled": True,
+                            "continuous": {"days": 0},
+                            "motion": {"days": 0},
+                            "alerts": {"retain": {"days": 9}},
+                            "detections": {"retain": {"days": 4}},
+                        },
+                    },
+                },
+            }
+        )
+        storage = StorageMaintainer(config, MagicMock())
+
+        self.assertEqual(storage.configured_retention_days(), 9.0)
+
+
+
+
+def sqlite3_operational_error():
+    import sqlite3
+
+    return sqlite3.OperationalError("database is locked")

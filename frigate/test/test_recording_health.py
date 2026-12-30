@@ -176,3 +176,110 @@ class TestRecordingHealthStats(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRecordingFailedNoticeLifecycle(unittest.TestCase):
+    """The camera notice must track the current reason and not outlive a restart.
+
+    Uses a real registry and database: params refresh and the restart sweep
+    go through the same code paths as production.
+    """
+
+    def setUp(self):
+        import logging
+        import os
+
+        from peewee import SqliteDatabase
+        from peewee_migrate import Router
+        from playhouse.sqliteq import SqliteQueueDatabase
+
+        import frigate.notices as notices_mod
+        from frigate.models import Notice, NoticeStats
+        from frigate.notices.registry import NoticeRegistry
+        from frigate.test.const import TEST_DB, TEST_DB_CLEANUPS, TEST_DB_PRAGMAS
+
+        migrate_db = SqliteDatabase(TEST_DB, pragmas=TEST_DB_PRAGMAS)
+        del logging.getLogger("peewee_migrate").handlers[:]
+        Router(migrate_db).run()
+        migrate_db.close()
+        self.db = SqliteQueueDatabase(TEST_DB, pragmas=TEST_DB_PRAGMAS)
+        self.db.bind([Notice, NoticeStats])
+        self.registry = NoticeRegistry()
+        notices_mod.install_registry(self.registry)
+
+        self._mod = notices_mod
+        self._db_cleanups = TEST_DB_CLEANUPS
+        self._os = os
+
+    def tearDown(self):
+        self._mod.install_registry(None)
+        if not self.db.is_closed():
+            self.db.close()
+        try:
+            for file in self._db_cleanups:
+                self._os.remove(file)
+        except OSError:
+            pass
+
+    def _active(self):
+        return [n for n in self.registry.active() if n["kind"] == "recording_failed"]
+
+    def test_reason_change_updates_notice_params(self):
+        maintainer = _build_maintainer()
+        maintainer._set_recording_error("cam", RecordingErrorReason.disk_full)
+        maintainer._set_recording_error("cam", RecordingErrorReason.disk_read_only)
+
+        active = self._active()
+        self.assertEqual(len(active), 1)
+        self.assertEqual(active[0]["scope"], "cam")
+        self.assertEqual(active[0]["params"]["reason"], "disk_read_only")
+
+    def test_restart_sweep_clears_stale_notice(self):
+        before = _build_maintainer()
+        before._set_recording_error("cam", RecordingErrorReason.disk_full)
+        self.assertEqual(len(self._active()), 1)
+
+        # the process restarts: a fresh maintainer derives state from scratch
+        restarted = _build_maintainer()
+        restarted.start_fresh_notices()
+
+        self.assertEqual(self._active(), [])
+
+    def test_reason_change_only_reraises_notice_when_it_changed(self):
+        maintainer = _build_maintainer()
+        maintainer._set_recording_error("cam", RecordingErrorReason.disk_full)
+        maintainer._set_recording_error("cam", RecordingErrorReason.disk_full)
+        self.assertEqual(len(self._active()), 1)
+
+
+class TestSystemDiskReserve(unittest.TestCase):
+    """Below the reserve on the fallback disk, video writes must pause."""
+
+    def setUp(self):
+        self.maintainer = _build_maintainer()
+
+    def test_reserve_is_max_of_five_gb_and_five_percent(self):
+        from frigate.record.maintainer import SYSTEM_DISK_RESERVE_BYTES
+
+        total = 100 * 2**30
+        self.assertEqual(SYSTEM_DISK_RESERVE_BYTES(total), 5 * 2**30)
+        total = 400 * 2**30
+        self.assertEqual(SYSTEM_DISK_RESERVE_BYTES(total), 20 * 2**30)
+
+    def test_below_reserve_paused_writes_report_a_distinct_reason(self):
+        self.assertTrue(
+            hasattr(RecordingErrorReason, "system_disk_reserve"),
+            "a distinct reason is needed so the notice can say writes paused",
+        )
+
+    def test_pause_decision_uses_the_fallback_filesystem(self):
+        maintainer = _build_maintainer()
+        maintainer.record_dir_device = 1
+        usage = MagicMock()
+        usage.total = 100 * 2**30
+        usage.free = 4 * 2**30  # below the 5 GB reserve
+        with patch("frigate.record.maintainer.shutil.disk_usage", return_value=usage):
+            self.assertTrue(maintainer._system_disk_below_reserve())
+        usage.free = 6 * 2**30
+        with patch("frigate.record.maintainer.shutil.disk_usage", return_value=usage):
+            self.assertFalse(maintainer._system_disk_below_reserve())

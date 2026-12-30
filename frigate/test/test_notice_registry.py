@@ -91,6 +91,26 @@ class RegistryTestCase(unittest.TestCase):
             self.registry.acknowledge(row_id)
 
 
+class TestRepeatParamsRefresh(RegistryTestCase):
+    def test_a_repeat_with_new_params_refreshes_the_row(self):
+        kind = "recording_failed"
+        self.registry.raise_notice(kind, scope="cam", params={"reason": "disk_full"})
+        self.registry.raise_notice(kind, scope="cam", params={"reason": "disk_read_only"})
+
+        row = Notice.get(Notice.id == notice_id(kind, "cam"))
+        self.assertEqual(row.params, {"reason": "disk_read_only"})
+        self.assertEqual(row.count, 1)
+
+    def test_an_unchanged_repeat_keeps_first_seen(self):
+        kind = "recording_failed"
+        self._raise_at(1000.0, kind, scope="cam", params={"reason": "disk_full"})
+        self._raise_at(2000.0, kind, scope="cam", params={"reason": "disk_full"})
+
+        row = Notice.get(Notice.id == notice_id(kind, "cam"))
+        self.assertEqual(row.first_seen, 1000.0)
+        self.assertEqual(row.count, 1)
+
+
 class TestNoticeRegistry(RegistryTestCase):
     def test_raise_inserts_and_counts_one_occurrence(self):
         self.registry.raise_notice(
