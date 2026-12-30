@@ -57,6 +57,7 @@ class ActionSpec:
         body_ids: Field of the JSON body with a list of ids.
         body_items: Field of the JSON body with a list of items that each
             name a camera; the count and the cameras are stored.
+        kind: How live video is shown; each kind gets its own entry.
         special: None, or where the entry is written instead.
     """
 
@@ -72,6 +73,7 @@ class ActionSpec:
     body_fields: tuple[str, ...] = ()
     body_ids: str | None = None
     body_items: str | None = None
+    kind: str | None = None
     special: str | None = None
 
     @property
@@ -109,11 +111,15 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
     ("/chat/execute", ActionSpec("chat.execute", methods=POST, special=SPECIAL_PART5)),
     ("/vlm/monitor", ActionSpec("ai.watch", methods=DELETE, special=SPECIAL_PART5)),
     ("/vlm/monitor", ActionSpec("ai.watch", methods=GET_POST, special=SPECIAL_PART5)),
-    # live and archive viewing, grouped by the dependency (part 4 refines)
-    ("/{camera_name}", ActionSpec("view.live", camera_param="camera_name")),
+    # live and archive viewing, grouped, see ViewRecorder; the other kinds of
+    # live video go through nginx, see frigate/action_log/media_auth.py
+    (
+        "/{camera_name}",
+        ActionSpec("view.live", camera_param="camera_name", kind="mjpeg"),
+    ),
     (
         "/{camera_name}/latest.{extension}",
-        ActionSpec("view.live", camera_param="camera_name"),
+        ActionSpec("view.live", camera_param="camera_name", kind="latest"),
     ),
     (
         "/{camera_name}/grid.jpg",
@@ -195,6 +201,7 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
             "view.archive",
             camera_param="camera_name",
             range_params=("start_ts", "end_ts"),
+            path_details=("stream",),
         ),
     ),
     (

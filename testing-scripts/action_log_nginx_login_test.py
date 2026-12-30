@@ -202,6 +202,12 @@ class Checker:
         """Expect the status and exactly these (action, result, actor)."""
         before = len(self.entries())
         response = request(*args)
+        # refusals of files are written in the background
+        deadline = time.monotonic() + 5
+        while (
+            len(self.entries()) < before + len(expected) and time.monotonic() < deadline
+        ):
+            time.sleep(0.05)
         written = self.entries()[before:]
 
         passed = (
@@ -270,19 +276,25 @@ def check_native(checker: Checker) -> None:
             if role_status == 200
             else ("access.denied", "denied", user),
         )
+        # the cache of nginx asks the API with GET, so HEAD signs out as well
+        method = "HEAD" if user == "bob" else "GET"
         check(
-            f"{user} signs out",
-            (port, "GET", "/api/logout", session),
+            f"{user} signs out with {method}",
+            (port, method, "/api/logout", session),
             303,
             ("auth.logout", "ok", user),
         )
         bearer = {"Authorization": f"Bearer {session['Cookie'].partition('=')[2]}"}
         for kind, copy in (("cookie", session), ("token", {**FORGED, **bearer})):
             for path in ("/api/profile", "/exports/a.mp4", "/recordings/a", "/ws"):
+                # one nameless entry per address and kind of file
+                is_first = user == "admin" and kind == "cookie"
+                is_file = path.startswith(("/exports", "/recordings"))
                 check(
                     f"the {kind} {user} signed out is refused at {path}",
                     (port, "GET", path, copy),
                     401,
+                    *([("access.denied", "denied", None)] * (is_first and is_file)),
                 )
         check(
             f"the internal port does not take the name {user} from it",
