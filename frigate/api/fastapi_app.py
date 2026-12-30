@@ -3,7 +3,7 @@ import logging
 import re
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from joserfc.jwk import OctKey
 from playhouse.sqliteq import SqliteQueueDatabase
@@ -13,6 +13,16 @@ from slowapi.middleware import SlowAPIMiddleware
 from starlette_context import middleware, plugins
 from starlette_context.plugins import Plugin
 
+from frigate.action_log import ActionLog, ActionLogUnavailable
+from frigate.action_log.api import (
+    action_log_dependency,
+    action_log_middleware_hook,
+    flush_failed_logins,
+    get_remote_addr,
+    log_failed_login,
+    mark_denied,
+    setup_action_log,
+)
 from frigate.api import (
     analytics,
     auth,
@@ -66,6 +76,19 @@ class RemoteUserPlugin(Plugin):
     key = "Remote-User"
 
 
+def _login_rate_limited(request: Request, exc: RateLimitExceeded) -> Response:
+    """Answer 429 for the optional limit from the settings, and record it.
+
+    The limit works before the handler, which records all other refusals.
+    """
+    if request.scope["route"].path == "/login":
+        log_failed_login(request.app, get_remote_addr(request), None, "rate_limited")
+    else:
+        # a password change, already in the log with its start entry
+        mark_denied(request)
+    return _rate_limit_exceeded_handler(request, exc)
+
+
 def create_fastapi_app(
     frigate_config: FrigateConfig,
     database: SqliteQueueDatabase,
@@ -82,6 +105,7 @@ def create_fastapi_app(
     enforce_default_admin: bool = True,
     config_holder: ConfigHolder | None = None,
     notice_registry: NoticeRegistry | None = None,
+    action_log: ActionLog | ActionLogUnavailable | None = None,
 ):
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -92,15 +116,30 @@ def create_fastapi_app(
             )
         )
         yield
+        await flush_failed_logins(app, everything=True)
 
     logger.info("Starting FastAPI app")
+    admin_check = require_admin_by_default()
+
+    async def check_rights(request: Request) -> None:
+        if enforce_default_admin:
+            await admin_check(request)
+        await auth.check_route_rights(request)
+
     app = FastAPI(
         debug=False,
         lifespan=lifespan,
         swagger_ui_parameters={"apisSorter": "alpha", "operationsSorter": "alpha"},
-        dependencies=[Depends(require_admin_by_default())]
-        if enforce_default_admin
-        else [],
+        dependencies=(
+            [Depends(action_log_dependency), Depends(admin_check)]
+            if enforce_default_admin
+            else [Depends(action_log_dependency)]
+        ),
+    )
+    setup_action_log(
+        app,
+        action_log if action_log is not None else ActionLogUnavailable(),
+        check_rights,
     )
 
     # update the request_address with the x-forwarded-for header from nginx
@@ -125,7 +164,18 @@ def create_fastapi_app(
         if database.is_closed():
             database.connect()
 
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception:
+            # a handler that raised still gets its finish entry with result
+            # error before the exception travels on
+            try:
+                await action_log_middleware_hook(request, 500)
+            except Exception:  # noqa: BLE001
+                logger.exception("Action log hook failed on the exception path")
+            raise
+
+        await action_log_middleware_hook(request, response.status_code)
 
         # After request https://stackoverflow.com/a/75487519
         if not database.is_closed():
@@ -139,7 +189,7 @@ def create_fastapi_app(
         auth.rateLimiter.set_limit(frigate_config.auth.failed_login_rate_limit)
 
     app.state.limiter = limiter
-    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+    app.add_exception_handler(RateLimitExceeded, _login_rate_limited)
     app.add_middleware(SlowAPIMiddleware)
 
     # Routes

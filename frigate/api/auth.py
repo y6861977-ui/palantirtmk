@@ -11,6 +11,7 @@ import re
 import secrets
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -22,6 +23,15 @@ from joserfc import jwt
 from peewee import DoesNotExist
 from slowapi import Limiter
 
+from frigate.action_log.api import (
+    get_remote_addr,
+    log_auth_event,
+    log_failed_login,
+    log_nameless_logout,
+    mark_denied,
+    set_finish_details,
+)
+from frigate.action_log.media_auth import log_media_denial, log_media_download
 from frigate.api.defs.request.app_body import (
     AppPostLoginBody,
     AppPostUsersBody,
@@ -55,6 +65,39 @@ logger = logging.getLogger(__name__)
 # an expiration timestamp (float).
 FIRST_LOAD_TTL_SECONDS = 60 * 60 * 24 * 7  # 7 days
 _first_load_seen: dict[str, float] = {}
+
+
+# the checks made by the factories below, which need only the request
+_rights_checkers: set[Callable] = set()
+
+
+def _rights_checker(checker: Callable) -> Callable:
+    _rights_checkers.add(checker)
+    return checker
+
+
+async def check_route_rights(request: Request) -> None:
+    """Run the rights checks of the matched route before its handler.
+
+    The action log calls this ahead of everything else, so a caller without
+    rights is refused as such even while the log is unavailable. The route
+    runs the same checks again as its own dependencies.
+
+    Raises:
+        HTTPException: The caller may not use the route.
+    """
+    overrides = request.app.dependency_overrides
+
+    for dependency in request.scope["route"].dependencies:
+        check = dependency.dependency
+        if check in overrides:
+            continue
+        if check in _rights_checkers:
+            await check(request)
+        elif check is require_camera_access:
+            await require_camera_access(
+                request.path_params.get("camera_name"), request=request
+            )
 
 
 def require_admin_by_default():
@@ -191,6 +234,7 @@ def allow_public():
         @router.get("/public-endpoint", dependencies=[Depends(allow_public())])
     """
 
+    @_rights_checker
     async def public_checker(request: Request):
         return  # Always allow
 
@@ -214,6 +258,7 @@ def allow_any_authenticated():
         @router.get("/authenticated-endpoint", dependencies=[Depends(allow_any_authenticated())])
     """
 
+    @_rights_checker
     async def auth_checker(request: Request):
         # Ensure a remote-user has been set by the /auth endpoint
         username = request.headers.get("remote-user")
@@ -523,57 +568,6 @@ def set_known_device_cookie(
     )
 
 
-def get_remote_addr(request: Request):
-    # fall back to the direct TCP peer when no proxy chain is present
-    direct_addr = request.client.host if request.client else None
-
-    forwarded_for = request.headers.get("x-forwarded-for")
-    if not forwarded_for:
-        return direct_addr or "127.0.0.1"
-
-    route = list(reversed(forwarded_for.split(",")))
-    logger.debug(f"IP Route: {[r for r in route]}")
-    trusted_proxies = [
-        ipaddress.ip_network(proxy, strict=False)
-        for proxy in request.app.frigate_config.auth.trusted_proxies
-    ]
-
-    # return the first remote address that is not trusted
-    for addr in route:
-        try:
-            ip = ipaddress.ip_address(addr.strip())
-        except ValueError:
-            logger.debug("Invalid address in X-Forwarded-For header")
-            return direct_addr or "127.0.0.1"
-
-        logger.debug(f"Checking {ip} (v{ip.version})")
-        trusted = False
-        for trusted_proxy in trusted_proxies:
-            logger.debug(
-                f"Checking against trusted proxy: {trusted_proxy} (v{trusted_proxy.version})"
-            )
-            if trusted_proxy.version == 4:
-                ipv4 = ip.ipv4_mapped if ip.version == 6 else ip
-                if ipv4 is not None and ipv4 in trusted_proxy:
-                    trusted = True
-                    logger.debug(f"Trusted: {str(ip)} by {str(trusted_proxy)}")
-                    break
-            elif trusted_proxy.version == 6 and ip.version == 6:
-                if ip in trusted_proxy:
-                    trusted = True
-                    logger.debug(f"Trusted: {str(ip)} by {str(trusted_proxy)}")
-                    break
-        if trusted:
-            logger.debug(f"{ip} is trusted")
-            continue
-        else:
-            logger.debug(f"First untrusted IP: {str(ip)}")
-            return str(ip)
-
-    # every hop in the route was trusted, so fall back to the direct peer
-    return direct_addr or "127.0.0.1"
-
-
 def _throttle_addr(request: Request) -> str:
     """The client address used for throttling, IPv6 grouped by /64 so a client
     cannot cheaply change address within its own prefix."""
@@ -869,6 +863,53 @@ def refresh_user_session(request: Request, username: str) -> None:
         request.app.user_sessions[username] = _user_session(user)
 
 
+def _is_legacy_session(claims: dict) -> bool:
+    """Whether a token is from before session ids and start times.
+
+    Such tokens stay valid until their own ``exp`` (at most one session
+    length), but cannot be signed out server-side or capped. A refresh
+    upgrades them to a tracked session with a fresh ``sid``/``sst``.
+    """
+    return claims.get("sid") is None or claims.get("sst") is None
+
+
+def _session_refusal(request: Request, claims: dict) -> str | None:
+    """Why a token with a valid signature is no session any more, or None.
+
+    The one rule for /auth and for the name of a sign-out in the action log.
+    """
+    if "sub" not in claims or "exp" not in claims:
+        return "user or expiry not set"
+
+    session = request.app.user_sessions.get(claims["sub"])
+    if session is None:
+        return "user no longer exists"
+
+    role, password_changed_at = session
+    if (
+        password_changed_at is not None
+        and int(claims.get("iat", 0)) < password_changed_at
+    ):
+        return "issued before password change"
+
+    now = int(time.time())
+    if int(claims["exp"]) <= now:
+        return "expired"
+
+    auth_config: AuthConfig = request.app.frigate_config.auth
+    if not _is_legacy_session(claims):
+        if claims["sid"] in getattr(request.app, "revoked_sessions", {}):
+            return "signed out"
+        # absolute maximum lifetime since the user first signed in
+        if now >= int(claims["sst"]) + auth_config.session_max_length:
+            return "maximum lifetime reached"
+
+    if role not in auth_config.roles:
+        return "role is not in the config"
+
+    return None
+
+
 def is_secure_request(request: Request) -> bool:
     """Check the cookie setting and nginx's forwarded scheme for HTTPS."""
     # nginx sets X-Forwarded-Proto to its own scheme, replacing any client value
@@ -906,6 +947,7 @@ async def get_current_user(request: Request):
 
 
 def require_role(required_roles: list[str]):
+    @_rights_checker
     async def role_checker(request: Request):
         proxy_config: ProxyConfig = request.app.frigate_config.proxy
         config_roles = list(request.app.frigate_config.auth.roles.keys())
@@ -1052,6 +1094,24 @@ def resolve_role(
 
 
 # Endpoints
+
+
+def _deny_media_request(request: Request, user: str, role: str) -> int | None:
+    """Check and log a request for a file nginx serves itself.
+
+    Returns the status to refuse with, None when nginx may go on. Runs before
+    nginx sends a byte, so a download that cannot be logged is refused.
+    """
+    deny_status = deny_response_for_media_uri(
+        request.headers.get("x-original-url"), role, request.app.frigate_config
+    )
+    if deny_status is not None:
+        log_media_denial(request, actor_kind="user", actor=user, role=role)
+        return deny_status
+
+    return log_media_download(request, actor_kind="user", actor=user, role=role)
+
+
 @router.get(
     "/auth",
     dependencies=[Depends(allow_public())],
@@ -1119,6 +1179,12 @@ def auth(request: Request):
         if deny_status is not None:
             return Response("", status_code=deny_status)
 
+        deny_status = log_media_download(
+            request, actor_kind="internal_port", actor=None, role=None
+        )
+        if deny_status is not None:
+            return Response("", status_code=deny_status)
+
         success_response.headers["remote-user"] = "anonymous"
         success_response.headers["remote-role"] = "admin"
         return success_response
@@ -1132,8 +1198,6 @@ def auth(request: Request):
     ):
         logger.debug("X-Proxy-Secret header does not match configured secret value")
         return fail_response
-
-    frigate_config = request.app.frigate_config
 
     # if auth is disabled, just apply the proxy header map and return success
     if not auth_config.enabled:
@@ -1156,7 +1220,9 @@ def auth(request: Request):
 
         success_response.headers["remote-role"] = role
 
-        deny_status = deny_response_for_media_uri(original_url, role, frigate_config)
+        deny_status = _deny_media_request(
+            request, success_response.headers["remote-user"], role
+        )
         if deny_status is not None:
             return Response("", status_code=deny_status)
 
@@ -1192,72 +1258,22 @@ def auth(request: Request):
 
     try:
         token = jwt.decode(encoded_token, request.app.jwt_token)
-        if "sub" not in token.claims:
-            logger.debug("user not set in jwt token")
-            return fail_response
-        if "exp" not in token.claims:
-            logger.debug("exp not set in jwt token")
+        refusal = _session_refusal(request, token.claims)
+        if refusal is not None:
+            logger.debug("jwt session refused: %s", refusal)
             return fail_response
 
-        user = token.claims.get("sub")
-        session = request.app.user_sessions.get(user)
-        if session is None:
-            logger.debug("jwt user %s no longer exists", user)
-            return fail_response
-
-        role, password_changed_at = session
-        if password_changed_at is not None and (
-            int(token.claims.get("iat", 0)) < password_changed_at
-        ):
-            logger.debug("jwt token issued before password change")
-            return fail_response
-
-        # Tokens issued before the session id (``sid``) and start time (``sst``)
-        # were added are grandfathered: they stay valid until their own ``exp``
-        # (at most one session length, so the window is short), but cannot be
-        # signed out server-side or capped. A refresh upgrades them to a tracked
-        # session with a fresh ``sid``/``sst``.
+        user = token.claims["sub"]
+        role = request.app.user_sessions[user][0]
+        expiration = int(token.claims["exp"])
+        current_time = int(time.time())
         sid = token.claims.get("sid")
         session_start = token.claims.get("sst")
-        is_legacy_session = sid is None or session_start is None
 
-        if not is_legacy_session and sid in getattr(
-            request.app, "revoked_sessions", {}
-        ):
-            logger.debug("jwt session %s was signed out", sid)
-            return fail_response
-
-        if role not in auth_config.roles:
-            logger.debug(
-                "jwt user %s has role %s, which is not in the config", user, role
-            )
-            return fail_response
-
-        current_time = int(time.time())
-
-        # if the jwt is expired
-        expiration = int(token.claims.get("exp"))
-        logger.debug(
-            f"current time:   {datetime.fromtimestamp(current_time).strftime('%c')}"
-        )
-        logger.debug(
-            f"jwt expires at: {datetime.fromtimestamp(expiration).strftime('%c')}"
-        )
-        logger.debug(
-            f"jwt refresh at: {datetime.fromtimestamp(expiration - JWT_REFRESH).strftime('%c')}"
-        )
-        if expiration <= current_time:
-            logger.debug("jwt token expired")
-            return fail_response
-
-        # absolute maximum lifetime: refreshing can never carry a session past
-        # this point from when the user first signed in (tracked sessions only)
+        # refreshing can never carry a session past this point
         absolute_deadline: int | None = None
-        if not is_legacy_session:
+        if not _is_legacy_session(token.claims):
             absolute_deadline = int(session_start) + auth_config.session_max_length
-            if current_time >= absolute_deadline:
-                logger.debug("jwt session reached its absolute maximum lifetime")
-                return fail_response
 
         # if the jwt cookie is expiring soon
         if jwt_source == "cookie" and expiration - JWT_REFRESH <= current_time:
@@ -1287,7 +1303,7 @@ def auth(request: Request):
         success_response.headers["remote-user"] = user
         success_response.headers["remote-role"] = role
 
-        deny_status = deny_response_for_media_uri(original_url, role, frigate_config)
+        deny_status = _deny_media_request(request, user, role)
         if deny_status is not None:
             return Response("", status_code=deny_status)
 
@@ -1368,9 +1384,12 @@ def logout(request: Request):
     base_path = request.headers.get("x-ingress-path", "").rstrip("/")
     response = RedirectResponse(f"{base_path}/login", status_code=303)
 
-    # Revoke just this session on the server so a copied token stops working at
-    # once, while the user's other devices (different session ids) stay signed
-    # in. The token comes from the cookie or a Bearer header.
+    # The name for the log comes only from the verified session, because auth
+    # is disabled for this route and a remote-user header could be spoofed. A
+    # token that /auth would refuse gives no name: otherwise a stolen copy
+    # could still write sign-outs for the person it was taken from.
+    username = None
+    role = None
     encoded_token = request.cookies.get(auth_config.cookie_name)
     if encoded_token is None:
         authorization = request.headers.get("authorization", "")
@@ -1380,12 +1399,30 @@ def logout(request: Request):
     if encoded_token is not None and request.app.jwt_token is not None:
         try:
             claims = jwt.decode(encoded_token, request.app.jwt_token).claims
-            sid = claims.get("sid")
             expiration = int(claims.get("exp", 0))
+            if _session_refusal(request, claims) is None:
+                username = claims["sub"]
+                role = request.app.user_sessions[username][0]
+            # Revoke just this session on the server so a copied token stops
+            # working at once, while the user's other devices (different
+            # session ids) stay signed in.
+            sid = claims.get("sid")
             if sid and expiration > int(time.time()):
                 revoke_session(request, sid, expiration)
         except Exception as e:
-            logger.debug("Could not revoke session on logout: %s", e)
+            logger.debug("Could not read the session on logout: %s", e)
+
+    if username is None:
+        log_nameless_logout(request.app, get_remote_addr(request))
+    else:
+        log_auth_event(
+            request.app.action_log,
+            action="auth.logout",
+            username=username,
+            role=role,
+            ip=get_remote_addr(request),
+            result="ok",
+        )
 
     response.delete_cookie(auth_config.cookie_name)
     return response
@@ -1413,7 +1450,8 @@ def login(request: Request, body: AppPostLoginBody):
     user = body.user
     password = body.password
 
-    remote_addr = _throttle_addr(request)
+    # the log needs the real address, the limits a coarser one for IPv6
+    remote_addr = get_remote_addr(request)
     secret_bytes = getattr(request.app, "jwt_secret_bytes", None)
 
     # Look the user up first so the known-device cookie can be checked against
@@ -1428,20 +1466,23 @@ def login(request: Request, body: AppPostLoginBody):
 
     binding = _known_device_binding(db_user)
     device_id = read_known_device(request, auth_config, secret_bytes, user, binding)
-    scopes = login_scopes(remote_addr, user, device_id)
+    scopes = login_scopes(_throttle_addr(request), user, device_id)
     now = time.time()
 
-    def record_failure() -> None:
-        # Every refused attempt still reaches the grouped failed-login entry. A
-        # username that exists is marked "known" so it keeps getting a notice
-        # even under a flood of attempts on made-up names.
+    def record_failure(reason: str) -> None:
+        # Every refused attempt reaches both the grouped notice and the action
+        # log. A username that exists is marked "known" so it keeps getting a
+        # notice even under a flood of attempts on made-up names. A made-up
+        # name never enters the action log.
         if db_user is not None:
             failed_logins.record(user, now, known=True)
+            log_failed_login(request.app, remote_addr, user, reason)
         else:
             failed_logins.record(user, now)
+            log_failed_login(request.app, remote_addr, None, reason)
 
-    def refused_response() -> JSONResponse:
-        record_failure()
+    def refused_response(reason: str) -> JSONResponse:
+        record_failure(reason)
         return JSONResponse(content={"message": "Login failed"}, status_code=401)
 
     # Reserve the attempt before any password check. If the client is over a
@@ -1451,7 +1492,7 @@ def login(request: Request, body: AppPostLoginBody):
     # cannot slip past.
     charged = request.app.login_throttle.reserve(scopes)
     if charged is None:
-        record_failure()
+        record_failure("throttled")
         logger.warning(f"Login throttled for user '{user}' from {remote_addr}")
         return JSONResponse(
             content={"message": TOO_MANY_ATTEMPTS_MESSAGE}, status_code=429
@@ -1461,13 +1502,13 @@ def login(request: Request, body: AppPostLoginBody):
         # equalise timing with the real-user path so existence does not leak
         hash_password(password, iterations=auth_config.hash_iterations)
         logger.warning(f"Login failed for unknown user '{user}' from {remote_addr}")
-        return refused_response()
+        return refused_response("unknown_user")
 
     if not verify_password(password, db_user.password_hash):
         logger.warning(
             f"Login failed for user '{user}' (invalid password) from {remote_addr}"
         )
-        return refused_response()
+        return refused_response("invalid_password")
 
     role = db_user.role
     if role not in auth_config.roles:
@@ -1476,7 +1517,7 @@ def login(request: Request, body: AppPostLoginBody):
             user,
             role,
         )
-        return refused_response()
+        return refused_response("role_not_allowed")
 
     # a successful login does not count toward the limits
     request.app.login_throttle.refund(charged)
@@ -1492,6 +1533,15 @@ def login(request: Request, body: AppPostLoginBody):
     )
 
     set_known_device_cookie(request, response, user, db_user.password_hash, device_id)
+
+    log_auth_event(
+        request.app.action_log,
+        action="auth.login",
+        username=user,
+        role=role,
+        ip=remote_addr,
+        result="ok",
+    )
 
     # Clear admin_first_time_login flag after successful admin login so the
     # UI stops showing the first-time login documentation link.
@@ -1529,6 +1579,13 @@ def create_user(
 
     if not re.match(r"^(?!\.+$)[A-Za-z0-9._]+$", body.username):
         return JSONResponse(content={"message": "Invalid username"}, status_code=400)
+
+    if len(body.username) > 100:
+        # usernames are display names in the action log, which cuts at 100
+        return JSONResponse(
+            content={"message": "Username must be at most 100 characters"},
+            status_code=400,
+        )
 
     if body.role not in config_roles:
         return JSONResponse(
@@ -1641,6 +1698,7 @@ async def update_password(
         if charged is None:
             # a refused attempt still reaches the grouped failed-login entry
             failed_logins.record(username, now, known=True)
+            mark_denied(request)
             return JSONResponse(
                 content={"message": TOO_MANY_ATTEMPTS_MESSAGE},
                 status_code=429,
@@ -1729,6 +1787,10 @@ async def update_role(
             content={"message": f"Role must be one of: {', '.join(config_roles)}"},
             status_code=400,
         )
+
+    target = User.get_or_none(User.username == username)
+    if target is not None:
+        set_finish_details(request, {"old_role": target.role, "role": body.role})
 
     User.set_by_id(username, {User.role: body.role})
     refresh_user_session(request, username)

@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 from peewee import DoesNotExist, fn, operator
 from playhouse.shortcuts import model_to_dict
 
+from frigate.action_log.api import camera_details, set_finish_details
 from frigate.api.auth import (
     allow_any_authenticated,
     get_allowed_cameras_for_filter,
@@ -1692,12 +1693,33 @@ async def delete_events(request: Request, body: EventsDeleteBody):
     deleted_events = []
     not_found_events = []
 
-    for event_id in body.event_ids:
-        result = await delete_single_event(event_id, request)
-        if result["success"]:
-            deleted_events.append(event_id)
-        else:
-            not_found_events.append(event_id)
+    event_cameras = {
+        event["id"]: event["camera"]
+        for event in Event.select(Event.id, Event.camera)
+        .where(Event.id << body.event_ids)
+        .dicts()
+        .iterator()
+    }
+
+    try:
+        for event_id in body.event_ids:
+            result = await delete_single_event(event_id, request)
+            if result["success"]:
+                deleted_events.append(event_id)
+            else:
+                not_found_events.append(event_id)
+    finally:
+        # also when a deletion fails halfway: the earlier ones are done
+        set_finish_details(
+            request,
+            {
+                "deleted": len(deleted_events),
+                "not_found": len(not_found_events),
+                "cameras": camera_details(
+                    event_cameras[e] for e in deleted_events if e in event_cameras
+                ),
+            },
+        )
 
     response = {
         "success": True,
