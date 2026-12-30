@@ -108,7 +108,7 @@ if [ ! -f "$collect_py" ]; then
 fi
 docker run --rm --network none --entrypoint python3 "$IMAGE" /opt/frigate/licenses/collect.py export \
   | tar -x -C "$WORK" \
-  || die "the image has no /opt/frigate/licenses/collect.py; build the image with the licence kit and try again"
+  || die "the licence texts did not export from the image: is /opt/frigate/licenses/collect.py in the image (PR 48, docs/product/license-kit.md), and is there room on the work disk?"
 source_dir="$WORK/licenses/source"
 if command -v cygpath >/dev/null 2>&1; then
   # Windows python does not understand POSIX paths
