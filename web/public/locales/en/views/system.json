@@ -59,16 +59,18 @@
         "failed_login_other": "Failed login attempts for {{user}}",
         "update_available": "Frigate {{version}} is available",
         "analytics_prompt": "Consider sharing anonymous usage statistics to help the developers improve Frigate",
-        "storage_space_low": "Less than {{hours}} hours of recording space left ({{free}} MB free). The oldest video is being deleted early to keep recording; add disk space or shorten the retention days",
-        "storage_retention_short": "At the current recording rate the disk holds about {{days}} days of video, fewer than the {{configured}} days configured. The oldest video will be deleted before its retention runs out",
-        "recording_failed": "Recordings are not being saved: {{reason}}. Video is being lost until this is fixed"
+        "storage_space_low": "The disk is almost full ({{free_gb}} GB free), and deleting old recordings does not help. Recording may stop. Remove other files from the disk or install a larger one",
+        "storage_retention_short": "The disk is too small for the chosen retention: about {{needed_gb}} GB are needed, {{available_gb}} GB are available for recordings. The oldest video will be deleted early. Reduce the retention days in the recording settings or install a larger disk",
+        "recording_failed": "Problem with recording. {{reason}}",
+        "storage_filled_by_others": "Something other than recordings is filling the disk: {{used_gb}} GB are used, only {{recordings_gb}} GB of them are recordings. Recordings may have gaps. Remove the other files from the disk or stop the program that writes them"
       },
       "reasons": {
-        "disk_full": "the disk is full",
-        "disk_read_only": "the disk is read-only",
-        "disk_missing": "the recordings disk is not the one mounted, so video is landing on the system disk",
-        "system_disk_reserve": "the recordings disk is missing and the system disk reserve is reached, so new video is not written; the database and settings keep working",
-        "other": "a storage error"
+        "disk_full": "The disk is full, new video is not saved. Remove other files from the disk or reduce the retention days",
+        "disk_read_only": "The disk is write-protected, new video is not saved. The disk is often failing in this case: restart the computer, and if that does not help, replace the disk",
+        "disk_missing": "The disk for recordings is not connected. Video is saved to the system disk for now, where space is limited. Check the cable and power of the disk, then restart the computer",
+        "disk_error": "The disk does not respond, new video is not saved. Check the cable and power of the disk, then restart the computer. If that does not help, replace the disk",
+        "system_disk_reserve": "The disk for recordings is not connected and the system disk is almost full, so new video is not saved. Check the cable and power of the disk, then restart the computer",
+        "other": "New video cannot be saved to the disk. Restart the computer, and if that does not help, contact whoever installed the system"
       },
       "streamPrefix": "Stream {{index}}: {{message}}",
       "streamPrefixRestream": "Stream {{index}} (via go2rtc): {{message}}",

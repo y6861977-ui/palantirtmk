@@ -4,6 +4,7 @@ import logging
 import shutil
 import sqlite3
 import threading
+import time
 from collections.abc import Iterable
 from multiprocessing.synchronize import Event as MpEvent
 from pathlib import Path
@@ -25,6 +26,11 @@ from frigate.const import (
 )
 from frigate.db.rows import iterate_and_close
 from frigate.models import Event, Recordings
+from frigate.record.retention_estimate import (
+    SECONDS_PER_DAY,
+    StreamRetention,
+    estimate_stream_mb,
+)
 from frigate.util.builtin import clear_and_unlink
 
 logger = logging.getLogger(__name__)
@@ -34,6 +40,29 @@ bandwidth_equation = Recordings.segment_size / (
 
 MAX_CALCULATED_BANDWIDTH = 10000  # 10Gb/hr
 BANDWIDTH_SAMPLE_TARGET = 50
+
+MAINTENANCE_INTERVAL = 300  # seconds between regular maintenance runs
+SPACE_CHECK_INTERVAL = 10  # seconds between checks for a nearly full disk
+
+# Regular runs keep an hour free, so an early cleanup means that something other
+# than recording fills the disk. Without a limit it could use up the archive
+EARLY_CLEANUP_LIMIT = 4
+EARLY_CLEANUP_WINDOW = 3600  # seconds
+
+# the retention estimate reads a week of recordings, so it is not made every run
+RETENTION_ESTIMATE_INTERVAL = 3600  # seconds
+
+# the estimate must exceed the disk by this factor before it warns
+RETENTION_WARNING_MARGIN = 1.1
+
+# how long a cleanup that deleted video too early counts as proof of a small disk
+EARLY_DELETION_WINDOW = 86400  # seconds
+
+
+def _display_gb(size_mb: float) -> float:
+    """GB for a notice, coarse enough not to change with every segment."""
+    size_gb = size_mb / 1024
+    return round(size_gb, 1) if size_gb < 10 else round(size_gb)
 
 
 # database failures that must never end the maintainer thread
@@ -51,7 +80,16 @@ class StorageMaintainer(threading.Thread):
 
         # read by stats; true while maintenance has to delete retained recordings
         self.retention_unmet = False
-        self._notices_checked = False
+
+        # estimated MB the configured retention needs, and when it was measured
+        self._retention_need_mb: float | None = None
+        self._retention_measured_at: float | None = None
+        # when a cleanup last deleted video before its retention ran out
+        self._deleted_early_at: float | None = None
+
+        # when the latest early cleanups ran, and whether they hit the limit
+        self.early_cleanups: list[float] = []
+        self.early_cleanups_paused = False
         self.config_subscriber = CameraConfigUpdateSubscriber(
             self.config,
             self.config.cameras,
@@ -255,83 +293,96 @@ class StorageMaintainer(threading.Thread):
         )
         return free_mb < float(hourly_bandwidth)
 
-    def configured_retention_days(self) -> float:
-        """The longest retention any recording camera asks of the disk.
+    def _free_mb(self) -> float | None:
+        """Free space of the recordings disk in MB, or None if it can't be read."""
+        try:
+            return round(shutil.disk_usage(RECORD_DIR).free / pow(2, 20), 1)
+        except OSError as e:
+            logger.warning(f"Unable to read the free space of {RECORD_DIR}: {e}")
+            return None
 
-        Continuous and motion retention keep every matching segment; alerts
-        and detections keep the segments of their events. The disk must hold
-        whichever of them runs longest, or video is deleted before its time.
+    def _estimate_retention_need(self) -> float | None:
+        """MB the configured retention needs, or None if there is too little data.
+
+        Streams without enough data are left out, so the sum is a lower bound.
         """
-        days = [
-            max(
-                camera.record.continuous.days,
-                camera.record.motion.days,
-                camera.record.alerts.retain.days,
-                camera.record.detections.retain.days,
-            )
-            for camera in self.config.cameras.values()
-            if camera.record.enabled
-        ]
-        return max(
-            days,
-            default=max(
-                self.config.record.continuous.days,
-                self.config.record.motion.days,
-                self.config.record.alerts.retain.days,
-                self.config.record.detections.retain.days,
-            ),
+        now = time.time()
+        proven_short = (
+            self._deleted_early_at is not None
+            and now - self._deleted_early_at < EARLY_DELETION_WINDOW
         )
+        estimates = [
+            estimate_stream_mb(self.config.cameras[camera], stream, now, proven_short)
+            for camera in list(self.config.cameras)
+            if not camera.startswith(REPLAY_CAMERA_PREFIX)
+            for stream in self._recording_stream_types(camera)
+        ]
+        known = [estimate for estimate in estimates if estimate is not None]
+        return sum(known) if known else None
 
-    def _update_storage_notices(self, free_mb: float, hourly_bandwidth: float) -> None:
-        """Raise or resolve the retention fit warning.
+    def _update_retention_notice(self, free_mb: float) -> None:
+        """Warn when the disk is too small for the configured retention.
 
-        The first tick resolves rows a previous run left behind, so a fixed
-        disk goes quiet without waiting for the condition to repeat.
+        A false alarm is worse here than a late warning, so nothing is said
+        until the recordings show how much each kind of retention needs.
         """
-        if not self._notices_checked:
-            notices.resolve_kind("storage_space_low")
-            notices.resolve_kind("storage_retention_short")
-            self._notices_checked = True
+        now = time.monotonic()
 
-        if hourly_bandwidth <= 0:
-            # no rate sample yet, so hours and days of headroom are unknown
+        if (
+            self._retention_measured_at is None
+            or now - self._retention_measured_at >= RETENTION_ESTIMATE_INTERVAL
+        ):
+            self._retention_need_mb = self._estimate_retention_need()
+            self._retention_measured_at = now
+
+        if self._retention_need_mb is None:
+            notices.resolve_notice("storage_retention_short")
             return
 
-        # the disk holds what is free plus the archive already on it: a disk
-        # that rotates a small full archive is large enough, an empty small
-        # disk is not
+        # the archive already on the disk is room for recordings too. answered
+        # from the index on camera and segment_size
         used_mb = Recordings.select(fn.SUM(Recordings.segment_size)).scalar() or 0
-        days_fit = (free_mb + used_mb) / hourly_bandwidth / 24
-        days_configured = self.configured_retention_days()
+        available_mb = free_mb + used_mb
 
-        if days_fit < days_configured:
+        if self._retention_need_mb > available_mb * RETENTION_WARNING_MARGIN:
             notices.raise_notice(
                 "storage_retention_short",
                 params={
-                    "days": round(days_fit, 1),
-                    "configured": days_configured,
+                    "needed_gb": _display_gb(self._retention_need_mb),
+                    "available_gb": _display_gb(available_mb),
                 },
             )
-        else:
+        elif self._retention_need_mb <= available_mb:
             notices.resolve_notice("storage_retention_short")
 
     def _update_space_low_notice(self, free_mb: float, hourly_bandwidth: float) -> None:
         """Raise the space warning only when cleanup cannot keep up.
 
         A full archive always dips below one hour of free space before its
-        rotation, so the bare threshold would flap in normal use. The warning
-        means the cleanup ran and still could not free an hour of recordings.
+        rotation, so the bare threshold would flap in normal use. free_mb is
+        measured after the cleanup: a working one leaves well over an hour.
         """
-        if self.retention_unmet and hourly_bandwidth > 0:
+        # deleted files can also give nothing back, e.g. on a disk with snapshots
+        fell_short = free_mb < hourly_bandwidth and (
+            self.retention_unmet or free_mb < hourly_bandwidth / 2
+        )
+
+        if fell_short:
             notices.raise_notice(
-                "storage_space_low",
-                params={
-                    "hours": round(max(free_mb / hourly_bandwidth, 0.1), 1),
-                    "free": round(free_mb),
-                },
+                "storage_space_low", params={"free_gb": round(free_mb / 1024, 1)}
             )
         else:
             notices.resolve_notice("storage_space_low")
+
+    def _is_deleted_early(self, recording: Any, now: float) -> bool:
+        """Whether retention still promised to keep a recording."""
+        camera = self.config.cameras.get(recording.camera)
+
+        if camera is None or not camera.record.enabled:
+            return False
+
+        certain_days = StreamRetention(camera, recording.stream_type).certain_days
+        return bool(recording.end_time > now - certain_days * SECONDS_PER_DAY)
 
     def reduce_storage_consumption(self) -> None:
         """Remove oldest hour of recordings."""
@@ -343,6 +394,7 @@ class StorageMaintainer(threading.Thread):
             Recordings.select(
                 Recordings.id,
                 Recordings.camera,
+                Recordings.stream_type,
                 Recordings.start_time,
                 Recordings.end_time,
                 Recordings.segment_size,
@@ -378,7 +430,7 @@ class StorageMaintainer(threading.Thread):
 
         if delete_error is not None:
             logger.error(
-                "Unable to delete %s recordings, last error: %s",
+                "Unable to delete %s recordings, last error: %r",
                 failed_deletes,
                 delete_error,
             )
@@ -395,6 +447,13 @@ class StorageMaintainer(threading.Thread):
         logger.debug(f"Expiring {len(deleted_recordings)} recordings")
         # delete up to 100,000 at a time
         max_deletes = 100000
+
+        now = time.time()
+        if any(self._is_deleted_early(r, now) for r in deleted_recordings):
+            if self._deleted_early_at is None:
+                # the disk is proven too small, which needs less data to report
+                self._retention_measured_at = None
+            self._deleted_early_at = now
 
         # Update has_clip for events that overlap with deleted recordings
         if deleted_recordings:
@@ -454,18 +513,124 @@ class StorageMaintainer(threading.Thread):
             logger.error(f"Unable to remove deleted recordings from the database: {e}")
 
     def run(self) -> None:
-        """Check every 5 minutes if storage needs to be cleaned up."""
+        """Clean up storage every 5 minutes, or at once if the disk is nearly full."""
         if self.config.safe_mode:
             logger.info("Safe mode enabled, skipping storage maintenance")
             self.config_subscriber.stop()
             return
 
         self.calculate_camera_bandwidth()
-        while not self.stop_event.wait(300):
-            self._maintain_once()
+        next_run = time.monotonic() + MAINTENANCE_INTERVAL
+        cleanup_fell_short = False
+
+        # the early cleanups are counted from scratch, so nothing would clear a
+        # notice of the previous run
+        notices.resolve_notice("storage_filled_by_others")
+
+        while True:
+            self._end_early_cleanup_pause()
+            nearly_full = self._is_nearly_full()
+
+            # a cleanup that did not help is not repeated early: the disk may
+            # hold nothing to delete, or may not free what is deleted (snapshots)
+            if not nearly_full:
+                cleanup_fell_short = False
+
+            run_early = (
+                nearly_full and not cleanup_fell_short and self._early_cleanup_allowed()
+            )
+
+            if run_early or time.monotonic() >= next_run:
+                if run_early:
+                    logger.warning("Less than 5 minutes of recording space left")
+                    self.early_cleanups.append(time.monotonic())
+
+                self._maintain_once()
+                next_run = time.monotonic() + MAINTENANCE_INTERVAL
+                still_full = self._is_nearly_full()
+
+                if still_full and not cleanup_fell_short:
+                    logger.error(
+                        "Recording disk is still nearly full after cleanup, "
+                        "trying again every 5 minutes"
+                    )
+
+                cleanup_fell_short = still_full
+
+            if self.stop_event.wait(SPACE_CHECK_INTERVAL):
+                break
 
         self.config_subscriber.stop()
         logger.info("Exiting storage maintainer...")
+
+    def _end_early_cleanup_pause(self) -> None:
+        """Allow early cleanups again once the window has passed without one.
+
+        Checked on every pass, not only when the disk is nearly full, so the
+        notice also goes away after the other files have been removed.
+        """
+        if (
+            self.early_cleanups_paused
+            and self.early_cleanups[-1] <= time.monotonic() - EARLY_CLEANUP_WINDOW
+        ):
+            self.early_cleanups_paused = False
+            notices.resolve_notice("storage_filled_by_others")
+
+    def _early_cleanup_allowed(self) -> bool:
+        """Return if another early cleanup may run, and report the first refusal.
+
+        Once the limit is reached, only the regular runs clean up until the
+        whole window has passed without an early cleanup.
+        """
+        if self.early_cleanups_paused:
+            return False
+
+        window_start = time.monotonic() - EARLY_CLEANUP_WINDOW
+        self.early_cleanups = [t for t in self.early_cleanups if t > window_start]
+
+        if len(self.early_cleanups) < EARLY_CLEANUP_LIMIT:
+            return True
+
+        self.early_cleanups_paused = True
+        self._report_disk_filled_by_others()
+        return False
+
+    def _report_disk_filled_by_others(self) -> None:
+        """Tell the admin that something other than recordings fills the disk."""
+        # answered from the index on camera and segment_size
+        recordings_mb = Recordings.select(fn.SUM(Recordings.segment_size)).scalar() or 0
+
+        try:
+            used_mb = shutil.disk_usage(RECORD_DIR).used / pow(2, 20)
+        except OSError:
+            used_mb = 0
+
+        params = {
+            "recordings_gb": round(recordings_mb / 1024, 1),
+            "used_gb": round(used_mb / 1024, 1),
+        }
+        logger.error(
+            "Something other than recordings is filling the recordings disk: "
+            "%(used_gb)s GB are used, but only %(recordings_gb)s GB are recordings. "
+            "To protect older video, space is now freed only every 5 minutes for "
+            "about an hour, and recording can have gaps. Remove the other files or "
+            "stop the program that writes them",
+            params,
+        )
+        notices.raise_notice("storage_filled_by_others", params=params)
+
+    def _is_nearly_full(self) -> bool:
+        """Return if less than 5 minutes of recording space is left.
+
+        Runs every few seconds, so it only uses the bandwidth already measured
+        and never queries the database.
+        """
+        try:
+            free = shutil.disk_usage(RECORD_DIR).free / pow(2, 20)
+        except OSError:
+            return False
+
+        return free < self.expected_hourly_bandwidth() * MAINTENANCE_INTERVAL / 3600
 
     def _maintain_once(self) -> None:
         updated_topics = self.config_subscriber.check_for_updates()
@@ -474,28 +639,36 @@ class StorageMaintainer(threading.Thread):
             if camera in self.camera_storage_stats:
                 self.camera_storage_stats[camera]["needs_refresh"] = True
 
+            # a changed retention is answered at once
+            self._retention_measured_at = None
+
         if not self.camera_storage_stats or True in [
             r["needs_refresh"] for r in self.camera_storage_stats.values()
         ]:
             self.calculate_camera_bandwidth()
             logger.debug(f"Default camera bandwidths: {self.camera_storage_stats}.")
 
-        hourly_bandwidth = self.expected_hourly_bandwidth()
+        free_mb = self._free_mb()
 
-        try:
-            free_mb = round(shutil.disk_usage(RECORD_DIR).free / pow(2, 20), 1)
-        except (FileNotFoundError, OSError):
-            # without the recordings directory there is nothing to write to
-            free_mb = 0.0
-
-        self._update_storage_notices(free_mb, hourly_bandwidth)
+        if free_mb is None:
+            # deleting video because of an unreadable disk could only do harm
+            return
 
         if self.check_storage_needs_cleanup(free_mb):
             logger.info(
                 "Less than 1 hour of recording space left, running storage maintenance..."
             )
             self.reduce_storage_consumption()
+            free_mb = self._free_mb()
         else:
             self.retention_unmet = False
 
-        self._update_space_low_notice(free_mb, hourly_bandwidth)
+        if free_mb is None:
+            return
+
+        self._update_space_low_notice(free_mb, self.expected_hourly_bandwidth())
+
+        try:
+            self._update_retention_notice(free_mb)
+        except DATABASE_ERRORS as e:
+            logger.error(f"Unable to compare the retention with the disk size: {e}")

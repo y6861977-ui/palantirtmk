@@ -590,7 +590,10 @@ class TestHttp(unittest.TestCase):
         storage = StorageMaintainer(config, MagicMock())
         storage.retention_unmet = True
 
-        with patch.object(storage, "check_storage_needs_cleanup", return_value=False):
+        with (
+            patch.object(storage, "_free_mb", return_value=1000.0),
+            patch.object(storage, "check_storage_needs_cleanup", return_value=False),
+        ):
             storage._maintain_once()
 
         self.assertFalse(storage.retention_unmet)
@@ -617,13 +620,10 @@ class TestStorageNotices(unittest.TestCase):
 
         raise_patch = patch("frigate.storage.notices.raise_notice")
         resolve_patch = patch("frigate.storage.notices.resolve_notice")
-        resolve_kind_patch = patch("frigate.storage.notices.resolve_kind")
         self.raise_notice = raise_patch.start()
         self.resolve_notice = resolve_patch.start()
-        self.resolve_kind = resolve_kind_patch.start()
         self.addCleanup(raise_patch.stop)
         self.addCleanup(resolve_patch.stop)
-        self.addCleanup(resolve_kind_patch.stop)
 
         self.config = FrigateConfig(
             **{
@@ -679,13 +679,6 @@ class TestStorageNotices(unittest.TestCase):
             audio_duration=0,
         )
 
-    def test_first_tick_clears_rows_a_previous_run_left(self):
-        self.storage._update_storage_notices(100000, 100)
-
-        self.resolve_kind.assert_any_call("storage_space_low")
-        self.resolve_kind.assert_any_call("storage_retention_short")
-        self.raise_notice.assert_not_called()
-
     def test_cleanup_that_cannot_free_space_raises_space_low(self):
         # the disk is below one hour and deletion frees nothing (read-only)
         self.storage.camera_storage_stats = {
@@ -705,9 +698,7 @@ class TestStorageNotices(unittest.TestCase):
             usage.return_value.total = 100 * 2**30
             self.storage._maintain_once()
 
-        self.raise_notice.assert_any_call(
-            "storage_space_low", params={"hours": 0.5, "free": 50}
-        )
+        self.raise_notice.assert_any_call("storage_space_low", params={"free_gb": 0.0})
 
     def test_rotation_of_a_full_archive_raises_no_space_low(self):
         # the disk dips below one hour, but the cleanup frees an hour, as
@@ -723,8 +714,11 @@ class TestStorageNotices(unittest.TestCase):
             patch("frigate.storage.shutil.disk_usage") as usage,
             patch("frigate.storage.RECORD_DIR", self.test_dir),
         ):
-            usage.return_value.free = 0.5 * 2**20
-            usage.return_value.total = 100 * 2**30
+            # before and after the cleanup
+            usage.side_effect = [
+                MagicMock(free=0.5 * 2**20),
+                MagicMock(free=2.5 * 2**20),
+            ]
             self.storage._maintain_once()
 
         raised = [
@@ -733,77 +727,6 @@ class TestStorageNotices(unittest.TestCase):
             if c.args[0] == "storage_space_low"
         ]
         self.assertEqual(raised, [])
-
-    def test_fewer_days_than_configured_raises_retention_short(self):
-        # 100 MB/hr is 2400 MB/day, so 10000 MB fits about 4.2 days
-        self.storage._update_storage_notices(10000, 100)
-
-        self.raise_notice.assert_any_call(
-            "storage_retention_short", params={"days": 4.2, "configured": 7}
-        )
-
-    def test_plenty_of_space_resolves_both_notices(self):
-        self.storage._update_storage_notices(50, 100)
-        self.storage._update_space_low_notice(50, 100)
-        self.raise_notice.reset_mock()
-        self.storage._update_storage_notices(100000, 100)
-        self.storage._update_space_low_notice(100000, 100)
-
-        self.resolve_notice.assert_any_call("storage_space_low")
-        self.resolve_notice.assert_any_call("storage_retention_short")
-        self.raise_notice.assert_not_called()
-
-    def test_retention_fit_counts_the_archive_already_on_the_disk(self):
-        # without the archive already on it, 10000 MB at 100 MB/hr fits
-        # about 4.2 days and warns against the 7 configured days
-        self.storage._update_storage_notices(10000, 100)
-        self.raise_notice.assert_any_call(
-            "storage_retention_short", params={"days": 4.2, "configured": 7}
-        )
-
-        self.raise_notice.reset_mock()
-        # the same disk holding 3 days of recordings already fits 7.2 days
-        self._seed_segment("on-disk", 3 * 24 * 100)
-        self.storage._update_storage_notices(10000, 100)
-        raised = [
-            c
-            for c in self.raise_notice.call_args_list
-            if c.args[0] == "storage_retention_short"
-        ]
-        self.assertEqual(raised, [])
-
-    def test_no_bandwidth_sample_raises_nothing(self):
-        self.storage._update_storage_notices(1, 0)
-
-        self.raise_notice.assert_not_called()
-
-    def test_configured_days_come_from_the_recording_cameras(self):
-        config = FrigateConfig(
-            **{
-                "mqtt": {"host": "mqtt"},
-                "record": {"continuous": {"days": 3}},
-                "cameras": {
-                    "front_door": {
-                        "ffmpeg": {
-                            "inputs": [
-                                {
-                                    "path": "rtsp://10.0.0.1:554/video",
-                                    "roles": ["detect", "record"],
-                                }
-                            ]
-                        },
-                        "detect": {"height": 1080, "width": 1920, "fps": 5},
-                        "record": {
-                            "enabled": True,
-                            "continuous": {"days": 30},
-                        },
-                    }
-                },
-            }
-        )
-        storage = StorageMaintainer(config, MagicMock())
-
-        self.assertEqual(storage.configured_retention_days(), 30)
 
     def test_read_only_delete_error_does_not_escape_cleanup(self):
         """A disk that refuses deletions must not kill the maintainer thread."""
@@ -855,7 +778,7 @@ class TestStorageNotices(unittest.TestCase):
         ]
         self.assertEqual(
             space_low[-1],
-            call("storage_space_low", params={"hours": 0.1, "free": 5}),
+            call("storage_space_low", params={"free_gb": 0.0}),
         )
 
 
@@ -1100,55 +1023,6 @@ class TestStorageMaintainerDiskFailures(unittest.TestCase):
         }
 
         self.assertEqual(storage.expected_hourly_bandwidth(), 1.0)
-
-    def test_retention_days_cover_motion_and_event_retention(self):
-        config = FrigateConfig(
-            **{
-                "mqtt": {"host": "mqtt"},
-                "record": {"continuous": {"days": 7}},
-                "cameras": {
-                    "motion_only": {
-                        "ffmpeg": {
-                            "inputs": [
-                                {
-                                    "path": "rtsp://10.0.0.1:554/video",
-                                    "roles": ["record"],
-                                }
-                            ]
-                        },
-                        "detect": {"height": 1080, "width": 1920, "fps": 5},
-                        "record": {
-                            "enabled": True,
-                            "continuous": {"days": 0},
-                            "motion": {"days": 5},
-                            "alerts": {"retain": {"days": 2}},
-                            "detections": {"retain": {"days": 2}},
-                        },
-                    },
-                    "events_only": {
-                        "ffmpeg": {
-                            "inputs": [
-                                {
-                                    "path": "rtsp://10.0.0.2:554/video",
-                                    "roles": ["record"],
-                                }
-                            ]
-                        },
-                        "detect": {"height": 1080, "width": 1920, "fps": 5},
-                        "record": {
-                            "enabled": True,
-                            "continuous": {"days": 0},
-                            "motion": {"days": 0},
-                            "alerts": {"retain": {"days": 9}},
-                            "detections": {"retain": {"days": 4}},
-                        },
-                    },
-                },
-            }
-        )
-        storage = StorageMaintainer(config, MagicMock())
-
-        self.assertEqual(storage.configured_retention_days(), 9.0)
 
 
 def sqlite3_operational_error():

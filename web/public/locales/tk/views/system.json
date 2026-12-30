@@ -58,7 +58,19 @@
         "failed_login_one": "Girip bilmedik ulanyjy: {{user}}",
         "failed_login_other": "Birnäçe gezek girip bilmedik ulanyjy: {{user}}",
         "update_available": "Frigate {{version}} çykdy",
-        "analytics_prompt": "Işläp düzüjilere Frigate-i gowulandyrmaga kömek etmek üçin anonim ulanyş maglumatyny paýlaşyp bilersiňiz"
+        "analytics_prompt": "Işläp düzüjilere Frigate-i gowulandyrmaga kömek etmek üçin anonim ulanyş maglumatyny paýlaşyp bilersiňiz",
+        "storage_space_low": "Disk dolup barýar (boş ýer: {{free_gb}} GB), köne ýazgylary pozmak kömek etmeýär. Ýazgy bes edilip bilner. Diskden artykmaç faýllary pozuň ýa-da uly disk goýuň",
+        "storage_retention_short": "Saýlanan saklanyş möhleti üçin disk kiçi: takmynan {{needed_gb}} GB gerek, ýazgylar üçin {{available_gb}} GB bar. Iň köne wideo möhletinden öň pozular. Ýazgy sazlamalarynda saklanyş möhletini azaldyň ýa-da uly disk goýuň",
+        "storage_filled_by_others": "Diski ýazgy däl faýllar doldurýar: {{used_gb}} GB ýer tutuldy, şondan diňe {{recordings_gb}} GB ýazgy. Ýazgyda boşluklar bolup biler. Diskden artykmaç faýllary pozuň ýa-da olary döredýän programmany togtadyň",
+        "recording_failed": "Ýazgyda näsazlyk bar. {{reason}}"
+      },
+      "reasons": {
+        "disk_full": "Disk doldy, täze wideo saklanmaýar. Diskden artykmaç faýllary pozuň ýa-da saklanyş möhletini azaldyň",
+        "disk_read_only": "Diske ýazmak gadagan, täze wideo saklanmaýar. Köplenç bu diskiň bozulýandygynyň alamaty: kompýuteri täzeden işlediň, kömek etmese, diski çalşyň",
+        "disk_missing": "Ýazgylar üçin disk birikdirilmedik. Wideo häzirlikçe ulgam diskinde saklanýar, ol ýerde ýer az. Diskiň kabelini we elektrik üpjünçiligini barlaň, soňra kompýuteri täzeden işlediň",
+        "disk_error": "Disk jogap bermeýär, täze wideo saklanmaýar. Diskiň kabelini we elektrik üpjünçiligini barlaň, soňra kompýuteri täzeden işlediň. Kömek etmese, diski çalşyň",
+        "system_disk_reserve": "Ýazgylar üçin disk birikdirilmedik, ulgam diski bolsa dolup barýar, şonuň üçin täze wideo saklanmaýar. Diskiň kabelini we elektrik üpjünçiligini barlaň, soňra kompýuteri täzeden işlediň",
+        "other": "Täze wideony diskde saklap bolmady. Kompýuteri täzeden işlediň, kömek etmese, ulgamy guran adama ýüz tutuň"
       },
       "streamPrefix": "Akym {{index}}: {{message}}",
       "streamPrefixRestream": "Akym {{index}} (go2rtc arkaly): {{message}}",

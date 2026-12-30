@@ -247,13 +247,20 @@ def frame_percent(fps: float, camera_fps: float, enabled: bool) -> float:
 def recording_health(
     camera_stats: CameraMetrics, record_enabled: bool = True
 ) -> dict[str, Any]:
-    """Per-camera recording state: off, fine, or not saved with the reason."""
+    """Per-camera recording state: off, offline, recording, or an error.
+
+    An error carries its reason and the time it began.
+    """
     if not record_enabled:
         return {"status": "off"}
 
     code = camera_stats.record_error.value
 
     if code == int(RecordingErrorReason.none):
+        # without frames there is nothing to record
+        if camera_stats.camera_fps.value < 0.1:
+            return {"status": "offline"}
+
         return {"status": "recording"}
 
     try:
@@ -355,7 +362,9 @@ def stats_snapshot(
             "ffmpeg_pid": ffmpeg_pid,
             "audio_rms": round(camera_stats.audio_rms.value, 4),
             "audio_dBFS": round(camera_stats.audio_dBFS.value, 4),
-            "record": recording_health(camera_stats, camera_config.record.enabled),
+            "record": recording_health(
+                camera_stats, camera_config.enabled and camera_config.record.enabled
+            ),
             **connection_quality,
         }
 

@@ -5,7 +5,8 @@ import unittest
 from collections import defaultdict
 from unittest.mock import MagicMock, patch
 
-from frigate.record.maintainer import RecordingMaintainer
+from frigate.models import Notice, NoticeStats
+from frigate.record.maintainer import RecordingMaintainer, system_disk_reserve
 from frigate.stats.util import recording_health
 from frigate.types import RecordingErrorReason
 
@@ -14,8 +15,10 @@ def _build_maintainer() -> RecordingMaintainer:
     """Build a maintainer without the IPC scaffolding."""
     maintainer = RecordingMaintainer.__new__(RecordingMaintainer)
     maintainer.camera_metrics = {}
-    maintainer.record_dir_device = None
+    maintainer.recording_disk = MagicMock()
+    maintainer.recording_disk.is_missing.return_value = False
     maintainer.recording_errors = {}
+    maintainer.failing_since = {}
     maintainer.end_time_cache = {}
     maintainer.object_recordings_info = defaultdict(list)
     maintainer.audio_recordings_info = defaultdict(list)
@@ -24,6 +27,7 @@ def _build_maintainer() -> RecordingMaintainer:
 
 def _metrics(code: int = 0, since: float = 0) -> MagicMock:
     metrics = MagicMock()
+    metrics.camera_fps.value = 5.0
     metrics.record_error.value = code
     metrics.record_error_since.value = since
     return metrics
@@ -32,48 +36,25 @@ def _metrics(code: int = 0, since: float = 0) -> MagicMock:
 class TestClassifyRecordingError(unittest.TestCase):
     def setUp(self):
         self.maintainer = _build_maintainer()
-        self.stat_patch = patch("frigate.record.maintainer.os.stat")
-        self.stat = self.stat_patch.start()
-        self.addCleanup(self.stat_patch.stop)
-        self.stat.return_value.st_dev = 100
-        self.ismount_patch = patch(
-            "frigate.record.maintainer.os.path.ismount", return_value=False
-        )
-        self.ismount_patch.start()
-        self.addCleanup(self.ismount_patch.stop)
 
-    def test_learns_the_device_and_then_detects_a_change(self):
-        self.assertEqual(
-            self.maintainer._classify_recording_error(None, b""),
-            RecordingErrorReason.other,
-        )
-        # same device: no disk_missing verdict
-        self.assertEqual(
-            self.maintainer._classify_recording_error(None, b"unknown failure"),
-            RecordingErrorReason.other,
-        )
-
-        self.stat.return_value.st_dev = 200
+    def test_a_missing_disk_explains_every_failure(self):
+        self.maintainer.recording_disk.is_missing.return_value = True
 
         self.assertEqual(
-            self.maintainer._classify_recording_error(None, b""),
+            self.maintainer._classify_recording_error(
+                OSError(errno.ENOSPC, "full"), None
+            ),
             RecordingErrorReason.disk_missing,
         )
-
-    def test_a_mount_that_appears_later_is_adopted_not_flagged(self):
-        with patch("frigate.record.maintainer.os.path.ismount", return_value=True):
-            self.assertFalse(self.maintainer._recording_device_changed())
-            self.stat.return_value.st_dev = 200
-            # the disk attached after startup: adopt it as the new baseline
-            self.assertFalse(self.maintainer._recording_device_changed())
-            self.assertEqual(self.maintainer.record_dir_device, 200)
 
     def test_errno_mapping(self):
         for err, reason in (
             (errno.ENOSPC, RecordingErrorReason.disk_full),
             (errno.EROFS, RecordingErrorReason.disk_read_only),
-            (errno.ENOENT, RecordingErrorReason.disk_missing),
-            (errno.EIO, RecordingErrorReason.other),
+            (errno.EIO, RecordingErrorReason.disk_error),
+            (errno.ENODEV, RecordingErrorReason.disk_error),
+            # the cached segment can be the missing file
+            (errno.ENOENT, RecordingErrorReason.other),
         ):
             with self.subTest(err=err):
                 self.assertEqual(
@@ -98,9 +79,9 @@ class TestClassifyRecordingError(unittest.TestCase):
         )
         self.assertEqual(
             self.maintainer._classify_recording_error(
-                None, b"/media/frigate/recordings: No such file or directory"
+                None, b"/tmp/cache/cam@1.mp4: No such file or directory"
             ),
-            RecordingErrorReason.disk_missing,
+            RecordingErrorReason.other,
         )
 
 
@@ -150,7 +131,53 @@ class TestRecordingErrorState(unittest.TestCase):
 
         self.resolve_notice.assert_called_once_with("recording_failed", "cam")
         self.assertEqual(maintainer.camera_metrics["cam"].record_error.value, 0)
-        self.assertNotIn("cam", maintainer.recording_errors)
+        self.assertEqual(maintainer.recording_errors["cam"], RecordingErrorReason.none)
+
+    def test_one_broken_segment_is_no_storage_problem(self):
+        maintainer = _build_maintainer()
+
+        with patch("frigate.record.maintainer.time.monotonic") as clock:
+            clock.return_value = 100
+            maintainer._set_recording_error("cam", RecordingErrorReason.other)
+            clock.return_value = 110
+            maintainer._clear_recording_error("cam")
+            clock.return_value = 135
+            maintainer._set_recording_error("cam", RecordingErrorReason.other)
+            self.raise_notice.assert_not_called()
+
+            # nothing was stored for half a minute since
+            clock.return_value = 165
+            maintainer._set_recording_error("cam", RecordingErrorReason.other)
+
+        self.raise_notice.assert_called_once_with(
+            "recording_failed", scope="cam", params={"reason": "other"}
+        )
+
+    def test_a_camera_that_stops_recording_drops_its_error(self):
+        for enabled, record_enabled in ((False, True), (True, False)):
+            with self.subTest(enabled=enabled, record_enabled=record_enabled):
+                self.resolve_notice.reset_mock()
+                maintainer = _build_maintainer()
+                camera = MagicMock(enabled=True)
+                camera.record.enabled = True
+                maintainer.config = MagicMock(cameras={"cam": camera})
+                maintainer._set_recording_error("cam", RecordingErrorReason.disk_full)
+                maintainer._clear_errors_of_idle_cameras()
+                self.resolve_notice.assert_not_called()
+
+                camera.enabled = enabled
+                camera.record.enabled = record_enabled
+                maintainer._clear_errors_of_idle_cameras()
+                maintainer._clear_errors_of_idle_cameras()
+                self.resolve_notice.assert_called_once_with("recording_failed", "cam")
+
+    def test_a_deleted_camera_is_forgotten(self):
+        maintainer = _build_maintainer()
+        maintainer.config = MagicMock(cameras={})
+        maintainer._set_recording_error("cam", RecordingErrorReason.disk_full)
+        maintainer._clear_errors_of_idle_cameras()
+        self.assertEqual(maintainer.recording_errors, {})
+        self.assertEqual(maintainer.failing_since, {})
 
 
 class TestRecordingHealthStats(unittest.TestCase):
@@ -175,9 +202,10 @@ class TestRecordingHealthStats(unittest.TestCase):
         health = recording_health(_metrics(), record_enabled=False)
         self.assertEqual(health, {"status": "off"})
 
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_a_camera_without_frames_is_not_recording(self):
+        metrics = _metrics()
+        metrics.camera_fps.value = 0.0
+        self.assertEqual(recording_health(metrics), {"status": "offline"})
 
 
 class TestRecordingFailedNoticeLifecycle(unittest.TestCase):
@@ -196,7 +224,6 @@ class TestRecordingFailedNoticeLifecycle(unittest.TestCase):
         from playhouse.sqliteq import SqliteQueueDatabase
 
         import frigate.notices as notices_mod
-        from frigate.models import Notice, NoticeStats
         from frigate.notices.registry import NoticeRegistry
         from frigate.test.const import TEST_DB, TEST_DB_CLEANUPS, TEST_DB_PRAGMAS
 
@@ -236,16 +263,26 @@ class TestRecordingFailedNoticeLifecycle(unittest.TestCase):
         self.assertEqual(active[0]["scope"], "cam")
         self.assertEqual(active[0]["params"]["reason"], "disk_read_only")
 
-    def test_restart_sweep_clears_stale_notice(self):
+    def test_a_notice_survives_a_restart_until_a_segment_is_stored(self):
         before = _build_maintainer()
         before._set_recording_error("cam", RecordingErrorReason.disk_full)
-        self.assertEqual(len(self._active()), 1)
+        self.registry.mute("recording_failed:cam")
 
-        # the process restarts: a fresh maintainer derives state from scratch
+        # the fault goes on: the notice keeps its age and stays muted
         restarted = _build_maintainer()
-        restarted.start_fresh_notices()
-
+        restarted.camera_metrics = {"cam": _metrics()}
+        restarted._set_recording_error("cam", RecordingErrorReason.disk_full)
         self.assertEqual(self._active(), [])
+        self.assertIsNotNone(Notice.get_by_id("recording_failed:cam").muted_at)
+        self.assertEqual(
+            restarted.camera_metrics["cam"].record_error.value,
+            int(RecordingErrorReason.disk_full),
+        )
+
+        # the fault is gone: the first stored segment drops the old notice
+        restarted = _build_maintainer()
+        restarted._clear_recording_error("cam")
+        self.assertIsNone(Notice.get_or_none(Notice.id == "recording_failed:cam"))
 
     def test_reason_change_only_reraises_notice_when_it_changed(self):
         maintainer = _build_maintainer()
@@ -261,22 +298,13 @@ class TestSystemDiskReserve(unittest.TestCase):
         self.maintainer = _build_maintainer()
 
     def test_reserve_is_max_of_five_gb_and_five_percent(self):
-        from frigate.record.maintainer import SYSTEM_DISK_RESERVE_BYTES
-
         total = 100 * 2**30
-        self.assertEqual(SYSTEM_DISK_RESERVE_BYTES(total), 5 * 2**30)
+        self.assertEqual(system_disk_reserve(total), 5 * 2**30)
         total = 400 * 2**30
-        self.assertEqual(SYSTEM_DISK_RESERVE_BYTES(total), 20 * 2**30)
-
-    def test_below_reserve_paused_writes_report_a_distinct_reason(self):
-        self.assertTrue(
-            hasattr(RecordingErrorReason, "system_disk_reserve"),
-            "a distinct reason is needed so the notice can say writes paused",
-        )
+        self.assertEqual(system_disk_reserve(total), 20 * 2**30)
 
     def test_pause_decision_uses_the_fallback_filesystem(self):
         maintainer = _build_maintainer()
-        maintainer.record_dir_device = 1
         usage = MagicMock()
         usage.total = 100 * 2**30
         usage.free = 4 * 2**30  # below the 5 GB reserve
@@ -329,7 +357,8 @@ class TestMoveSegmentFailures(unittest.TestCase):
         self.assertEqual(
             self.maintainer.recording_errors.get("cam"), RecordingErrorReason.disk_full
         )
-        self.assertFalse(os.path.exists(cache))
+        # kept for another try, the cleanup may make room in time
+        self.assertTrue(os.path.exists(cache))
 
     def test_cleanup_skips_an_undeletable_oldest_file(self):
         """One undeletable file must not stop the cleanup (PR 36 behavior)."""
@@ -436,3 +465,7 @@ class TestMoveSegmentFailures(unittest.TestCase):
                     _os.remove(file)
             except OSError:
                 pass
+
+
+if __name__ == "__main__":
+    unittest.main()

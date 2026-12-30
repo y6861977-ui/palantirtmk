@@ -35,6 +35,8 @@ class RecordingErrorReason(IntEnum):
     # the archive disk is gone and the system disk reserve is reached, so
     # segments are dropped to keep the database and settings working
     system_disk_reserve = 5
+    # the disk does not answer: unplugged, failing or a lost network share
+    disk_error = 6
 
 
 class ModelStatusTypesEnum(str, Enum):
