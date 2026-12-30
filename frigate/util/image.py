@@ -14,7 +14,7 @@ from typing import Any, AnyStr
 
 import cv2
 import numpy as np
-from unidecode import unidecode
+from anyascii import anyascii
 
 from frigate.action_log.guard import REFUSAL, points_at_action_log
 
@@ -25,9 +25,9 @@ def transliterate_to_latin(text: str) -> str:
     """
     Transliterate a given text to Latin.
 
-    This function uses the unidecode library to transliterate the input text to Latin.
-    It is useful for converting texts with diacritics or non-Latin characters to a
-    Latin equivalent.
+    OpenCV can only draw ASCII, so labels with diacritics or non-Latin letters are
+    converted before they are drawn on a frame. The result is only ever drawn:
+    names, ids and file names keep their original spelling.
 
     Args:
         text (str): The text to be transliterated.
@@ -39,7 +39,7 @@ def transliterate_to_latin(text: str) -> str:
         >>> transliterate_to_latin('frégate')
         'fregate'
     """
-    return unidecode(text)
+    return anyascii(text)
 
 
 def on_edge(box, frame_shape):

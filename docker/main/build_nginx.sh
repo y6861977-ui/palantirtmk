@@ -11,6 +11,13 @@ NGINX_SHA256="ac9d2bdee6da1f98e12eedf25775048dab2ca2253a4979f54f0402eaaf414039"
 VOD_MODULE_VERSION="v1.11.3"
 SET_MISC_MODULE_VERSION="v0.33"
 NGX_DEVEL_KIT_VERSION="v0.3.3"
+VOD_MODULE_PATCH="/deps/nginx-vod-module.patch"
+
+# The unchanged archives, our patch and this script: the complete source of the
+# nginx program, which the image offers for download.
+SOURCE_DIR="/tmp/nginx-source"
+mkdir -p "${SOURCE_DIR}" /sources
+cp "${VOD_MODULE_PATCH}" "${BASH_SOURCE[0]}" "${SOURCE_DIR}/"
 
 source /etc/os-release
 
@@ -34,38 +41,27 @@ mkdir /tmp/nginx
 wget -nv https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz
 echo "${NGINX_SHA256}  nginx-${NGINX_VERSION}.tar.gz" | sha256sum -c -
 tar -zxf nginx-${NGINX_VERSION}.tar.gz -C /tmp/nginx --strip-components=1
-rm nginx-${NGINX_VERSION}.tar.gz
+mv nginx-${NGINX_VERSION}.tar.gz "${SOURCE_DIR}/"
 mkdir /tmp/nginx-vod-module
 wget -nv https://github.com/dio-az/nginx-vod-module/archive/refs/tags/${VOD_MODULE_VERSION}.tar.gz
 tar -zxf ${VOD_MODULE_VERSION}.tar.gz -C /tmp/nginx-vod-module --strip-components=1
-rm ${VOD_MODULE_VERSION}.tar.gz
-    # Patch MAX_CLIPS to allow more clips to be added than the default 128
-sed -i 's/MAX_CLIPS (128)/MAX_CLIPS (1080)/g' /tmp/nginx-vod-module/vod/media_set.h
-patch -d /tmp/nginx-vod-module/ -p1 << 'EOF'
---- a/vod/avc_hevc_parser.c
-+++ b/vod/avc_hevc_parser.c
-@@ -2,6 +2,9 @@
-
- bool_t
- avc_hevc_parser_rbsp_trailing_bits(bit_reader_state_t* reader) {
-+	// https://github.com/blakeblackshear/frigate/issues/4572
-+	return TRUE;
-+
- 	uint32_t one_bit;
-
- 	if (reader->stream.eof_reached) {
-EOF
+mv ${VOD_MODULE_VERSION}.tar.gz "${SOURCE_DIR}/nginx-vod-module-${VOD_MODULE_VERSION}.tar.gz"
+# Our changes to the module. They live in a file of their own because the AGPL
+# obliges us to hand them to every user, see licenses/README.md.
+patch -d /tmp/nginx-vod-module/ -p1 < "${VOD_MODULE_PATCH}"
 
 
 mkdir /tmp/ngx_devel_kit
 wget https://github.com/vision5/ngx_devel_kit/archive/refs/tags/${NGX_DEVEL_KIT_VERSION}.tar.gz
 tar -zxf ${NGX_DEVEL_KIT_VERSION}.tar.gz -C /tmp/ngx_devel_kit --strip-components=1
-rm ${NGX_DEVEL_KIT_VERSION}.tar.gz
+mv ${NGX_DEVEL_KIT_VERSION}.tar.gz "${SOURCE_DIR}/ngx_devel_kit-${NGX_DEVEL_KIT_VERSION}.tar.gz"
 
 mkdir /tmp/nginx-set-misc-module
 wget https://github.com/openresty/set-misc-nginx-module/archive/refs/tags/${SET_MISC_MODULE_VERSION}.tar.gz
 tar -zxf ${SET_MISC_MODULE_VERSION}.tar.gz -C /tmp/nginx-set-misc-module --strip-components=1
-rm ${SET_MISC_MODULE_VERSION}.tar.gz
+mv ${SET_MISC_MODULE_VERSION}.tar.gz "${SOURCE_DIR}/set-misc-nginx-module-${SET_MISC_MODULE_VERSION}.tar.gz"
+
+tar -czf /sources/nginx-source.tar.gz -C /tmp nginx-source
 
 cd /tmp/nginx
 

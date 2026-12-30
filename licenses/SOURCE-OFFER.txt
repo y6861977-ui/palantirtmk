@@ -1,0 +1,35 @@
+Предложение исходного кода / Offer of source code
+=================================================
+
+Продавец заполняет строки со скобками до первой передачи программы клиенту.
+The seller fills in the lines in brackets before the first delivery.
+
+Продавец / Seller:   [название, адрес / name, address]
+Связь / Contact:     [телефон, почта / phone, e-mail]
+Версия / Version:    [версия программы / version of the program]
+Дата / Date:         [дата передачи / date of delivery]
+
+По-русски
+---------
+В программу входят части под лицензиями GNU GPL, LGPL и AGPL. Их список лежит в
+файле INDEX.txt, тексты лицензий лежат рядом. В течение трёх лет со дня передачи
+и всё время, пока мы поддерживаем эту версию, мы передадим полный исходный код
+этих частей любому, кто об этом попросит, на накопителе и не дороже стоимости
+копирования и пересылки. Исходный код nginx с модулями можно сразу скачать в
+самой программе, на странице «Лицензии и исходный код».
+
+Лицензии разрешают получателю копировать, менять и передавать эти части дальше.
+Договор с продавцом эти права не ограничивает.
+
+In English
+----------
+This program contains parts licensed under the GNU GPL, LGPL and AGPL. INDEX.txt
+lists them and the license texts are next to it. For three years from the date of
+delivery, and for as long as we support this version, we will give the complete
+corresponding source code of these parts to anyone who asks, on a storage medium
+and for no more than the cost of copying and shipping. The source of nginx and its
+modules can be downloaded from the program itself, on the page "Licenses and source
+code".
+
+The licenses allow the recipient to copy, change and pass on these parts. No
+contract with the seller limits these rights.
