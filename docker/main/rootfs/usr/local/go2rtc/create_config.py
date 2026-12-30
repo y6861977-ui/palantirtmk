@@ -73,22 +73,47 @@ elif go2rtc_config["log"].get("format") is None:
 if go2rtc_config.get("webrtc") is None:
     go2rtc_config["webrtc"] = {}
 
+
+def _local_ip() -> str:
+    """The address of this server in the local network.
+
+    A UDP "connection" to the TEST-NET address picks the default route
+    without sending anything, so this works without Internet.
+    """
+    import socket
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("192.0.2.1", 80))
+        return sock.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        sock.close()
+
+
 if go2rtc_config["webrtc"].get("candidates") is None:
     default_candidates = []
     # use internal candidate if it was discovered when running through the add-on
     internal_candidate = os.environ.get("FRIGATE_GO2RTC_WEBRTC_CANDIDATE_INTERNAL")
     if internal_candidate is not None:
         default_candidates.append(internal_candidate)
-    # should set default stun server so webrtc can work
-    default_candidates.append("stun:8555")
+    # Only the address of this server in the local network. A "stun:" entry
+    # here (the old default) makes go2rtc ask a public STUN server for the
+    # external address and tells that third party the customer's address -
+    # measured with the real binary: one DNS query to stun.l.google.com and a
+    # binding request on every WebRTC view. Local viewing reaches the server
+    # directly and needs no STUN. Viewing over the Internet needs the public
+    # address: the installer sets FRIGATE_GO2RTC_WEBRTC_CANDIDATE_INTERNAL to
+    # the server's address, or the admin sets go2rtc.webrtc.candidates and
+    # ice_servers (their own STUN/TURN) in the config; a value set there is
+    # kept as it is.
+    default_candidates.append(f"{_local_ip()}:8555")
 
     go2rtc_config["webrtc"]["candidates"] = default_candidates
 
-# go2rtc defaults to a STUN server run by a third party (Google) when
-# ice_servers is not set, which tells that party the customer's address.
-# Viewing inside the local network reaches go2rtc directly and needs no
-# STUN, so an unset ice_servers becomes an explicit empty list; an address
-# the user set is kept as it is.
+# the browser asks no third-party STUN server with an empty list; go2rtc
+# defaults to STUN servers of third parties when the key is missing
 if go2rtc_config["webrtc"].get("ice_servers") is None:
     go2rtc_config["webrtc"]["ice_servers"] = []
 

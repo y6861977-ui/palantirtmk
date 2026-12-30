@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import yaml
 
@@ -42,10 +43,25 @@ class TestGo2RtcConfig(unittest.TestCase):
         config = self._run()
 
         webrtc = config["webrtc"]
-        # an explicit empty list switches off go2rtc's default Google STUN;
-        # local viewing reaches the server through the candidates below
+        # an explicit empty list: the browser asks no third-party STUN server
         self.assertEqual(webrtc["ice_servers"], [])
-        self.assertIn("stun:8555", webrtc["candidates"])
+        # only the address of the server itself: a "stun:" candidate (the old
+        # default) makes go2rtc ask a public STUN server and tell it the
+        # customer's address
+        self.assertEqual(len(webrtc["candidates"]), 1)
+        candidate = webrtc["candidates"][0]
+        self.assertTrue(candidate.endswith(":8555"), candidate)
+        self.assertNotIn("stun:", candidate)
+
+    def test_internal_candidate_env_is_advertised_first(self):
+        self.config_path.write_text("mqtt:\n  host: mqtt\n")
+
+        with patch.dict(
+            os.environ, {"FRIGATE_GO2RTC_WEBRTC_CANDIDATE_INTERNAL": "10.0.0.5"}
+        ):
+            config = self._run()
+
+        self.assertEqual(config["webrtc"]["candidates"][0], "10.0.0.5")
 
     def test_user_ice_servers_are_kept(self):
         self.config_path.write_text(
