@@ -83,7 +83,8 @@
         "bird_classification": "Распознавание птиц",
         "license_plates": "Распознавание номеров",
         "audio_transcription": "Расшифровка речи в записях",
-        "live_transcription": "Расшифровка речи в прямом эфире"
+        "live_transcription": "Расшифровка речи в прямом эфире",
+        "{{feature}}": "health.notices.functions.{{feature}}"
       },
       "reasons": {
         "disk_full": "Диск заполнен, новое видео не сохраняется. Удалите с диска посторонние файлы или уменьшите срок хранения",
