@@ -42,6 +42,12 @@ the packages take about 80 MB per system. We recommend Debian 13: it gets
 free security updates the longest, and the guide follows its installer. Every other system
 is refused.
 
+The kit also carries the licence texts and the source code of the open parts
+(`docs/product/license-kit.md`): the image provides the texts
+(`/opt/frigate/licenses/collect.py`), the checkout provides
+`licenses/collect.py` for the source archives. The build stops loudly when
+either is missing.
+
 At the end the script prints a control code. Give it to the installer person
 separately from the stick. The checksums inside the kit find damaged files; only
 the comparison of this code finds a kit that somebody has changed on purpose.

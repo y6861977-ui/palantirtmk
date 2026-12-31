@@ -92,6 +92,7 @@ from frigate.notices import (
     resolve_kind,
 )
 from frigate.notices.registry import NoticeRegistry
+from frigate.notices.restricted_models import report_restricted_models
 from frigate.object_detection.base import ObjectDetectProcess
 from frigate.object_detection.util import create_detection_input_shm
 from frigate.output.output import OutputProcess
@@ -813,6 +814,10 @@ class FrigateApp:
         self.dispatcher.restore_runtime_state()
 
         self.init_auth()
+
+        # the safe mode config knows nothing about the features of the real one
+        if not self.config.safe_mode:
+            report_restricted_models(self.config.restricted_models_disabled)
 
         try:
             uvicorn.run(
