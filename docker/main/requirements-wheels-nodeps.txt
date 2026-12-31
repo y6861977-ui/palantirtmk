@@ -1,0 +1,5 @@
+# Built with --no-deps on purpose.
+# faster-whisper depends on PyAV (av), whose wheel bundles FFmpeg libraries with
+# GPL encoders (x264, x265). We decode with the separate ffmpeg program instead,
+# see frigate/data_processing/common/audio_transcription/whisper.py.
+faster-whisper==1.2.*
