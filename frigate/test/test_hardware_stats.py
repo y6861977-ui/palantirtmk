@@ -50,6 +50,8 @@ class HardwareStatsTestCase(unittest.TestCase):
     def make_config(self, hwaccel_args: str = "", **overrides) -> FrigateConfig:
         config = {
             "mqtt": {"host": "mqtt"},
+            # tests exercise restricted features without the licence policy
+            "allow_restricted_models": True,
             "cameras": {
                 "back": {
                     "ffmpeg": {
