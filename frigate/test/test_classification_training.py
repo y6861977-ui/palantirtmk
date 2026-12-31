@@ -3,7 +3,9 @@
 import os
 import socket
 import tempfile
+import threading
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import cv2
@@ -123,6 +125,20 @@ class TestFailedTraining(unittest.TestCase):
 
         self.assertIn(KERAS_WEIGHTS_URL, get_file.call_args.args)
 
+    def test_the_cached_weights_are_verified_before_use(self):
+        """A download stopped in the middle must not leave a truncated file
+        that every later training then loads and fails on. Keras verifies the
+        cache against this hash and re-downloads a file that does not match."""
+        expected_sha256 = (
+            "df1c3db1d0d9193719c4c70f707c56f7021f999f825bdc57454c275cf6def19f"
+        )
+        with patch(
+            "tensorflow.keras.utils.get_file", return_value="/tmp/weights.h5"
+        ) as get_file:
+            self.assertEqual(self.process._get_base_weights(), "/tmp/weights.h5")
+
+        self.assertEqual(get_file.call_args.kwargs.get("file_hash"), expected_sha256)
+
     def test_a_download_cannot_hang_and_the_timeout_is_restored(self):
         seen = []
 
@@ -145,6 +161,37 @@ class TestFailedTraining(unittest.TestCase):
         ):
             with self.assertRaises(OSError):
                 replace_file(path, b"new")
+
+        self.assertEqual(self.files(), self.before)
+
+    def test_a_failed_labelmap_write_restores_the_previous_model(self):
+        """A crash or a full disk between the two replaces must not leave the
+        new model beside the old names."""
+        import tensorflow as tf
+
+        model = MagicMock()
+        converter = MagicMock()
+        converter.convert.return_value = b"converted-model"
+        real_replace = classification.replace_file
+
+        def flaky_replace(path, data):
+            if path.endswith("labelmap.txt"):
+                raise OSError(28, "full")
+            return real_replace(path, data)
+
+        with (
+            patch.object(tf.keras.applications, "MobileNetV2"),
+            patch.object(self.process, "_get_base_weights", return_value=None),
+            patch.object(tf.keras.models, "Sequential", return_value=model),
+            patch.object(
+                tf.lite.TFLiteConverter,
+                "from_keras_model",
+                return_value=converter,
+            ),
+            patch.object(classification, "replace_file", side_effect=flaky_replace),
+            self.assertLogs(classification.logger, "ERROR"),
+        ):
+            self.assertEqual(self.run_process(), 1)
 
         self.assertEqual(self.files(), self.before)
 
@@ -174,6 +221,103 @@ class TestTrainingState(unittest.TestCase):
                 self.assertEqual(state, expected)
                 # only a new model is loaded
                 self.assertEqual(embeddings.send_data.called, exit_code == 0)
+
+    def test_a_second_training_does_not_start_while_one_runs(self):
+        first_started = threading.Event()
+        hold = threading.Event()
+        instances = []
+
+        class FakeProcess:
+            exitcode = 0
+
+            def __init__(self, name):
+                instances.append(name)
+
+            def start(self):
+                first_started.set()
+                hold.wait(30)
+
+            def join(self):
+                pass
+
+        with (
+            patch.object(classification, "InterProcessRequestor"),
+            patch.object(classification, "ClassificationTrainingProcess", FakeProcess),
+        ):
+            thread = threading.Thread(
+                target=kickoff_model_training, args=(MagicMock(), MODEL_NAME)
+            )
+            thread.start()
+            self.assertTrue(first_started.wait(10))
+            kickoff_model_training(MagicMock(), MODEL_NAME)
+            hold.set()
+            thread.join(10)
+
+        self.assertEqual(instances, [MODEL_NAME])
+
+
+class TestModelLoading(unittest.TestCase):
+    """model.tflite and labelmap.txt are replaced one after the other, so a
+    crash in between can leave a pair that does not belong together."""
+
+    def _processor(self, cls, labelmap: str, num_outputs: int):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        model_dir = os.path.join(folder.name, "model")
+        os.makedirs(model_dir)
+        with open(os.path.join(model_dir, "model.tflite"), "wb") as f:
+            f.write(b"tflite")
+        with open(os.path.join(model_dir, "labelmap.txt"), "w") as f:
+            f.write(labelmap)
+
+        processor = cls.__new__(cls)
+        processor.model_config = SimpleNamespace(name=MODEL_NAME)
+        processor.model_dir = model_dir
+        # the state processor touches these when the pair is accepted
+        processor.state_history = {}
+        processor.classifications_per_second = MagicMock()
+
+        interpreter = MagicMock()
+        interpreter.get_output_details.return_value = [{"shape": [1, num_outputs]}]
+        with patch(
+            "frigate.data_processing.real_time.custom_classification.Interpreter",
+            return_value=interpreter,
+        ):
+            getattr(processor, f"_{cls.__name__}__build_detector")()
+        return processor
+
+    def test_a_model_with_fewer_names_than_outputs_is_not_loaded(self):
+        from frigate.data_processing.real_time.custom_classification import (
+            CustomObjectClassificationProcessor,
+            CustomStateClassificationProcessor,
+        )
+
+        for cls in (
+            CustomObjectClassificationProcessor,
+            CustomStateClassificationProcessor,
+        ):
+            with self.subTest(cls=cls.__name__):
+                with self.assertLogs(
+                    "frigate.data_processing.real_time.custom_classification",
+                    "ERROR",
+                ):
+                    processor = self._processor(cls, "closed\nopen\n", 3)
+                self.assertIsNone(processor.interpreter)
+                self.assertEqual(processor.labelmap, {})
+
+    def test_a_model_and_its_names_are_loaded_together(self):
+        from frigate.data_processing.real_time.custom_classification import (
+            CustomObjectClassificationProcessor,
+            CustomStateClassificationProcessor,
+        )
+
+        for cls in (
+            CustomObjectClassificationProcessor,
+            CustomStateClassificationProcessor,
+        ):
+            with self.subTest(cls=cls.__name__):
+                processor = self._processor(cls, "closed\nnone\nopen\n", 3)
+                self.assertIsNotNone(processor.interpreter)
 
 
 if __name__ == "__main__":

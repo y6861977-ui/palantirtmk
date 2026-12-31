@@ -95,6 +95,9 @@ export default function ModelTrainingView({ model }: ModelTrainingViewProps) {
   // model state
 
   const [wasTraining, setWasTraining] = useState(false);
+  // a user who starts training and then navigates away and back must still
+  // learn the outcome; the component state does not survive that, this does
+  const trainingFlag = `classification-training-${model.name}`;
   const { payload: lastModelState } = useModelState(model.name, true);
   const modelState = useMemo<ModelState>(() => {
     if (!lastModelState || lastModelState == "downloaded") {
@@ -108,11 +111,14 @@ export default function ModelTrainingView({ model }: ModelTrainingViewProps) {
   const canTrain = modelState == "complete" || trainingFailed;
 
   useEffect(() => {
-    if (!wasTraining) {
+    const followed =
+      wasTraining || sessionStorage.getItem(trainingFlag) === "1";
+    if (!followed) {
       return;
     }
 
     if (modelState == "complete") {
+      sessionStorage.removeItem(trainingFlag);
       toast.success(t("toast.success.trainedModel"), {
         position: "top-center",
         closeButton: true,
@@ -120,12 +126,14 @@ export default function ModelTrainingView({ model }: ModelTrainingViewProps) {
       setWasTraining(false);
       refreshDataset();
     } else if (modelState == "failed") {
+      sessionStorage.removeItem(trainingFlag);
       toast.error(t("toast.error.trainingFailed"), {
         position: "top-center",
         closeButton: true,
       });
       setWasTraining(false);
     } else if (modelState == "no_base_weights") {
+      sessionStorage.removeItem(trainingFlag);
       toast.error(t("toast.error.noBaseWeights"), {
         position: "top-center",
         closeButton: true,
@@ -200,6 +208,7 @@ export default function ModelTrainingView({ model }: ModelTrainingViewProps) {
       .then((resp) => {
         if (resp.status == 200) {
           setWasTraining(true);
+          sessionStorage.setItem(trainingFlag, "1");
           toast.success(t("toast.success.trainingModel"), {
             position: "top-center",
             closeButton: true,
@@ -217,7 +226,7 @@ export default function ModelTrainingView({ model }: ModelTrainingViewProps) {
           closeButton: true,
         });
       });
-  }, [model, t]);
+  }, [model, t, trainingFlag]);
 
   const [deleteDialogOpen, setDeleteDialogOpen] = useState<string[] | null>(
     null,

@@ -66,6 +66,10 @@ test.describe("Classification — training @medium", () => {
 
     const train = frigateApp.page.getByRole("button", { name: /Train Model/ });
     await train.click();
+    // the states below only mean something once the training has started
+    await frigateApp.page.waitForResponse(
+      "**/api/classification/object_classifier/train",
+    );
 
     const state = (value: string) =>
       frigateApp.ws.send(

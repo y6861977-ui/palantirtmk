@@ -8,7 +8,9 @@ import random
 import shutil
 import socket
 import tempfile
+import threading
 from collections import defaultdict
+from itertools import count
 
 import cv2
 import numpy as np
@@ -50,9 +52,22 @@ KERAS_WEIGHTS_URL = (
     "https://storage.googleapis.com/tensorflow/keras-applications/mobilenet_v2/"
     + KERAS_WEIGHTS_FILE
 )
+# measured from the file at KERAS_WEIGHTS_URL; get_file verifies the cached
+# file against it, so a download that was interrupted cannot leave a
+# truncated file that every later training then loads and fails on
+KERAS_WEIGHTS_SHA256 = (
+    "df1c3db1d0d9193719c4c70f707c56f7021f999f825bdc57454c275cf6def19f"
+)
 
 # exit code of the training process when it had no weights to start from
 NO_BASE_WEIGHTS_EXIT_CODE = 3
+
+_temporary_counter = count()
+
+# models being trained right now, so a repeated request cannot start a
+# second training that would overwrite the files of the first
+_training_in_flight: set[str] = set()
+_training_lock = threading.Lock()
 
 logger = logging.getLogger(__name__)
 
@@ -188,7 +203,9 @@ class BaseWeightsError(Exception):
 
 def replace_file(path: str, data: bytes) -> None:
     """Write a file so that a failure leaves the previous one in place."""
-    temporary_path = f"{path}.part"
+    # a unique name: two processes writing the same temporary file would
+    # interleave and could rename a half-written file into place
+    temporary_path = f"{path}.{os.getpid()}.{next(_temporary_counter)}.part"
 
     try:
         with open(temporary_path, "wb") as f:
@@ -238,7 +255,10 @@ class ClassificationTrainingProcess(FrigateProcess):
                 from tensorflow.keras.utils import get_file
 
                 return get_file(
-                    KERAS_WEIGHTS_FILE, KERAS_WEIGHTS_URL, cache_subdir="models"
+                    KERAS_WEIGHTS_FILE,
+                    KERAS_WEIGHTS_URL,
+                    cache_subdir="models",
+                    file_hash=KERAS_WEIGHTS_SHA256,
                 )
 
             weights_path = os.path.join(
@@ -375,13 +395,32 @@ class ClassificationTrainingProcess(FrigateProcess):
                 return False
 
             # only now, so that a failed training leaves the previous model and
-            # the labelmap that belongs to it
+            # the labelmap that belongs to it; if the second replace fails,
+            # put the previous model back, so the pair on disk never mixes
+            # the new model with the old names (e.g. after a power cut)
+            model_path = os.path.join(model_dir, "model.tflite")
+            try:
+                with open(model_path, "rb") as f:
+                    old_model = f.read()
+            except OSError:
+                old_model = None
             os.makedirs(model_dir, exist_ok=True)
-            replace_file(os.path.join(model_dir, "model.tflite"), tflite_model)
-            replace_file(
-                os.path.join(model_dir, "labelmap.txt"),
-                "".join(f"{name}\n" for name in sorted_classes).encode(),
-            )
+            try:
+                replace_file(model_path, tflite_model)
+                replace_file(
+                    os.path.join(model_dir, "labelmap.txt"),
+                    "".join(f"{name}\n" for name in sorted_classes).encode(),
+                )
+            except OSError:
+                if old_model is not None:
+                    try:
+                        replace_file(model_path, old_model)
+                    except OSError:
+                        logger.exception(
+                            f"Training failed for {self.model_name}: the old model "
+                            "could not be restored beside the old labelmap"
+                        )
+                raise
 
             # write training metadata with image count
             dataset_image_count = get_dataset_image_count(self.model_name)
@@ -409,6 +448,20 @@ def kickoff_model_training(
     embeddingRequestor: EmbeddingsRequestor, model_name: str
 ) -> None:
     model_name = model_name.strip()
+    with _training_lock:
+        if model_name in _training_in_flight:
+            logger.warning("Training of %s is already running", model_name)
+            return
+        _training_in_flight.add(model_name)
+
+    try:
+        _run_training(embeddingRequestor, model_name)
+    finally:
+        with _training_lock:
+            _training_in_flight.discard(model_name)
+
+
+def _run_training(embeddingRequestor: EmbeddingsRequestor, model_name: str) -> None:
     requestor = InterProcessRequestor()
     requestor.send_data(
         UPDATE_MODEL_STATE,
