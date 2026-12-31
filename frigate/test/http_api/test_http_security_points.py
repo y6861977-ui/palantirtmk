@@ -4,10 +4,9 @@ forced change of the first, generated admin password."""
 import os
 import time
 from datetime import datetime, timedelta
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import patch
 
 from frigate.api.auth import hash_password
-from frigate.config.camera.updater import CameraConfigUpdatePublisher
 from frigate.const import JWT_SECRET_ENV_VAR
 from frigate.models import User
 from frigate.test.http_api.base_http_test import AuthTestClient, BaseTestHttp
@@ -17,9 +16,7 @@ CAMERA = {
     "cameras": {
         "front_door": {
             "ffmpeg": {
-                "inputs": [
-                    {"path": "rtsp://10.0.0.1:554/video", "roles": ["detect"]}
-                ]
+                "inputs": [{"path": "rtsp://10.0.0.1:554/video", "roles": ["detect"]}]
             },
             "detect": {"height": 1080, "width": 1920, "fps": 5},
         }
@@ -99,7 +96,6 @@ class TestInitialPasswordEnforcement(BaseTestHttp):
         super().tearDown()
 
     def _token(self, user):
-        from joserfc import jwt
 
         from frigate.api.auth import create_encoded_jwt
 
@@ -151,6 +147,68 @@ class TestInitialPasswordEnforcement(BaseTestHttp):
         aman.cookies.set("frigate_token", self._token_aman())
         r = self._auth(aman, "/api/config")
         self.assertEqual(r.status_code, 202)
+
+    def test_data_and_streaming_paths_are_not_the_interface(self):
+        # only the interface itself and the auth routes may pass; video,
+        # streams and the events websocket have no /api/ prefix but are data
+        for url in (
+            "/ws",
+            "/live/jsmpeg/cam1",
+            "/live/mse/api/ws?src=front_door",
+            "/vod/front_door/start/1/end/2",
+            "/clips/front_door.mp4",
+            "/recordings/2025-12/28/20/front_door/",
+            "/stream/front_door/index.m3u8",
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(self._auth(self.admin, url).status_code, 403, url)
+
+    def test_static_assets_and_manifests_pass(self):
+        for url in (
+            "/",
+            "/index.html",
+            "/assets/index-abc.js",
+            "/locales/ru/common.json",
+            "/manifest.webmanifest",
+            "/favicon.ico",
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(self._auth(self.admin, url).status_code, 202, url)
+
+    def test_base_path_deployments_keep_the_same_rules(self):
+        with patch.dict(os.environ, {"FRIGATE_BASE_PATH": "/base"}):
+            for url, expected in (
+                ("/base/", 202),
+                ("/base/assets/index.js", 202),
+                ("/base/api/config", 403),
+                ("/base/live/mse/api/ws?src=front_door", 403),
+                ("/base/recordings/x/", 403),
+                ("/base/api/login", 202),
+            ):
+                with self.subTest(url=url):
+                    self.assertEqual(
+                        self._auth(self.admin, url).status_code, expected, url
+                    )
+
+    def test_reset_admin_password_also_requires_the_change(self):
+        from types import SimpleNamespace
+
+        from frigate.api.auth import load_user_sessions
+        from frigate.app import FrigateApp
+        from frigate.config import FrigateConfig
+
+        config = FrigateConfig(
+            **{
+                **self.minimal_config,
+                "auth": {"enabled": True, "reset_admin_password": True},
+            }
+        )
+        FrigateApp.init_auth(SimpleNamespace(config=config))
+
+        self.assertIsNone(User.get_by_id("admin").password_changed_at)
+        self.app.user_sessions = load_user_sessions()
+        self.assertEqual(self._auth(self.admin, "/api/config").status_code, 403)
+        self.assertEqual(self._auth(self.admin, "/").status_code, 202)
 
     def _token_aman(self):
         from frigate.api.auth import create_encoded_jwt

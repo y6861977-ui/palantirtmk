@@ -2,7 +2,7 @@
 
 import os
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
@@ -256,6 +256,15 @@ class TestAuthJwtRole(BaseTestHttp):
         old_token = self._token(app, "admin", "admin", iat=int(time.time()) - 10)
 
         with AuthTestClient(app) as client:
+            for source in ("bearer", "cookie"):
+                # the reset password must be changed first, so the old token
+                # is stopped by the forced-change gate before the revocation
+                self.assertEqual(self._auth(client, old_token, source).status_code, 403)
+            resp = client.put(
+                "/users/admin/password",
+                json={"password": "a-brand-new-password"},
+            )
+            self.assertEqual(resp.status_code, 200)
             for source in ("bearer", "cookie"):
                 self.assertEqual(self._auth(client, old_token, source).status_code, 401)
 

@@ -90,11 +90,11 @@ from .classification import (
 )
 from .database import DatabaseConfig
 from .logger import LoggerConfig
-from .security import SecurityConfig
 from .mqtt import MqttConfig
 from .network import NetworkingConfig
 from .profile import ProfileDefinitionConfig
 from .proxy import ProxyConfig
+from .security import SecurityConfig
 from .telemetry import TelemetryConfig
 from .tls import TlsConfig
 from .ui import UIConfig

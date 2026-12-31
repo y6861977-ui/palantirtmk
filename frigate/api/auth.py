@@ -1222,14 +1222,26 @@ def _initial_password_change_allowed(
         # password change is required before anything else
         return False
     path = original_url.split("?", 1)[0]
-    if not path.startswith("/api/"):
-        # the interface and its static files must load so the password can
-        # actually be changed
+    # only the interface itself may load: its document, static assets and
+    # manifests. Data and streaming paths (/ws, /live/, /vod/, /clips/,
+    # /recordings/, /stream/) are not "the interface" and must not pass just
+    # because they have no /api/ prefix. FRIGATE_BASE_PATH deployments see the
+    # prefix in x-original-url, so the checks look at the tail too.
+    base = os.environ.get("FRIGATE_BASE_PATH", "").rstrip("/")
+    if path == "/" or (base and path == f"{base}/"):
         return True
-    if path in ("/api/login", "/api/logout", "/api/auth/first_time_login"):
+    if path in ("/index.html", f"{base}/index.html" if base else ""):
         return True
-    if path == f"/api/users/{user}/password":
+    if "/assets/" in path or "/locales/" in path:
         return True
+    if path.endswith((".webmanifest", ".ico")):
+        return True
+    if path.startswith("/api/") or (base and path.startswith(f"{base}/api/")):
+        api_path = path[len(base) :] if base else path
+        if api_path in ("/api/login", "/api/logout", "/api/auth/first_time_login"):
+            return True
+        if api_path == f"/api/users/{user}/password":
+            return True
     return False
 
 
@@ -1395,8 +1407,10 @@ def _authenticate(request: Request) -> Response:
 
         # the first, generated password must be changed before anything else
         # is allowed; password_changed_at stays empty until the change
-        if role == "admin" and changed_at is None and not (
-            _initial_password_change_allowed(request, original_url, user)
+        if (
+            role == "admin"
+            and changed_at is None
+            and not (_initial_password_change_allowed(request, original_url, user))
         ):
             logger.warning(
                 "initial password of '%s' must be changed before other access",

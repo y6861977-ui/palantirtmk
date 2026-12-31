@@ -712,7 +712,9 @@ class FrigateApp:
                     username="admin",
                     role="admin",
                     password_hash=password_hash,
-                    password_changed_at=datetime.datetime.now(),
+                    # like the generated first password: the freshly printed
+                    # password must be changed before anything else is allowed
+                    password_changed_at=None,
                     notification_tokens=[],
                 ).execute()
 
