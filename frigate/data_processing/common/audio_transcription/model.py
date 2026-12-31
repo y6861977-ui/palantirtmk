@@ -7,7 +7,9 @@ import re
 from typing import Any
 
 from frigate.const import MODEL_CACHE_DIR
-from frigate.data_processing.types import AudioTranscriptionModel
+from frigate.data_processing.common.audio_transcription.whisper import (
+    load_faster_whisper,
+)
 from frigate.util.downloader import (
     ModelDownloader,
     ModelUnavailableError,
@@ -50,14 +52,13 @@ def load_whisper_model(size: str, device: str, compute_type: str) -> Any:
     Raises ModelUnavailableError when its files are missing or damaged.
     """
     # Import dynamically to avoid crashes on systems without AVX support
-    from faster_whisper import WhisperModel
-    from faster_whisper.utils import download_model
+    faster_whisper = load_faster_whisper()
 
     os.makedirs(WHISPER_MODEL_DIR, exist_ok=True)
 
     def find(local_files_only: bool) -> str | None:
         try:
-            path = download_model(
+            path = faster_whisper.download_model(
                 size, local_files_only=local_files_only, cache_dir=WHISPER_MODEL_DIR
             )
         except Exception as e:
@@ -78,7 +79,9 @@ def load_whisper_model(size: str, device: str, compute_type: str) -> Any:
 
     def load() -> None:
         _check_whisper_files(path)
-        models.append(WhisperModel(path, device=device, compute_type=compute_type))
+        models.append(
+            faster_whisper.WhisperModel(path, device=device, compute_type=compute_type)
+        )
 
     load_model("whisper", WHISPER_MODEL_DIR, [model_folder], load)
     return models[0]
@@ -95,7 +98,8 @@ class AudioTranscriptionModelRunner:
         device: str = "CPU",
         model_size: str = "small",
     ):
-        self.model: AudioTranscriptionModel = None
+        # a sherpa_onnx.OnlineRecognizer, which is not imported while off
+        self.model: Any = None
 
         if model_size == "large":
             # every camera loads its own copy when it starts to transcribe, so
@@ -145,7 +149,7 @@ class AudioTranscriptionModelRunner:
         if not ids:
             raise ValueError("tokens.txt is empty")
 
-        # imported here because the embeddings process only needs Whisper
+        # imported here because only live transcription with it needs it
         import sherpa_onnx
 
         self.model = sherpa_onnx.OnlineRecognizer.from_transducer(
