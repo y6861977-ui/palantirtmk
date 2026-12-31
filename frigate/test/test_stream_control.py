@@ -1,13 +1,32 @@
 """Sign-out, password, role, and deletion end the streams that are still open."""
 
 import os
+import socket
+import threading
 import time
+import unittest
 from unittest.mock import MagicMock, patch
+from wsgiref.simple_server import make_server
+
+from ws4py.client.threadedclient import WebSocketClient
+from ws4py.server.wsgirefserver import (
+    WebSocketWSGIHandler,
+    WebSocketWSGIRequestHandler,
+    WSGIServer,
+)
+from ws4py.server.wsgiutils import WebSocketWSGIApplication
+from ws4py.websocket import WebSocket as Ws4pyWebSocket
 
 import frigate.stream_control as stream_control
 from frigate.api.auth import create_encoded_jwt
 from frigate.const import JWT_SECRET_ENV_VAR
-from frigate.output.stream_relay import SUPPORTED_PROTOCOLS, _go2rtc_api_base
+from frigate.output import stream_relay
+from frigate.output.stream_relay import (
+    SUPPORTED_PROTOCOLS,
+    _go2rtc_api_base,
+    make_relay_app,
+    serve_relay,
+)
 from frigate.stream_control import (
     CLOSE_STREAMS_TOPIC,
     StreamRegistry,
@@ -19,7 +38,7 @@ from frigate.test.http_api.base_http_test import AuthTestClient
 from frigate.test.http_api.test_http_auth_sessions import SessionTestCase
 
 
-class TestRegistry:
+class TestRegistry(unittest.TestCase):
     def test_close_by_session_leaves_other_sessions(self):
         registry = StreamRegistry()
         closed = []
@@ -63,7 +82,7 @@ class TestRegistry:
         assert closed == ["b"]
 
 
-class TestEndStreams:
+class TestEndStreams(unittest.TestCase):
     def test_local_close_and_one_message(self):
         registry = StreamRegistry()
         stream_control.the_registry = registry
@@ -98,7 +117,7 @@ class TestEndStreams:
         assert identity_from_environ({"HTTP_REMOTE_USER": ""}) == (None, None)
 
 
-class TestRelayApp:
+class TestRelayApp(unittest.TestCase):
     def test_supported_protocols_cover_the_ui(self):
         assert "mse" in SUPPORTED_PROTOCOLS
         assert "webrtc" in SUPPORTED_PROTOCOLS
@@ -127,6 +146,163 @@ class TestRelayApp:
             _go2rtc_api_base(FakeConfig({"listen": "0.0.0.0:2999"}))
             == "http://127.0.0.1:2999"
         )
+
+
+class TestRelayServeGuards(unittest.TestCase):
+    """A dead serving loop is logged and reported; a clean stop is quiet."""
+
+    def test_serve_loop_failure_is_logged_and_reported(self):
+        fatal = []
+        with patch.object(
+            stream_relay.WSGIServer,
+            "serve_forever",
+            side_effect=RuntimeError("boom"),
+        ):
+            with patch.object(stream_relay.logger, "exception") as log_exception:
+                server = serve_relay(
+                    "http://127.0.0.1:1984",
+                    StreamRegistry(),
+                    0,
+                    on_fatal=lambda: fatal.append(True),
+                )
+                time.sleep(0.5)
+        # shutdown() would wait for a serve_forever that never ran; the loop
+        # is already dead here, so only the manager and the socket need a stop
+        server.manager.stop()
+        server.manager.join(timeout=5)
+        server.server_close()
+        self.assertEqual(fatal, [True])
+        messages = [call.args[0] for call in log_exception.call_args_list]
+        self.assertTrue(
+            any("stopped unexpectedly" in str(m) for m in messages),
+            f"no unexpected-stop log among {messages}",
+        )
+
+    def test_clean_shutdown_reports_nothing(self):
+        fatal = []
+        server = serve_relay(
+            "http://127.0.0.1:1984",
+            StreamRegistry(),
+            0,
+            on_fatal=lambda: fatal.append(True),
+        )
+        server.shutdown()
+        server.manager.stop()
+        server.manager.join(timeout=5)
+        server.server_close()
+        self.assertEqual(fatal, [])
+
+
+class TestCloseDuringConnect(unittest.TestCase):
+    """A session end that lands between register and connect still closes."""
+
+    def _start_upstream(self):
+        upstream = make_server(
+            "127.0.0.1",
+            0,
+            server_class=WSGIServer,
+            handler_class=WebSocketWSGIRequestHandler,
+            app=WebSocketWSGIApplication(handler_cls=Ws4pyWebSocket),
+        )
+        upstream.initialize_websockets_manager()
+        threading.Thread(target=upstream.serve_forever, daemon=True).start()
+        return upstream
+
+    def _start_relay(self, registry, upstream):
+        app = make_relay_app(f"http://127.0.0.1:{upstream.server_address[1]}", registry)
+        WebSocketWSGIHandler.http_version = "1.1"
+        relay = make_server(
+            "127.0.0.1",
+            0,
+            server_class=WSGIServer,
+            handler_class=WebSocketWSGIRequestHandler,
+            app=app,
+        )
+        relay.initialize_websockets_manager()
+        threading.Thread(target=relay.serve_forever, daemon=True).start()
+        return relay
+
+    def test_session_end_during_connect_closes_the_stream(self):
+        registry = StreamRegistry()
+        upstream = self._start_upstream()
+        relay = self._start_relay(registry, upstream)
+        closed = threading.Event()
+
+        class Client(WebSocketClient):
+            def closed(self, code, reason=None):
+                closed.set()
+
+        original_connect = stream_relay._Upstream.connect
+
+        def connect_after_ending_session(upstream_ws):
+            # the session ends in the middle of the upstream connect
+            registry.close_matching("alice", "s1")
+            original_connect(upstream_ws)
+
+        client = Client(
+            f"ws://127.0.0.1:{relay.server_address[1]}/api/ws?src=cam",
+            protocols=["mse"],
+            headers=[("Remote-User", "alice"), ("Remote-Session", "s1")],
+        )
+        try:
+            with patch.object(
+                stream_relay._Upstream, "connect", connect_after_ending_session
+            ):
+                client.connect()
+                self.assertTrue(
+                    closed.wait(5),
+                    "the stream stayed open after its session ended",
+                )
+            self.assertEqual(len(registry), 0)
+        finally:
+            try:
+                client.close()
+            except Exception:
+                pass
+            relay.shutdown()
+            relay.manager.stop()
+            relay.manager.join(timeout=5)
+            upstream.shutdown()
+            upstream.manager.stop()
+            upstream.manager.join(timeout=5)
+
+    def test_failed_connect_leaves_no_registration(self):
+        registry = StreamRegistry()
+        # nothing listens on this port
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        dead_port = probe.getsockname()[1]
+        probe.close()
+
+        app = make_relay_app(f"http://127.0.0.1:{dead_port}", registry)
+        WebSocketWSGIHandler.http_version = "1.1"
+        relay = make_server(
+            "127.0.0.1",
+            0,
+            server_class=WSGIServer,
+            handler_class=WebSocketWSGIRequestHandler,
+            app=app,
+        )
+        relay.initialize_websockets_manager()
+        threading.Thread(target=relay.serve_forever, daemon=True).start()
+
+        client = WebSocketClient(
+            f"ws://127.0.0.1:{relay.server_address[1]}/api/ws?src=cam",
+            protocols=["mse"],
+            headers=[("Remote-User", "alice"), ("Remote-Session", "s1")],
+        )
+        try:
+            client.connect()
+            time.sleep(0.5)
+            self.assertEqual(len(registry), 0)
+        finally:
+            try:
+                client.close()
+            except Exception:
+                pass
+            relay.shutdown()
+            relay.manager.stop()
+            relay.manager.join(timeout=5)
 
 
 @patch.dict(os.environ, {JWT_SECRET_ENV_VAR: "test-secret"})
@@ -236,71 +412,90 @@ class TestAuthEndsStreams(SessionTestCase):
         assert open_streams == []
 
 
-class TestRelayCandidate:
+class TestRelayCandidate(unittest.TestCase):
     """The relay offers the browser its own page address as a WebRTC candidate."""
 
     def test_candidate_lines_are_added(self):
         from frigate.output.stream_relay import add_reachable_candidate
 
-        sdp = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=candidate:1 1 udp 1 10.0.0.5 8555 typ host\r\n"
+        sdp = (
+            "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n"
+            "a=candidate:1 1 udp 1 10.0.0.5 8555 typ host\r\n"
+        )
         out = add_reachable_candidate(sdp, "192.168.1.20", 8555, "0123456789")
+        self.assertIsNotNone(out)
         assert out is not None
-        assert (
-            "a=candidate:0123456789 1 udp 2130706428 192.168.1.20 8555 typ host" in out
+        self.assertIn(
+            "a=candidate:0123456789 1 udp 2130706428 192.168.1.20 8555 typ host", out
         )
-        assert (
-            "a=candidate:0123456789 1 tcp 1671430141 192.168.1.20 8555 typ host tcptype passive"
-            in out
+        self.assertIn(
+            "a=candidate:0123456789 1 tcp 1671430141 192.168.1.20 8555 "
+            "typ host tcptype passive",
+            out,
         )
-        assert out.count("a=candidate:") == 3
-        assert out.endswith("\r\n")
+        self.assertEqual(out.count("a=candidate:"), 3)
+        self.assertTrue(out.endswith("\r\n"))
 
     def test_existing_candidate_is_not_duplicated(self):
         from frigate.output.stream_relay import add_reachable_candidate
 
-        sdp = "v=0\nm=video 9 UDP/TLS/RTP/SAVPF 96\na=candidate:1 1 udp 1 192.168.1.20 8555 typ host\n"
-        assert add_reachable_candidate(sdp, "192.168.1.20", 8555, "0123456789") is None
+        sdp = (
+            "v=0\nm=video 9 UDP/TLS/RTP/SAVPF 96\n"
+            "a=candidate:1 1 udp 1 192.168.1.20 8555 typ host\n"
+        )
+        self.assertIsNone(
+            add_reachable_candidate(sdp, "192.168.1.20", 8555, "0123456789")
+        )
 
     def test_non_sdp_is_left_alone(self):
         from frigate.output.stream_relay import add_reachable_candidate
 
-        assert add_reachable_candidate("hello", "192.168.1.20", 8555, "0") is None
+        self.assertIsNone(add_reachable_candidate("hello", "192.168.1.20", 8555, "0"))
 
     def test_destination_validation(self):
         from frigate.output.stream_relay import _reachable_destination
 
-        assert (
-            _reachable_destination({"HTTP_REMOTE_DEST": "192.168.1.20"})
-            == "192.168.1.20"
+        self.assertEqual(
+            _reachable_destination({"HTTP_REMOTE_DEST": "192.168.1.20"}),
+            "192.168.1.20",
         )
-        assert (
-            _reachable_destination({"HTTP_REMOTE_DEST": "203.0.113.7"}) == "203.0.113.7"
+        self.assertEqual(
+            _reachable_destination({"HTTP_REMOTE_DEST": "203.0.113.7"}), "203.0.113.7"
         )
-        assert _reachable_destination({"HTTP_REMOTE_DEST": "127.0.0.1"}) is None
-        assert _reachable_destination({"HTTP_REMOTE_DEST": "0.0.0.0"}) is None
-        assert _reachable_destination({"HTTP_REMOTE_DEST": "fe80::1"}) is None
-        assert _reachable_destination({"HTTP_REMOTE_DEST": "not-an-ip"}) is None
-        assert _reachable_destination({}) is None
-        assert _reachable_destination(None) is None
+        self.assertIsNone(_reachable_destination({"HTTP_REMOTE_DEST": "127.0.0.1"}))
+        self.assertIsNone(_reachable_destination({"HTTP_REMOTE_DEST": "0.0.0.0"}))
+        self.assertIsNone(_reachable_destination({"HTTP_REMOTE_DEST": "fe80::1"}))
+        self.assertIsNone(_reachable_destination({"HTTP_REMOTE_DEST": "not-an-ip"}))
+        self.assertIsNone(_reachable_destination({}))
+        self.assertIsNone(_reachable_destination(None))
 
     def test_only_webrtc_answers_are_rewritten(self):
         from frigate.output.stream_relay import _answer_with_candidate
 
-        sdp = "v=0\nm=video 9 UDP/TLS/RTP/SAVPF 96\na=candidate:1 1 udp 1 10.0.0.5 8555 typ host\n"
+        sdp = (
+            "v=0\nm=video 9 UDP/TLS/RTP/SAVPF 96\n"
+            "a=candidate:1 1 udp 1 10.0.0.5 8555 typ host\n"
+        )
         offer = '{"type":"webrtc/offer","value":"v=0"}'
         mse = '{"type":"mse","value":"video/mp4"}'
-        answer = '{"type":"webrtc/answer","value":"' + sdp.replace("\n", "\n") + '"}'
+        answer = (
+            '{"type":"webrtc/answer","value":"'
+            + sdp.replace(chr(10), chr(92) + "n")
+            + '"}'
+        )
 
-        assert _answer_with_candidate(offer, "192.168.1.20", 8555, "0") == offer
-        assert _answer_with_candidate(mse, "192.168.1.20", 8555, "0") == mse
+        self.assertEqual(
+            _answer_with_candidate(offer, "192.168.1.20", 8555, "0"), offer
+        )
+        self.assertEqual(_answer_with_candidate(mse, "192.168.1.20", 8555, "0"), mse)
         rewritten = _answer_with_candidate(answer, "192.168.1.20", 8555, "0123456789")
-        assert rewritten != answer
-        assert "192.168.1.20" in rewritten
+        self.assertNotEqual(rewritten, answer)
+        self.assertIn("192.168.1.20", rewritten)
         # without a reachable destination nothing changes
-        assert _answer_with_candidate(answer, None, 8555, "0") == answer
+        self.assertEqual(_answer_with_candidate(answer, None, 8555, "0"), answer)
 
 
-class TestAnalyticsEnvDefault:
+class TestAnalyticsEnvDefault(unittest.TestCase):
     def test_frigate_analytics_url_stays_the_default(self):
         import os
         from unittest.mock import patch
@@ -322,8 +517,8 @@ class TestAnalyticsEnvDefault:
             config = FrigateConfig.parse_object(
                 {**minimal, "telemetry": {"analytics": True}}
             )
-        assert config.telemetry.analytics_url == "https://collector.example/r"
+        self.assertEqual(config.telemetry.analytics_url, "https://collector.example/r")
 
         with patch.dict(os.environ, {}, clear=True):
             config = FrigateConfig.parse_object(minimal)
-        assert config.telemetry.analytics_url == ""
+        self.assertEqual(config.telemetry.analytics_url, "")

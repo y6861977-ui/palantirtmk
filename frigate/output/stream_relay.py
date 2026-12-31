@@ -22,6 +22,7 @@ import random
 import socket
 import struct
 import threading
+from collections.abc import Callable
 from typing import Any
 from wsgiref.simple_server import make_server
 
@@ -178,6 +179,7 @@ def make_relay_app(
         def opened(self) -> None:
             self.relay_upstream: _Upstream | None = None
             self.relay_unregister = None
+            self._ended = False
             self.relay_candidate_host = _reachable_destination(self.environ)
             self.relay_foundation = f"{random.randint(0, 10**10 - 1):010d}"
             # a client that stops reading must not block the thread that ends
@@ -189,6 +191,15 @@ def make_relay_app(
             )
 
             username, session = identity_from_environ(self.environ)
+            if username:
+                # register before connecting: a session end in between must
+                # not miss this connection
+                self.relay_unregister = self.registry.register(
+                    "go2rtc",
+                    username,
+                    session,
+                    self.close_for_ended_session,
+                )
             query = self.environ.get("QUERY_STRING", "")
             url = f"{self.upstream_base}/api/ws"
             if query:
@@ -198,18 +209,20 @@ def make_relay_app(
                 self.relay_upstream.connect()
             except Exception:
                 logger.exception("The go2rtc relay cannot reach go2rtc")
+                self._clear_registration()
                 self.close(CLOSE_UPSTREAM_GONE, "stream unavailable")
                 return
+            if self._ended:
+                # the session ended while the upstream was connecting
+                self.close_for_ended_session()
 
-            if username:
-                self.relay_unregister = self.registry.register(
-                    "go2rtc",
-                    username,
-                    session,
-                    self.close_for_ended_session,
-                )
+        def _clear_registration(self) -> None:
+            if self.relay_unregister is not None:
+                self.relay_unregister()
+                self.relay_unregister = None
 
         def close_for_ended_session(self) -> None:
+            self._ended = True
             upstream = self.relay_upstream
             try:
                 self.close(CLOSE_SESSION_ENDED, "session ended")
@@ -256,9 +269,7 @@ def make_relay_app(
 
         def closed(self, code: int, reason: str | None = None) -> None:
             logger.debug("Relay connection closed (%s): %s", code, reason)
-            if self.relay_unregister is not None:
-                self.relay_unregister()
-                self.relay_unregister = None
+            self._clear_registration()
             upstream = self.relay_upstream
             self.relay_upstream = None
             if upstream is not None:
@@ -286,12 +297,29 @@ def serve_relay(
     port: int,
     media_port: int = 8555,
     bind_host: str = "127.0.0.1",
+    on_fatal: Callable[[], None] | None = None,
 ) -> WSGIServer:
     """Start the relay in the background. Returns the server to stop it.
 
     Binds localhost: nginx is the only intended client. Tests pass a
-    different bind host to reach the relay through a published port.
+    different bind host to reach the relay through a published port. If the
+    serving loop dies unexpectedly, the exception is logged and on_fatal
+    runs; the output process passes a callback that exits it non-zero, so
+    the watchdog restarts the process and with it the relay. A normal
+    shutdown() lets the loop return without on_fatal.
     """
+
+    def _serve() -> None:
+        try:
+            server.serve_forever()
+        except Exception:
+            logger.exception("The go2rtc relay stopped unexpectedly")
+            if on_fatal is not None:
+                try:
+                    on_fatal()
+                except Exception:
+                    logger.exception("The relay fatal callback failed")
+
     app = make_relay_app(upstream_base, registry, media_port)
     WebSocketWSGIHandler.http_version = "1.1"
     server = make_server(
@@ -302,8 +330,6 @@ def serve_relay(
         app=app,
     )
     server.initialize_websockets_manager()
-    threading.Thread(
-        target=server.serve_forever, name="go2rtc_relay", daemon=True
-    ).start()
-    logger.info("The go2rtc relay listens on 127.0.0.1:%d", port)
+    threading.Thread(target=_serve, name="go2rtc_relay", daemon=True).start()
+    logger.info("The go2rtc relay listens on %s:%d", bind_host, port)
     return server

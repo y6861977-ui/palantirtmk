@@ -204,9 +204,11 @@ if config.get("birdseye", {}).get("restream", False):
 
 # The run script removes the old file first. Exclusive create never follows a
 # link the go2rtc user planted in sticky /dev/shm. The config contains camera
-# credentials, so it is not world-readable.
+# credentials, so it is not world-readable. Tests redirect the path so that
+# parallel runs never share one file.
+output_path = os.environ.get("GO2RTC_CONFIG_FILE", "/dev/shm/go2rtc.yaml")
 fd = os.open(
-    "/dev/shm/go2rtc.yaml",
+    output_path,
     os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
     0o640,
 )

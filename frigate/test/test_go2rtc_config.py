@@ -11,7 +11,6 @@ from unittest.mock import patch
 import yaml
 
 ROOTFS = Path(__file__).parents[2] / "docker/main/rootfs"
-GO2RTC_CONFIG = Path("/dev/shm/go2rtc.yaml")
 
 
 class TestGo2RtcConfig(unittest.TestCase):
@@ -19,8 +18,9 @@ class TestGo2RtcConfig(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.config_path = Path(self.tmp.name) / "config.yml"
-        GO2RTC_CONFIG.unlink(missing_ok=True)
-        self.addCleanup(GO2RTC_CONFIG.unlink, True)
+        # a path of this test alone: nothing to clean up, no shared file that
+        # another run may hold, no sticky /dev/shm surprises in CI
+        self.output_path = Path(self.tmp.name) / "go2rtc.yaml"
 
     def _run(self) -> dict:
         result = subprocess.run(
@@ -28,13 +28,14 @@ class TestGo2RtcConfig(unittest.TestCase):
             env={
                 **os.environ,
                 "CONFIG_FILE": str(self.config_path),
+                "GO2RTC_CONFIG_FILE": str(self.output_path),
                 "PYTHONPATH": str(ROOTFS.parents[2]),
             },
             capture_output=True,
             text=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr[-400:])
-        with open(GO2RTC_CONFIG) as f:
+        with open(self.output_path) as f:
             return yaml.safe_load(f)
 
     def test_no_user_setting_means_no_candidate_and_no_third_party_stun(self):
