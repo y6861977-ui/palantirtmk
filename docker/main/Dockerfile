@@ -194,8 +194,9 @@ COPY docker/main/requirements-dev.txt /requirements-dev.txt
 COPY docker/main/build_pysqlite3.sh /build_pysqlite3.sh
 RUN /build_pysqlite3.sh
 
-COPY docker/main/requirements-wheels.txt /requirements-wheels.txt
+COPY docker/main/requirements-wheels.txt docker/main/requirements-wheels-nodeps.txt /
 RUN pip3 wheel --wheel-dir=/wheels -r /requirements-wheels.txt && \
+    pip3 wheel --wheel-dir=/wheels --no-deps -r /requirements-wheels-nodeps.txt && \
     if [ "$DEBUG" = "true" ]; then \
         pip3 wheel --wheel-dir=/wheels -r /requirements-dev.txt; \
     fi
@@ -289,8 +290,10 @@ RUN wget -q https://bootstrap.pypa.io/get-pip.py -O get-pip.py \
     && sed -i 's/args.append("setuptools")/args.append("setuptools==77.0.3")/' get-pip.py \
     && python3 get-pip.py "pip"
 
+# /wheels already holds every dependency. Without --no-deps pip would fetch PyAV
+# for faster-whisper, which brings GPL code into our own process.
 RUN --mount=type=bind,from=wheels,source=/wheels,target=/deps/wheels \
-    pip3 install -U /deps/wheels/*.whl
+    pip3 install --no-deps -U /deps/wheels/*.whl
 
 # The Hailo, MemryX, and Axera runtimes are installed at first start by
 # frigate/util/runtime_deps.py, only when that detector is configured.
