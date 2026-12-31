@@ -149,7 +149,14 @@ class OutputProcess(FrigateProcess):
         stream_registry = StreamRegistry()
         frigate.stream_control.the_registry = stream_registry
         frigate.comms.ws.WebSocket.stream_registry = stream_registry
-        relay_server = serve_relay(_go2rtc_api_base(self.config), stream_registry, 8083)
+        # a dead relay means no MSE/WebRTC for anyone; exiting non-zero lets
+        # the watchdog restart this process and with it the relay
+        relay_server = serve_relay(
+            _go2rtc_api_base(self.config),
+            stream_registry,
+            8083,
+            on_fatal=lambda: os._exit(1),
+        )
         stream_close_subscriber = ConfigSubscriber(CLOSE_STREAMS_TOPIC, exact=True)
 
         detection_subscriber = DetectionSubscriber(DetectionTypeEnum.video.value)

@@ -1,13 +1,32 @@
 """Sign-out, password, role, and deletion end the streams that are still open."""
 
 import os
+import socket
+import threading
 import time
+import unittest
 from unittest.mock import MagicMock, patch
+from wsgiref.simple_server import make_server
+
+from ws4py.client.threadedclient import WebSocketClient
+from ws4py.server.wsgirefserver import (
+    WebSocketWSGIHandler,
+    WebSocketWSGIRequestHandler,
+    WSGIServer,
+)
+from ws4py.server.wsgiutils import WebSocketWSGIApplication
+from ws4py.websocket import WebSocket as Ws4pyWebSocket
 
 import frigate.stream_control as stream_control
 from frigate.api.auth import create_encoded_jwt
 from frigate.const import JWT_SECRET_ENV_VAR
-from frigate.output.stream_relay import SUPPORTED_PROTOCOLS, _go2rtc_api_base
+from frigate.output import stream_relay
+from frigate.output.stream_relay import (
+    SUPPORTED_PROTOCOLS,
+    _go2rtc_api_base,
+    make_relay_app,
+    serve_relay,
+)
 from frigate.stream_control import (
     CLOSE_STREAMS_TOPIC,
     StreamRegistry,
@@ -19,7 +38,7 @@ from frigate.test.http_api.base_http_test import AuthTestClient
 from frigate.test.http_api.test_http_auth_sessions import SessionTestCase
 
 
-class TestRegistry:
+class TestRegistry(unittest.TestCase):
     def test_close_by_session_leaves_other_sessions(self):
         registry = StreamRegistry()
         closed = []
@@ -63,7 +82,7 @@ class TestRegistry:
         assert closed == ["b"]
 
 
-class TestEndStreams:
+class TestEndStreams(unittest.TestCase):
     def test_local_close_and_one_message(self):
         registry = StreamRegistry()
         stream_control.the_registry = registry
@@ -98,7 +117,7 @@ class TestEndStreams:
         assert identity_from_environ({"HTTP_REMOTE_USER": ""}) == (None, None)
 
 
-class TestRelayApp:
+class TestRelayApp(unittest.TestCase):
     def test_supported_protocols_cover_the_ui(self):
         assert "mse" in SUPPORTED_PROTOCOLS
         assert "webrtc" in SUPPORTED_PROTOCOLS
@@ -127,6 +146,163 @@ class TestRelayApp:
             _go2rtc_api_base(FakeConfig({"listen": "0.0.0.0:2999"}))
             == "http://127.0.0.1:2999"
         )
+
+
+class TestRelayServeGuards(unittest.TestCase):
+    """A dead serving loop is logged and reported; a clean stop is quiet."""
+
+    def test_serve_loop_failure_is_logged_and_reported(self):
+        fatal = []
+        with patch.object(
+            stream_relay.WSGIServer,
+            "serve_forever",
+            side_effect=RuntimeError("boom"),
+        ):
+            with patch.object(stream_relay.logger, "exception") as log_exception:
+                server = serve_relay(
+                    "http://127.0.0.1:1984",
+                    StreamRegistry(),
+                    0,
+                    on_fatal=lambda: fatal.append(True),
+                )
+                time.sleep(0.5)
+        # shutdown() would wait for a serve_forever that never ran; the loop
+        # is already dead here, so only the manager and the socket need a stop
+        server.manager.stop()
+        server.manager.join(timeout=5)
+        server.server_close()
+        self.assertEqual(fatal, [True])
+        messages = [call.args[0] for call in log_exception.call_args_list]
+        self.assertTrue(
+            any("stopped unexpectedly" in str(m) for m in messages),
+            f"no unexpected-stop log among {messages}",
+        )
+
+    def test_clean_shutdown_reports_nothing(self):
+        fatal = []
+        server = serve_relay(
+            "http://127.0.0.1:1984",
+            StreamRegistry(),
+            0,
+            on_fatal=lambda: fatal.append(True),
+        )
+        server.shutdown()
+        server.manager.stop()
+        server.manager.join(timeout=5)
+        server.server_close()
+        self.assertEqual(fatal, [])
+
+
+class TestCloseDuringConnect(unittest.TestCase):
+    """A session end that lands between register and connect still closes."""
+
+    def _start_upstream(self):
+        upstream = make_server(
+            "127.0.0.1",
+            0,
+            server_class=WSGIServer,
+            handler_class=WebSocketWSGIRequestHandler,
+            app=WebSocketWSGIApplication(handler_cls=Ws4pyWebSocket),
+        )
+        upstream.initialize_websockets_manager()
+        threading.Thread(target=upstream.serve_forever, daemon=True).start()
+        return upstream
+
+    def _start_relay(self, registry, upstream):
+        app = make_relay_app(f"http://127.0.0.1:{upstream.server_address[1]}", registry)
+        WebSocketWSGIHandler.http_version = "1.1"
+        relay = make_server(
+            "127.0.0.1",
+            0,
+            server_class=WSGIServer,
+            handler_class=WebSocketWSGIRequestHandler,
+            app=app,
+        )
+        relay.initialize_websockets_manager()
+        threading.Thread(target=relay.serve_forever, daemon=True).start()
+        return relay
+
+    def test_session_end_during_connect_closes_the_stream(self):
+        registry = StreamRegistry()
+        upstream = self._start_upstream()
+        relay = self._start_relay(registry, upstream)
+        closed = threading.Event()
+
+        class Client(WebSocketClient):
+            def closed(self, code, reason=None):
+                closed.set()
+
+        original_connect = stream_relay._Upstream.connect
+
+        def connect_after_ending_session(upstream_ws):
+            # the session ends in the middle of the upstream connect
+            registry.close_matching("alice", "s1")
+            original_connect(upstream_ws)
+
+        client = Client(
+            f"ws://127.0.0.1:{relay.server_address[1]}/api/ws?src=cam",
+            protocols=["mse"],
+            headers=[("Remote-User", "alice"), ("Remote-Session", "s1")],
+        )
+        try:
+            with patch.object(
+                stream_relay._Upstream, "connect", connect_after_ending_session
+            ):
+                client.connect()
+                self.assertTrue(
+                    closed.wait(5),
+                    "the stream stayed open after its session ended",
+                )
+            self.assertEqual(len(registry), 0)
+        finally:
+            try:
+                client.close()
+            except Exception:
+                pass
+            relay.shutdown()
+            relay.manager.stop()
+            relay.manager.join(timeout=5)
+            upstream.shutdown()
+            upstream.manager.stop()
+            upstream.manager.join(timeout=5)
+
+    def test_failed_connect_leaves_no_registration(self):
+        registry = StreamRegistry()
+        # nothing listens on this port
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        dead_port = probe.getsockname()[1]
+        probe.close()
+
+        app = make_relay_app(f"http://127.0.0.1:{dead_port}", registry)
+        WebSocketWSGIHandler.http_version = "1.1"
+        relay = make_server(
+            "127.0.0.1",
+            0,
+            server_class=WSGIServer,
+            handler_class=WebSocketWSGIRequestHandler,
+            app=app,
+        )
+        relay.initialize_websockets_manager()
+        threading.Thread(target=relay.serve_forever, daemon=True).start()
+
+        client = WebSocketClient(
+            f"ws://127.0.0.1:{relay.server_address[1]}/api/ws?src=cam",
+            protocols=["mse"],
+            headers=[("Remote-User", "alice"), ("Remote-Session", "s1")],
+        )
+        try:
+            client.connect()
+            time.sleep(0.5)
+            self.assertEqual(len(registry), 0)
+        finally:
+            try:
+                client.close()
+            except Exception:
+                pass
+            relay.shutdown()
+            relay.manager.stop()
+            relay.manager.join(timeout=5)
 
 
 @patch.dict(os.environ, {JWT_SECRET_ENV_VAR: "test-secret"})
