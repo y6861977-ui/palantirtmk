@@ -84,7 +84,7 @@
         "license_plates": "Распознавание номеров",
         "audio_transcription": "Расшифровка речи в записях",
         "live_transcription": "Расшифровка речи в прямом эфире",
-        "{{feature}}": "health.notices.functions.{{feature}}"
+        "{{feature}}": "{{feature}}"
       },
       "reasons": {
         "disk_full": "Диск заполнен, новое видео не сохраняется. Удалите с диска посторонние файлы или уменьшите срок хранения",

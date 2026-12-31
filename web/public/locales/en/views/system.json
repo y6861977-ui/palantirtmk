@@ -80,7 +80,7 @@
         "license_plates": "License plate recognition",
         "audio_transcription": "Transcription of recordings",
         "live_transcription": "Live transcription",
-        "{{feature}}": "health.notices.functions.{{feature}}"
+        "{{feature}}": "{{feature}}"
       },
       "reasons": {
         "disk_full": "The disk is full, new video is not saved. Remove other files from the disk or reduce the retention days",
