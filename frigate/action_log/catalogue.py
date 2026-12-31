@@ -400,6 +400,8 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
     # settings; camera.add/camera.change are derived from cameras.* keys
     ("/config/raw", ActionSpec("config.read")),
     ("/config/raw_paths", ActionSpec("config.read")),
+    ("/config/last_good", ActionSpec("config.read")),
+    ("/config/last_good/restore", ActionSpec("config.change", STRICT, methods=POST)),
     ("/config/set", ActionSpec("config.change", STRICT, methods=PUT)),
     (
         "/config/save",

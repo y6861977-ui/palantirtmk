@@ -51,6 +51,9 @@ class TestEmbeddingsLoop(unittest.TestCase):
         maintainer = EmbeddingMaintainer.__new__(EmbeddingMaintainer)
         threading.Thread.__init__(maintainer, daemon=True)
         maintainer.stop_event = threading.Event()
+        maintainer._model_features = []
+        maintainer._enrichment_updates = {}
+        maintainer.embeddings = None
         maintainer.realtime_processors = []
         maintainer.post_processors = []
 
