@@ -5,6 +5,8 @@ import os
 import sys
 from typing import Any
 
+from pydantic import TypeAdapter, ValidationError
+
 sys.path.insert(0, "/opt/frigate")
 from frigate.util.config import (
     ipv6_listen_address,
@@ -67,11 +69,26 @@ if listen_config["internal_port"] == listen_config["external_port"]:
 
 base_path = os.environ.get("FRIGATE_BASE_PATH", "")
 
+# read like Frigate's own validation does, so `off` means the same in both; what it
+# rejects must not switch the protection off
+security_config: dict[str, Any] = section(config, "security")
+try:
+    frame_protection = TypeAdapter(bool).validate_python(
+        security_config.get("frame_protection", True)
+    )
+except ValidationError:
+    print(
+        "[WARN] Invalid security.frame_protection, keeping the protection on",
+        file=sys.stderr,
+    )
+    frame_protection = True
+
 result: dict[str, Any] = {
     "tls": tls_config,
     "ipv6": ipv6_config,
     "listen": listen_config,
     "base_path": base_path,
+    "security": {"frame_protection": frame_protection},
 }
 
 print(json.dumps(result))

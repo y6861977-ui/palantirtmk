@@ -1,5 +1,6 @@
 """Tests for server-side sign-out and the absolute session lifetime."""
 
+import datetime
 import os
 import time
 from unittest.mock import MagicMock, Mock, patch
@@ -42,6 +43,7 @@ class SessionTestCase(BaseTestHttp):
             username="admin",
             role="admin",
             password_hash="x",
+            password_changed_at=datetime.datetime.now(),
             notification_tokens=[],
         ).execute()
 

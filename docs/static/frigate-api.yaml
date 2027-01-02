@@ -451,7 +451,7 @@ paths:
       description: |-
         **Access:** Any authenticated user.
 
-        Returns the current authenticated user's profile including username, role, allowed cameras, and whether the user can access every enabled camera. This endpoint requires authentication and returns information about the user's permissions.
+        Returns the current authenticated user's profile including username, role, allowed cameras, whether the user can access every enabled camera, and whether the generated first password must be changed before anything else. This endpoint requires authentication and returns information about the user's permissions.
       operationId: profile_profile_get
       responses:
         '200':
@@ -604,7 +604,7 @@ paths:
       description: |-
         **Access:** Any authenticated user.
 
-        Updates a user's password. Users can only change their own password unless they have admin role. Requires the current password to verify identity for non-admin users. Password must be at least 12 characters long. If user changes their own password, a new JWT cookie is automatically issued.
+        Updates a user's password. Users can only change their own password unless they have admin role. Requires the current password to verify identity for non-admin users, and for an admin who still has the generated first password. Password must be at least 12 characters long. If user changes their own password, a new JWT cookie is automatically issued.
       operationId: update_password_users__username__password_put
       parameters:
         - name: username

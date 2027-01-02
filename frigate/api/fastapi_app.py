@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request, Response
@@ -262,6 +263,7 @@ def create_fastapi_app(
         # raw bytes of the same secret, used to sign the "known device" cookie
         app.jwt_secret_bytes = key_bytes
         app.user_sessions = auth.load_user_sessions()
+        app.auth_started_at = int(time.time())
         app.revoked_sessions = auth.load_revoked_sessions(revoked_sessions_file)
     else:
         app.jwt_token = None

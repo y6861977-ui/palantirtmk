@@ -8,6 +8,7 @@ reaching the log file. Settings changes are in test_action_log_config.py, the
 grouping rules in test_action_log_grouping.py.
 """
 
+import datetime
 import json
 import os
 import re
@@ -260,6 +261,7 @@ class TestAuthLogging(BaseTestHttp):
                 User.username: "admin",
                 User.role: "admin",
                 User.password_hash: hash_password(self.PASSWORD),
+                User.password_changed_at: datetime.datetime.now(),
             }
         ).execute()
 

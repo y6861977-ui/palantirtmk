@@ -99,6 +99,7 @@ from .mqtt import MqttConfig
 from .network import NetworkingConfig
 from .profile import ProfileDefinitionConfig
 from .proxy import ProxyConfig
+from .security import SecurityConfig
 from .telemetry import TelemetryConfig
 from .tls import TlsConfig
 from .ui import UIConfig
@@ -601,6 +602,11 @@ class FrigateConfig(FrigateBaseModel):
         default_factory=DatabaseConfig,
         title="Database",
         description="Settings for the SQLite database used by Frigate to store tracked object and recording metadata.",
+    )
+    security: SecurityConfig = Field(
+        default_factory=SecurityConfig,
+        title="Security",
+        description="Web interface protections: frame protection against embedding the interface in foreign pages, with an off switch for embedding in Home Assistant.",
     )
     go2rtc: RestreamConfig = Field(
         default_factory=RestreamConfig,

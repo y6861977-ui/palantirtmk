@@ -5,6 +5,7 @@ the headers nginx sets. testing-scripts/action_log_nginx_integration.py checks
 the same rules with the complete nginx.conf.
 """
 
+import datetime
 import json
 import os
 import shutil
@@ -185,6 +186,7 @@ class DownloadTestCase(BaseTestHttp):
                     User.username: name,
                     User.role: role,
                     User.password_hash: hash_password(PASSWORD),
+                    User.password_changed_at: datetime.datetime.now(),
                 }
             ).execute()
 

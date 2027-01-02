@@ -1,5 +1,5 @@
 import axios from "axios";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { AuthContext, AuthState } from "./auth-context";
 
@@ -12,12 +12,50 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     isAuthenticated: false,
   });
 
-  const { data: profile, error } = useSWR("/profile", {
+  const {
+    data: profile,
+    error,
+    mutate,
+  } = useSWR("/profile", {
     revalidateOnFocus: false,
     revalidateOnReconnect: true,
     fetcher: (url) =>
-      axios.get(url, { withCredentials: true }).then((res) => res.data),
+      axios
+        .get(url, {
+          withCredentials: true,
+          // nginx keeps an answer for a few seconds, and right after a changed
+          // password the old one would ask for it again
+          headers: { "X-CACHE-BYPASS": 1 },
+        })
+        .then((res) => res.data),
   });
+
+  const passwordChangeRequired =
+    profile || error ? profile?.password_change_required === true : undefined;
+
+  // the password can be reset while a page is open: then every request is
+  // refused with this header, and the profile says what to do
+  const isAsking = useRef(false);
+  useEffect(() => {
+    const interceptor = axios.interceptors.response.use(
+      undefined,
+      (refusal) => {
+        if (
+          axios.isAxiosError(refusal) &&
+          refusal.response?.status === 403 &&
+          refusal.response.headers["x-password-change-required"] &&
+          !isAsking.current
+        ) {
+          isAsking.current = true;
+          mutate()
+            .catch(() => undefined)
+            .finally(() => (isAsking.current = false));
+        }
+        return Promise.reject(refusal);
+      },
+    );
+    return () => axios.interceptors.response.eject(interceptor);
+  }, [mutate]);
 
   useEffect(() => {
     if (error) {
@@ -84,5 +122,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     axios.get("/logout", { withCredentials: true });
   };
 
-  return <AuthContext value={{ auth, login, logout }}>{children}</AuthContext>;
+  return (
+    <AuthContext value={{ auth, passwordChangeRequired, login, logout }}>
+      {children}
+    </AuthContext>
+  );
 }

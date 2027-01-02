@@ -14,6 +14,7 @@ broker, so mount one, for example an unpacked Debian 12 mosquitto package:
         testing-scripts/action_log_commands_integration.py
 """
 
+import datetime
 import glob
 import json
 import os
@@ -124,7 +125,12 @@ def run_app(folder: str, broken: bool) -> None:
         users = (("boss", "admin"), ("bob", "only_cam1"), ("vera", "viewer"))
         for name, role in users:
             User.insert(
-                username=name, role=role, password_hash=hash_password(f"pw-{name}")
+                username=name,
+                role=role,
+                password_hash=hash_password(f"pw-{name}"),
+                # without it /auth asks an admin for a new password first
+                password_changed_at=datetime.datetime.now()
+                - datetime.timedelta(minutes=5),
             ).execute()
         for camera in ("front-door", "cam1"):
             Recordings.insert(

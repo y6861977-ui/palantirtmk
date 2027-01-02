@@ -896,6 +896,15 @@ def _session_refusal(request: Request, claims: dict) -> str | None:
     ):
         return "issued before password change"
 
+    # A generated password has no change time. It is set before the API starts, so
+    # a session from before the start may belong to the password it replaced.
+    if (
+        role == "admin"
+        and password_changed_at is None
+        and int(claims.get("iat", 0)) < getattr(request.app, "auth_started_at", 0)
+    ):
+        return "issued before the password was generated"
+
     now = int(time.time())
     if int(claims["exp"]) <= now:
         return "expired"
@@ -1125,6 +1134,64 @@ def _check_media_request(
     return log_media_request(request, actor_kind=actor_kind, actor=actor, role=role)
 
 
+def _secrets_match(sent: str, configured: str) -> bool:
+    """Constant-time comparison that copes with any characters.
+
+    compare_digest raises on non-ASCII str, so both sides are encoded
+    first; on bytes it only ever returns False for unequal inputs.
+    """
+    return secrets.compare_digest(
+        sent.encode("utf-8", "ignore"), configured.encode("utf-8", "ignore")
+    )
+
+
+def _must_change_password(request: Request, username: str | None) -> bool:
+    """Whether this user still signs in with the password Frigate generated.
+
+    Only the generated password of an administrator has no change time. A
+    migration gives one to everybody who was there before this rule, so an
+    update never locks an existing installation.
+    """
+    if username is None or not request.app.frigate_config.auth.enabled:
+        return False
+
+    session = request.app.user_sessions.get(username)
+    return session is not None and session[0] == "admin" and session[1] is None
+
+
+def _initial_password_change_allowed(original_url: str | None, user: str) -> bool:
+    """Whether a path stays reachable while the generated password is unchanged.
+
+    Only the interface itself, sign-in, sign-out, the profile (it tells the
+    interface to show the password screen and nothing more) and the change of
+    the own password may pass, so the change cannot be postponed.
+    """
+    if original_url is None:
+        return False
+
+    # read the path the way nginx does: a raw /assets/../api/config is served
+    # as /api/config
+    path = normalize_request_path(split_request_uri(original_url)[0])
+    base = os.environ.get("FRIGATE_BASE_PATH", "").rstrip("/")
+    if base and (path == base or path.startswith(f"{base}/")):
+        path = path[len(base) :] or "/"
+
+    # only the start of the path counts: a camera can be called "assets", and
+    # /api/assets/latest.jpg is its picture
+    if path in ("/", "/index.html") or path.startswith(("/assets/", "/locales/")):
+        return True
+    if path.count("/") == 1 and path.endswith((".webmanifest", ".ico")):
+        return True
+
+    return path in (
+        "/api/login",
+        "/api/logout",
+        "/api/auth/first_time_login",
+        "/api/profile",
+        f"/api/users/{user}/password",
+    )
+
+
 @router.get(
     "/auth",
     dependencies=[Depends(allow_public())],
@@ -1205,10 +1272,10 @@ def _authenticate(request: Request) -> Response:
 
     fail_response = Response("", status_code=401)
 
-    # ensure the proxy secret matches if configured
-    if (
-        proxy_config.auth_secret is not None
-        and request.headers.get("x-proxy-secret", "") != proxy_config.auth_secret
+    # ensure the proxy secret matches if configured; constant-time so the
+    # comparison does not leak the secret byte by byte
+    if proxy_config.auth_secret is not None and not _secrets_match(
+        request.headers.get("x-proxy-secret", ""), proxy_config.auth_secret
     ):
         logger.debug("X-Proxy-Secret header does not match configured secret value")
         return fail_response
@@ -1284,6 +1351,24 @@ def _authenticate(request: Request) -> Response:
 
         user = token.claims["sub"]
         role = request.app.user_sessions[user][0]
+
+        # the first, generated password must be changed before anything else
+        # is allowed
+        if _must_change_password(
+            request, user
+        ) and not _initial_password_change_allowed(original_url, user):
+            logger.debug(
+                "initial password of '%s' must be changed before other access",
+                user,
+            )
+            refusal = Response(
+                '{"message": "initial password change required"}',
+                status_code=403,
+                media_type="application/json",
+            )
+            refusal.headers["x-password-change-required"] = "true"
+            return refusal
+
         expiration = int(token.claims["exp"])
         current_time = int(time.time())
         sid = token.claims.get("sid")
@@ -1340,11 +1425,23 @@ def _authenticate(request: Request) -> Response:
     "/profile",
     dependencies=[Depends(allow_any_authenticated())],
     summary="Get user profile",
-    description="Returns the current authenticated user's profile including username, role, allowed cameras, and whether the user can access every enabled camera. This endpoint requires authentication and returns information about the user's permissions.",
+    description="Returns the current authenticated user's profile including username, role, allowed cameras, whether the user can access every enabled camera, and whether the generated first password must be changed before anything else. This endpoint requires authentication and returns information about the user's permissions.",
 )
 def profile(request: Request):
     username = request.headers.get("remote-user", "viewer")
     role = request.headers.get("remote-role", "viewer")
+
+    if _must_change_password(request, username):
+        # enough for the password screen; the cameras stay unknown
+        return JSONResponse(
+            content={
+                "username": username,
+                "role": role,
+                "allowed_cameras": [],
+                "full_camera_access": False,
+                "password_change_required": True,
+            }
+        )
 
     all_camera_names = set(request.app.frigate_config.cameras.keys())
     roles_dict = request.app.frigate_config.auth.roles
@@ -1368,6 +1465,7 @@ def profile(request: Request):
             "role": role,
             "allowed_cameras": allowed_cameras,
             "full_camera_access": full_camera_access,
+            "password_change_required": False,
         }
     )
 
@@ -1657,7 +1755,7 @@ def delete_user(request: Request, username: str):
     "/users/{username}/password",
     dependencies=[Depends(allow_any_authenticated())],
     summary="Update user password",
-    description="Updates a user's password. Users can only change their own password unless they have admin role. Requires the current password to verify identity for non-admin users. Password must be at least 12 characters long. If user changes their own password, a new JWT cookie is automatically issued.",
+    description="Updates a user's password. Users can only change their own password unless they have admin role. Requires the current password to verify identity for non-admin users, and for an admin who still has the generated first password. Password must be at least 12 characters long. If user changes their own password, a new JWT cookie is automatically issued.",
 )
 @limiter.limit(limit_value=rateLimiter.get_limit)
 async def update_password(
@@ -1688,9 +1786,14 @@ async def update_password(
         return JSONResponse(content={"message": "User not found"}, status_code=404)
 
     # Require old_password when non-admin user is changing any password
-    # Admin users changing passwords do NOT need to provide the current password
+    # Admin users changing passwords do NOT need to provide the current password,
+    # except for the generated one: an open page must not be enough to choose
+    # the first password of the system
+    first_change = current_username == username and _must_change_password(
+        request, username
+    )
     device_id = None
-    if current_role != "admin":
+    if current_role != "admin" or first_change:
         # Throttle the current-password check the same way as login, reserving
         # the attempt before the check, so this route cannot be used to
         # brute-force a password (GHSA-74fj-g666-3rv9) and a client that is over
@@ -1729,6 +1832,16 @@ async def update_password(
                 content={"message": "Current password is incorrect"},
                 status_code=401,
             )
+
+    if first_change and body.password == body.old_password:
+        # it was printed in the log, so keeping it changes nothing
+        return JSONResponse(
+            content={
+                "message": "The new password must differ from the current one",
+                "reason": "same_as_current",
+            },
+            status_code=400,
+        )
 
     # Validate new password strength
     refusal = refuse_weak_password(body.password, username)

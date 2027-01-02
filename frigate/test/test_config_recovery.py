@@ -17,6 +17,7 @@ from unittest.mock import patch
 from ruamel.yaml import YAML
 
 from frigate.config import FrigateConfig
+from frigate.config.security import SecurityConfig
 from frigate.util.builtin import last_good_config_path
 from frigate.util.config import (
     explain_failed_config,
@@ -67,11 +68,12 @@ BROKEN: dict[str, bytes] = {
     "a word": SECRET.encode(),
     "zero bytes": b"\x00" * 300,
     "random bytes": bytes(range(256)) * 4,
-    "sections without content": b"tls:\nnetworking:\nffmpeg:\ngo2rtc:\ncameras:\n",
+    "sections without content": b"tls:\nnetworking:\nffmpeg:\ngo2rtc:\ncameras:\n"
+    b"security:\n",
     "sections of the wrong form": (
         b"tls: a\nnetworking: {ipv6: 1, listen: [1]}\nffmpeg: [b]\n"
         b"go2rtc: {streams: [a], api: 3, rtsp: x}\ncameras: [c]\nlive: 5\n"
-        b"environment_vars: 7\nbirdseye: yes\n"
+        b"environment_vars: 7\nbirdseye: yes\nsecurity: [frame_protection]\n"
     ),
     "a camera of the wrong form": b"cameras:\n  front: 12\n  back:\n    live: x\n",
     "one port for both listeners": (
@@ -151,6 +153,7 @@ class TestDamagedConfig(_ConfigFolder):
                     nginx, log = self._script("nginx/get_nginx_settings.py")
                     settings = json.loads(nginx)
                     self.assertTrue(settings["tls"]["enabled"])
+                    self.assertIs(settings["security"]["frame_protection"], True)
                     listen = settings["listen"]
                     self.assertNotEqual(
                         listen["internal_port"], listen["external_port"]
@@ -188,6 +191,45 @@ class TestDamagedConfig(_ConfigFolder):
 
         streams, _ = self._go2rtc()
         self.assertIn("front", streams["streams"])
+
+    def _frame_protection(self, security: str) -> tuple[bool, str]:
+        self.write(f"security:{security}\n")
+        out, log = self._script("nginx/get_nginx_settings.py")
+        return json.loads(out)["security"]["frame_protection"], log
+
+    def test_damaged_security_section_keeps_the_frame_protection(self) -> None:
+        for security in ("", " off", " 0", " []", " [frame_protection]", " {}"):
+            with self.subTest(security):
+                self.assertIs(self._frame_protection(security)[0], True)
+
+    def test_only_a_clear_no_switches_the_frame_protection_off(self) -> None:
+        for value in ("", "''", "[]", "{}", "2", "[false]", "nope", SECRET):
+            with self.subTest(value):
+                enabled, log = self._frame_protection(f" {{frame_protection: {value}}}")
+                self.assertIs(enabled, True)
+                self.assertIn("security.frame_protection", log)
+                self.assertNotIn(SECRET, log)
+
+        # the spellings the validation of Frigate reads the same way
+        for value, expected in (
+            ("true", True),
+            ("on", True),
+            ("false", False),
+            ("off", False),
+            ("no", False),
+            ("0", False),
+        ):
+            with self.subTest(value):
+                self.assertIs(
+                    SecurityConfig.model_validate(
+                        YAML().load(f"frame_protection: {value}")
+                    ).frame_protection,
+                    expected,
+                )
+                self.assertEqual(
+                    self._frame_protection(f" {{frame_protection: {value}}}"),
+                    (expected, ""),
+                )
 
     def test_damaged_copy_is_skipped(self) -> None:
         self.write(b"")

@@ -738,7 +738,11 @@ class FrigateApp:
                     }
                 ).on_conflict(
                     conflict_target=[User.username],
-                    update={User.password_hash: password_hash},
+                    update={
+                        User.password_hash: password_hash,
+                        # a regenerated password must be changed again
+                        User.password_changed_at: None,
+                    },
                 ).execute()
 
                 self.config.auth.admin_first_time_login = True
@@ -760,7 +764,9 @@ class FrigateApp:
                     username="admin",
                     role="admin",
                     password_hash=password_hash,
-                    password_changed_at=datetime.datetime.now(),
+                    # like the generated first password: the freshly printed
+                    # password must be changed before anything else is allowed
+                    password_changed_at=None,
                     notification_tokens=[],
                 ).execute()
 

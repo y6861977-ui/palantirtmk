@@ -207,6 +207,12 @@ echo "$nginx_settings" | \
     tempio -template /usr/local/nginx/templates/listen.gotmpl \
            -out /tmp/nginx/conf/listen.conf
 
+# security headers are rendered per config: frame protection can be switched
+# off for a documented Home Assistant embedding
+echo "$nginx_settings" | \
+    tempio -template /usr/local/nginx/templates/security_headers.gotmpl \
+           -out /tmp/nginx/conf/security_headers.conf
+
 if [[ "$(id -u)" -eq 0 && "$runs_as_root" -eq 0 ]]; then
     chown -R frigate:frigate /tmp/nginx
     # heal the cache: a root `nginx -t` chowns every cycle path to the `user` directive user

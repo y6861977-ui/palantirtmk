@@ -11,15 +11,18 @@ vod module of the product's nginx and writes to /media/frigate, /config, and
         testing-scripts/action_log_nginx_integration.py
 """
 
+import datetime
 import glob
 import json
 import os
 import shutil
+import signal
 import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from types import ModuleType
@@ -35,6 +38,7 @@ NGINX_CONF = "/tmp/nginx/conf"
 API_PORT = 5001
 GO2RTC_PORT = 1984
 JSMPEG_PORT = 8082
+RELAY_PORT = 8083
 INTERNAL_PORT = 5000
 EXTERNAL_PORT = 8971
 
@@ -75,6 +79,11 @@ def run_jsmpeg() -> None:
         app=WebSocketWSGIApplication(handler_cls=WebSocket),
     )
     server.initialize_websockets_manager()
+    # the same process serves MSE and WebRTC in the product
+    from frigate.output.stream_relay import serve_relay
+    from frigate.stream_control import StreamRegistry
+
+    serve_relay(f"http://127.0.0.1:{GO2RTC_PORT}", StreamRegistry(), RELAY_PORT)
     server.serve_forever()
 
 
@@ -122,8 +131,13 @@ def run_api(log_path: str, window: str) -> None:
 
     for name, role in (("boss", "admin"), ("bob", "only_cam1")):
         User.insert(
-            username=name, role=role, password_hash=hash_password(f"pw-{name}")
+            username=name, role=role, password_hash=hash_password(f"pw-{name}"),
+            password_changed_at=datetime.datetime.now() - datetime.timedelta(minutes=5),
         ).execute()
+    # like init_auth: a generated password has no time of a change
+    User.insert(
+        username="admin", role="admin", password_hash=hash_password("pw-admin")
+    ).execute()
     for camera in ("front-door", "cam1"):
         Recordings.insert(
             id=f"r-{camera}",
@@ -297,10 +311,11 @@ def write_nginx_conf() -> None:
         capture_output=True,
         env={**os.environ, "PYTHONPATH": REPO_ROOT},
     ).stdout
-    for template in ("base_path", "listen"):
+    for template in ("base_path", "listen", "security_headers"):
+        out = "security_headers.conf" if template == "security_headers" else f"{template}.conf"
         subprocess.run(
             ["tempio", "-template", f"{NGINX_SOURCE}/templates/{template}.gotmpl"]
-            + ["-out", f"{NGINX_CONF}/{template}.conf"],
+            + ["-out", f"{NGINX_CONF}/{out}"],
             input=settings,
             check=True,
         )
@@ -335,6 +350,7 @@ class Server:
         for port in (
             API_PORT,
             JSMPEG_PORT,
+            RELAY_PORT,
             GO2RTC_PORT,
             INTERNAL_PORT,
             EXTERNAL_PORT,
@@ -471,12 +487,12 @@ def open_websocket(
         return int(connection.recv(1000).split()[1])
 
 
-def sign_in(name: str) -> dict[str, str]:
+def sign_in(name: str, password: str = "") -> dict[str, str]:
     answer = send(
         "/api/login",
         {"Content-Type": "application/json", "X-CSRF-TOKEN": "1"},
         method="POST",
-        body=json.dumps({"user": name, "password": f"pw-{name}"}).encode(),
+        body=json.dumps({"user": name, "password": password or f"pw-{name}"}).encode(),
     )
     assert answer.status == 200, answer.status
     # the answer sets a cookie for the known device too
@@ -886,6 +902,148 @@ class TestWorkingLog(NginxTestCase):
 
         send(f"/recordings/{HOUR}/front-door/00.01.mp4", self.bob)
         self.assert_entries(0, "second refusal for the same camera")
+
+
+class TestFirstPassword(NginxTestCase):
+    """The generated password opens nothing but the screen that changes it."""
+
+    def change(self, session: dict[str, str], body: dict[str, str]) -> Answer:
+        return send(
+            "/api/users/admin/password",
+            {**session, "Content-Type": "application/json", "X-CSRF-TOKEN": "1"},
+            method="PUT",
+            body=json.dumps(body).encode(),
+        )
+
+    def test_everything_waits_for_the_new_password(self) -> None:
+        session = sign_in("admin")
+        for target in (
+            "/api/config",
+            "/api/assets/latest.jpg",
+            "/api/locales/latest.jpg",
+            "/assets/../api/config",
+            "/assets/%2e%2e/api/config",
+            f"/recordings/{HOUR}/cam1/00.00.mp4",
+            "/exports/export1.mp4",
+            f"{VOD}/master.m3u8",
+        ):
+            answer = send(target, session)
+            self.assertEqual(answer.status, 403, target)
+            self.assertEqual(
+                answer.headers.get("x-password-change-required"), "true", target
+            )
+            self.assertFalse(answer.has_file, target)
+        for target in ("/ws", "/live/jsmpeg/cam1", "/live/mse/api/ws?src=cam1"):
+            self.assertEqual(open_websocket(target, session), 403, target)
+
+        # the document of the interface needs no session at all
+        self.assertEqual(send("/", session).status, 200)
+        profile = send("/api/profile", session)
+        self.assertEqual(profile.status, 200)
+        content = json.loads("".join(profile.lines()))
+        self.assertIs(content["password_change_required"], True)
+        self.assertEqual(content["allowed_cameras"], [])
+
+        password = "sunny-Harbor-92-lamp"
+        for body, status in (
+            ({"password": password}, 400),
+            ({"password": password, "old_password": "wrong"}, 401),
+            ({"password": "pw-admin", "old_password": "pw-admin"}, 400),
+            ({"password": "password1234", "old_password": "pw-admin"}, 400),
+        ):
+            self.assertEqual(self.change(session, body).status, status, body)
+        self.assertEqual(send("/api/config", session).status, 403)
+
+        answer = self.change(
+            session, {"password": password, "old_password": "pw-admin"}
+        )
+        self.assertEqual(answer.status, 200)
+        # the answer carries the session that goes on
+        session = {"Cookie": answer.session}
+        self.assertEqual(send("/api/config", session).status, 200)
+        # the interface asks again at once; nginx keeps answers for 5 s
+        profile = send("/api/profile", {**session, "X-CACHE-BYPASS": "1"})
+        content = json.loads("".join(profile.lines()))
+        self.assertIs(content["password_change_required"], False)
+        self.assertEqual(
+            send("/api/config", sign_in("admin", password)).status, 200
+        )
+
+
+class TestSlowClients(NginxTestCase):
+    """Timeouts must not end what only takes long."""
+
+    PAUSE = 25
+
+    def test_a_paused_download_goes_on(self) -> None:
+        name = f"/exports/paused{time.time_ns()}.mp4"
+        size = 64 << 20
+        with open(MEDIA + name, "wb") as file:
+            file.truncate(size)
+        self.addCleanup(os.remove, MEDIA + name)
+        head = f"GET {name} HTTP/1.1\r\nHost: cctv.local\r\nConnection: close\r\n"
+        head += f"Cookie: {self.boss['Cookie']}\r\n\r\n"
+        with socket.socket() as connection:
+            # a small window, so nginx soon waits for the reader
+            connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 16)
+            connection.settimeout(60)
+            connection.connect(("127.0.0.1", EXTERNAL_PORT))
+            connection.sendall(head.encode())
+            received = connection.recv(1000)
+            self.assertIn(b" 200 ", received)
+            time.sleep(self.PAUSE)
+            total = len(received) - received.index(b"\r\n\r\n") - 4
+            while chunk := connection.recv(1 << 20):
+                total += len(chunk)
+        self.assertEqual(total, size)
+
+    def test_an_upload_survives_a_gap_in_the_network(self) -> None:
+        body = json.dumps({"password": "x" * 2000}).encode()
+        head = "PUT /api/users/nobody/password HTTP/1.1\r\nHost: cctv.local\r\n"
+        head += f"Cookie: {self.boss['Cookie']}\r\nX-CSRF-TOKEN: 1\r\n"
+        head += "Content-Type: application/json\r\nConnection: close\r\n"
+        head += f"Content-Length: {len(body)}\r\n\r\n"
+        with socket.create_connection(("127.0.0.1", EXTERNAL_PORT), 60) as connection:
+            connection.sendall(head.encode() + body[:500])
+            time.sleep(self.PAUSE)
+            connection.sendall(body[500:])
+            # the API read all of it and does not know this user
+            self.assertEqual(int(connection.recv(1000).split()[1]), 404)
+
+
+class TestSlowAuth(NginxTestCase):
+    """The check before a download may take long; nginx has to wait for it."""
+
+    def test_a_busy_disk_delays_a_download_and_does_not_break_it(self) -> None:
+        # an API that stands still is what nginx sees while the disk does
+        api = self.server.processes[0]
+        api.send_signal(signal.SIGSTOP)
+        timer = threading.Timer(12, api.send_signal, (signal.SIGCONT,))
+        timer.start()
+        self.addCleanup(timer.join)
+        answer = send(self.new_export(), self.boss)
+        self.assertEqual(answer.status, 200)
+        self.assertTrue(answer.has_file)
+
+    def test_a_locked_log_refuses_instead_of_an_error_of_nginx(self) -> None:
+        names = [self.new_export() for _ in range(6)]
+        lock = sqlite3.connect(self.server.log_path, isolation_level=None)
+        self.addCleanup(lock.close)
+        lock.execute("BEGIN EXCLUSIVE")
+        answers: list[tuple[int, float]] = []
+
+        def download(name: str) -> None:
+            start = time.monotonic()
+            status = send(name, self.boss).status
+            answers.append((status, time.monotonic() - start))
+
+        threads = [threading.Thread(target=download, args=(name,)) for name in names]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        lock.execute("ROLLBACK")
+        self.assertEqual({status for status, _ in answers}, {403}, answers)
 
 
 class TestEndOfGroups(NginxTestCase):
