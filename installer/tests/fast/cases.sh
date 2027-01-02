@@ -290,7 +290,7 @@ rc=$?
 check "status is not good with a damaged log" test $rc -ne 0
 says "status says the live log is damaged" "журнал действий: ПОВРЕЖДЁН на этом компьютере"
 # the program proves a damaged log at the next start, keeps it beside, goes on
-run "" $K
+docker restart palantirtmk >/dev/null
 check "the program sets the damaged log aside" bash -c "ls $R/config/action_log/*damaged*"
 check "and the new log is intact" intact
 ptmk "" status; says "status says the copy has a damaged log" "журнал действий: ПОВРЕЖДЁН"
@@ -369,12 +369,62 @@ printf '# licence collector stub for the test\n' > /licenses/collect.py
 out=$(PATH=/tmp/stubbin:$PATH bash /src/offline/build-kit.sh --image palantirtmk:check-2 --version check2 \
   --output /tmp/kits --docker-version 29.10.2 --containerd-version 2.4.3 --compose-version 5.8.1 \
   --systems debian-13 2>&1); rc=$?
-if [ $rc -ne 0 ] && grep -q 'no /opt/frigate/licenses/collect.py' <<<"$out"; then
+if [ $rc -ne 0 ] && grep -q 'licence texts did not export' <<<"$out"; then
   ok "no kit when the image has no collector"
 else
   bad "no kit when the image has no collector: rc=$rc $out"
 fi
 rm -rf /licenses /tmp/stubbin /tmp/img /tmp/kits
+
+echo "--- docker objects of other programs survive every command"
+# customers run other things in Docker; the installer may only ever touch
+# what it brought itself (its own image name, its own marker, its own
+# container, its own network)
+plant_foreign() {
+  mkdir -p /fake/docker/images /fake/docker/containers /fake/docker/volumes
+  echo foreign-app:1 > /fake/docker/images/foreign-app_1
+  echo running > /fake/docker/containers/foreign-app
+  echo data > /fake/docker/volumes/foreign-data
+}
+foreign_ok() {
+  check "foreign image survives $1" test -e /fake/docker/images/foreign-app_1
+  check "foreign container survives $1" test -e /fake/docker/containers/foreign-app
+  check "foreign volume survives $1" test -e /fake/docker/volumes/foreign-data
+}
+fresh; plant_foreign
+run "yes\n1\nERASE\n4\n"; check "install with foreign objects" grep -q Готово /tmp/log
+foreign_ok install
+run "" /media/kit2; check "update ran with foreign objects" grep -q "Обновление готово" /tmp/log
+foreign_ok update
+ptmk "да\n" rollback; check "rollback ran with foreign objects" grep -q "Прошлая версия работает" /tmp/log
+foreign_ok rollback
+ptmk "DELETE\nнет\n" uninstall; check "uninstall ran with foreign objects" grep -q "Программа удалена" /tmp/log
+foreign_ok uninstall
+
+echo "--- ptmk status with Docker down does not call the log damaged"
+fresh; run "yes\n1\nERASE\n4\n"
+mv /usr/bin/docker /tmp/docker.saved
+ptmk "" status; rc=$?
+check "status is not good with Docker down" test $rc -ne 0
+check "status does not call the log damaged" bash -c '! grep -q "журнал действий: ПОВРЕЖДЁН" /tmp/log'
+says "status says the log could not be checked" "проверить не удалось"
+mv /tmp/docker.saved /usr/bin/docker
+
+echo "--- the stand-in refuses to drop a running image, rm honours the name"
+fresh; run "yes\n1\nERASE\n4\n"
+refuse "rmi of the running image is refused" docker rmi palantirtmk:1
+check "the running image is still there" docker image inspect palantirtmk:1
+check "rm of ptmk-copy keeps the main container" bash -c 'docker rm -f ptmk-copy >/dev/null; test "$(docker inspect -f "{{.State.Status}}" palantirtmk)" = running'
+check "rm of the main container clears it" bash -c 'docker rm -f palantirtmk >/dev/null; test -z "$(docker inspect -f "{{.State.Status}}" palantirtmk 2>/dev/null)"'
+
+echo "--- an honest offer for a copy with a damaged log"
+fresh; run "yes\n1\nERASE\n4\n"; ptmk "" backup
+last=$SETTINGS/$(names nightly | tail -n 1)
+sed -i 's/^LOG=.*/LOG=damaged/' $last/info.env
+new_system_disk
+run "да\n1\nда\nда\n4\n" $K
+says "the offer says the log in the copy is damaged" "в этой копии повреждён"
+silent "and it does not promise a whole log" "по день и час копии"
 
 echo
 [ $FAILED -eq 0 ] && echo "all fast tests passed" || echo "FAST TESTS FAILED"

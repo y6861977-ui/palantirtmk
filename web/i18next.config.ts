@@ -46,6 +46,11 @@ export default defineConfig({
     defaultNS: "common",
     removeUnusedKeys: false,
     sort: false,
+    // the extractor follows $t() references in the existing translations and
+    // would add health.notices.functions.{{feature}} literally; i18next
+    // resolves {{feature}} at runtime through nesting, so the pattern is
+    // filtered out (the real per-feature keys live only in the JSON files)
+    preservePatterns: ["health.notices.functions.*"],
   },
   plugins: [ignoreDynamicNamespaceKeys()],
 });

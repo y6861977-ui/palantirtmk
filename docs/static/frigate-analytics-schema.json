@@ -1170,6 +1170,10 @@
         "storage_retention_short",
         "storage_filled_by_others",
         "recording_failed",
+        "restricted_semantic_search_disabled",
+        "restricted_face_recognition_disabled",
+        "restricted_bird_disabled",
+        "restricted_lpr_disabled",
         "object_processing_behind",
         "failed_login"
       ],
