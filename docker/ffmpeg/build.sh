@@ -49,7 +49,8 @@ script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[
 output="$(mkdir -p "${2:?}" && cd "$2" && pwd)"
 
 if [[ "${mode}" == packages ]]; then
-    apt-get install -y --no-install-recommends "${PACKAGES[@]}"
+    # a container that is thrown away does not need every file flushed to disk
+    apt-get install -y -o Dpkg::Options::=--force-unsafe-io --no-install-recommends "${PACKAGES[@]}"
     exit
 fi
 
@@ -117,7 +118,7 @@ cmake_library "${work}/libvpl" -DBUILD_TOOLS=OFF -DBUILD_EXAMPLES=OFF \
 
 make -C "${work}/nv-codec-headers" PREFIX="${prefix}" install
 mkdir -p "${prefix}/include"
-cp -r "${work}/amf-headers/AMF" "${prefix}/include/"
+cp -R "${work}/amf-headers/AMF" "${prefix}/include/"
 
 # FFmpeg's own decoders, demuxers and parsers stay on: cameras differ. Everything
 # from outside is off unless the program calls it, docs/product/ffmpeg-build.md.
@@ -126,7 +127,8 @@ options=(
     --pkg-config-flags=--static
     --extra-cflags="-I${prefix}/include"
     --extra-ldflags="-L${prefix}/lib"
-    --extra-libs="-lpthread -lm"
+    # libvpl is written in C++, which a static library does not say
+    --extra-libs="-lstdc++ -lpthread -lm"
     --disable-autodetect
     --disable-debug
     --disable-doc
