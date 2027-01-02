@@ -1,5 +1,6 @@
 """Sign-out, password, role, and deletion end the streams that are still open."""
 
+import base64
 import os
 import socket
 import threading
@@ -286,20 +287,77 @@ class TestCloseDuringConnect(unittest.TestCase):
         relay.initialize_websockets_manager()
         threading.Thread(target=relay.serve_forever, daemon=True).start()
 
-        client = WebSocketClient(
-            f"ws://127.0.0.1:{relay.server_address[1]}/api/ws?src=cam",
-            protocols=["mse"],
-            headers=[("Remote-User", "alice"), ("Remote-Session", "s1")],
+        # a raw-socket websocket handshake instead of the ws4py client: the
+        # relay closes the connection the moment the upstream connect fails,
+        # and a close racing the ws4py client handshake intermittently kills
+        # the test with an AttributeError inside ws4py
+        key = base64.b64encode(os.urandom(16)).decode()
+        request = (
+            "GET /api/ws?src=cam HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            "Sec-WebSocket-Version: 13\r\n"
+            "Sec-WebSocket-Protocol: mse\r\n"
+            "Remote-User: alice\r\n"
+            "Remote-Session: s1\r\n"
+            "\r\n"
+        )
+        sock = socket.create_connection(
+            ("127.0.0.1", relay.server_address[1]), timeout=5
         )
         try:
-            client.connect()
-            time.sleep(0.5)
+            sock.sendall(request.encode())
+            sock.settimeout(5)
+            buffer = b""
+            close_seen = False
+            while not close_seen:
+                try:
+                    chunk = sock.recv(4096)
+                except TimeoutError:
+                    self.fail(
+                        "the relay kept the connection open after the upstream failed"
+                    )
+                if not chunk:
+                    self.fail("the relay closed the socket without a close frame")
+                buffer += chunk
+                if b"\r\n\r\n" not in buffer:
+                    continue
+                headers, _, frames = buffer.partition(b"\r\n\r\n")
+                status = headers.split(b"\r\n", 1)[0]
+                if not status.startswith(b"HTTP/1.1 101"):
+                    self.fail(f"unexpected handshake response: {headers!r}")
+                # server-to-client frames carry no mask
+                pos = 0
+                while pos + 2 <= len(frames):
+                    opcode = frames[pos] & 0x0F
+                    length = frames[pos + 1] & 0x7F
+                    header = 2
+                    if length == 126:
+                        if pos + 4 > len(frames):
+                            break
+                        length = int.from_bytes(frames[pos + 2 : pos + 4], "big")
+                        header = 4
+                    elif length == 127:
+                        if pos + 10 > len(frames):
+                            break
+                        length = int.from_bytes(frames[pos + 2 : pos + 10], "big")
+                        header = 10
+                    if pos + header + length > len(frames):
+                        break
+                    payload = frames[pos + header : pos + header + length]
+                    if opcode == 8:
+                        # echo the close so the server side cleans up promptly
+                        mask = os.urandom(4)
+                        echoed = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+                        sock.sendall(bytes([0x88, 0x80 | len(echoed)]) + mask + echoed)
+                        close_seen = True
+                        break
+                    pos += header + length
             self.assertEqual(len(registry), 0)
         finally:
-            try:
-                client.close()
-            except Exception:
-                pass
+            sock.close()
             relay.shutdown()
             relay.manager.stop()
             relay.manager.join(timeout=5)

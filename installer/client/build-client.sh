@@ -73,7 +73,10 @@ if command -v cygpath >/dev/null 2>&1; then
 fi
 
 log "building installer with ISCC"
-"$ISCC_BIN" "/DMyAppVersion=$VERSION" "$ISS" >/tmp/palantirmk-iscc.log 2>&1 || {
+# Git Bash would rewrite /DMyAppVersion=... into a Windows path. Switch that off for
+# this command only: the other commands rely on it or use cygpath above.
+MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' \
+  "$ISCC_BIN" "/DMyAppVersion=$VERSION" "$ISS" >/tmp/palantirmk-iscc.log 2>&1 || {
   tail -n 30 /tmp/palantirmk-iscc.log >&2
   die "ISCC failed"
 }
