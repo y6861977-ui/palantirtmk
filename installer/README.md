@@ -5,6 +5,7 @@ a USB stick. The plan behind it is in [docs/product/install.md](../docs/product/
 
 - `compose/`: compose file and starting settings of a server.
 - `offline/build-kit.sh`: builds the kit on our build computer.
+- `offline/check-kit.py`: checks a finished kit before it goes to a customer.
 - `offline/fetch-docker-debs.sh`: used by it; loads the Docker packages and what
   they need in a clean container of each target system. The key of Docker's
   repository is compared with its known fingerprint, apt checks the signatures.
@@ -51,6 +52,17 @@ The kit also carries the licence texts and the source code of the open parts
 source is downloaded and compared with its checksums. This needs python3 (3.11 or
 newer) and git on the build computer. No kit is built when a licence text or a
 source is missing: the script names what is missing before it saves the image.
+A refused build leaves nothing behind.
+
+With `--downloads DIR` the script keeps the source code and the Docker packages in
+DIR. The next build checks them and uses them again, so it works without internet.
+
+Check the finished kit before it goes to a customer. The script looks for missing
+licence texts and source code and for parts that must not be sold:
+
+```sh
+python3 installer/offline/check-kit.py /path/with/space/ptmk-kit-0.19.0-28dbd76
+```
 
 At the end the script prints a control code. Give it to the installer person
 separately from the stick. The checksums inside the kit find damaged files; only

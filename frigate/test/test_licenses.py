@@ -496,6 +496,41 @@ class TestLicenseCollector(unittest.TestCase):
             ["MISSING.txt", "SOURCES.txt", "nginx-vod-module-palantirtmk.patch"],
         )
 
+    def test_sources_are_used_again_only_when_they_are_right(self):
+        origin = self.app / "origin"
+        origin.mkdir()
+        entries = []
+        for name in ("one.zip", "two.zip"):
+            (origin / name).write_bytes(name.encode())
+            entries.append(
+                {
+                    "url": (origin / name).as_uri(),
+                    "sha256": self.collector.sha256(origin / name),
+                }
+            )
+        earlier = self.write_sources({"id": "part", "archives": entries})
+        self.assertEqual(self.collector.download_sources(self.root, earlier), [])
+        records = (earlier / "SOURCES.txt").read_text("utf-8")
+
+        shutil.rmtree(origin)
+        output = self.app / "kit"
+        with patch.object(self.collector.time, "sleep"):
+            # the same folder again, and a new folder filled from it
+            self.assertEqual(self.collector.download_sources(self.root, earlier), [])
+            self.assertEqual(
+                self.collector.download_sources(self.root, output, earlier), []
+            )
+            self.assertEqual((output / "part-one.zip").read_bytes(), b"one.zip")
+            for folder in (earlier, output):
+                self.assertEqual((folder / "SOURCES.txt").read_text("utf-8"), records)
+
+            (earlier / "part-two.zip").write_bytes(b"damaged")
+            shutil.rmtree(output)
+            missing = self.collector.download_sources(self.root, output, earlier)
+        self.assertEqual(len(missing), 1)
+        self.assertIn("two.zip", missing[0])
+        self.assertFalse((output / "part-two.zip").exists())
+
     @unittest.skipUnless(shutil.which("git"), "needs git")
     def test_a_commit_is_packed_whole(self):
         """Files that a project leaves out of its releases are handed over too."""
@@ -547,6 +582,40 @@ class TestLicenseCollector(unittest.TestCase):
                     found = {item.name for item in archive if item.isfile()}
                 self.assertEqual(found, {f"{label}/{file}" for file in files})
 
+        # without the project and without internet
+        shutil.rmtree(project, ignore_errors=True)
+        with (
+            patch.object(self.collector.time, "sleep"),
+            patch.object(
+                self.collector, "fetch_commit", side_effect=OSError("offline")
+            ),
+        ):
+            again = self.collector.download_sources(self.root, output)
+            self.assertEqual(len(again), 1)
+            self.assertIn("big/wrong", again[0])
+            kit = self.app / "kit"
+            self.assertEqual(
+                len(self.collector.download_sources(self.root, kit, output)), 1
+            )
+            packed = folder / f"headers-{commit[:12]}.tar.gz"
+            self.assertEqual(
+                (kit / "big" / packed.name).read_bytes(), packed.read_bytes()
+            )
+
+            # the same commit, but other files of it: not the same source
+            lists = self.root / "source-lists/big.json"
+            lists.write_text(
+                json.dumps([{**entry, "name": "headers", "paths": ["test.c"]}]), "utf-8"
+            )
+            self.assertEqual(
+                len(self.collector.download_sources(self.root, kit, output)), 1
+            )
+            # changed after the download
+            lists.write_text(json.dumps([entry]), "utf-8")
+            with (folder / f"lib-{commit[:12]}.tar.gz").open("ab") as file:
+                file.write(b"x")
+            self.assertEqual(len(self.collector.download_sources(self.root, output)), 1)
+
     def test_a_subversion_revision_is_read_over_http(self):
         pages = {
             "": b'<li><a href="../">..</a></li><li><a href="src/">src/</a></li>'
@@ -576,6 +645,18 @@ class TestLicenseCollector(unittest.TestCase):
                 self.collector.fetch_revision({**entry, "sha256": "0"}, target)
         with tarfile.open(target) as archive:
             self.assertEqual(archive.getnames(), ["lame-r7/a b.txt", "lame-r7/src/x.c"])
+        record = (self.collector.sha256(target), entry["svn"])
+        for changed, result in (({}, True), ({"sha256": "0"}, False)):
+            self.assertIs(
+                self.collector.is_right_source(
+                    target, entry["svn"], {**entry, **changed}, record
+                ),
+                result,
+            )
+        target.write_bytes(target.read_bytes()[:-20])
+        self.assertFalse(
+            self.collector.is_right_source(target, entry["svn"], entry, record)
+        )
 
     def test_check_names_every_gap(self):
         self.write_sources({"id": "whole"})

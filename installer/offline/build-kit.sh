@@ -18,7 +18,11 @@
 #   build-kit.sh --image palantirtmk:0.1.0 --version 0.1.0 --output DIR \
 #     --docker-version 29.10.2 --containerd-version 2.4.3 \
 #     --compose-version 5.8.1 [--systems "debian-13 ubuntu-24.04"] \
-#     [--client-exe installer/client/dist/PalantirmkClient-Setup-0.1.0.exe]
+#     [--client-exe installer/client/dist/PalantirmkClient-Setup-0.1.0.exe] \
+#     [--downloads DIR]
+#
+# --downloads keeps the licence source code and the Docker packages in DIR. A
+# later build checks these files and uses them again, without internet.
 #
 # All versions are required on purpose: the kit pins every component.
 
@@ -29,7 +33,7 @@ umask 022
 log() { printf 'build-kit: %s\n' "$*"; }
 die() { printf 'build-kit: ERROR: %s\n' "$*" >&2; exit 1; }
 
-IMAGE="" KIT_VERSION="" OUTPUT="" CLIENT_EXE=""
+IMAGE="" KIT_VERSION="" OUTPUT="" CLIENT_EXE="" DOWNLOADS=""
 DOCKER_VERSION="" CONTAINERD_VERSION="" COMPOSE_VERSION=""
 SYSTEMS="debian-12 debian-13 ubuntu-24.04"
 
@@ -43,7 +47,8 @@ while [ "$#" -gt 0 ]; do
     --compose-version) COMPOSE_VERSION="${2:?}"; shift 2 ;;
     --systems) SYSTEMS="${2:?}"; shift 2 ;;
     --client-exe) CLIENT_EXE="${2:?}"; shift 2 ;;
-    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
+    --downloads) DOWNLOADS="${2:?}"; shift 2 ;;
+    -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -78,6 +83,14 @@ OUTPUT="$(cd "$OUTPUT" && pwd)"
 KIT_DIR="$OUTPUT/ptmk-kit-$KIT_VERSION"
 WORK="$KIT_DIR.building"
 rm -rf "$WORK"
+# a refused or interrupted build leaves nothing that looks like a kit; a finished
+# kit has its final name by then
+trap 'rm -rf "$WORK" "$OUTPUT/$KIT_VERSION.sums" || true' EXIT
+if [ -n "$DOWNLOADS" ]; then
+  mkdir -p "$DOWNLOADS/source" "$DOWNLOADS/docker"
+  DOWNLOADS="$(cd "$DOWNLOADS" && pwd)"
+  case "$DOWNLOADS/" in "$WORK/"*|"$KIT_DIR/"*) die "--downloads must not be inside the kit" ;; esac
+fi
 mkdir -p "$WORK/docker" "$WORK/compose" "$WORK/config" "$WORK/scripts" "$WORK/client"
 
 log "copying scripts and settings"
@@ -130,27 +143,46 @@ docker run --rm --network none --entrypoint python3 "$IMAGE" /opt/frigate/licens
   || die "the licence texts did not export from the image: is there room on the work disk?"
 # the collector and its list come out of the image, so that the source belongs
 # to exactly these programs, also when the checkout has moved on
-collect_py="$WORK/licenses/collect.py"
-source_dir="$WORK/licenses/source"
-if command -v cygpath >/dev/null 2>&1; then
-  # Windows python does not understand POSIX paths
-  collect_py=$(cygpath -m "$collect_py")
-  source_dir=$(cygpath -m "$source_dir")
-fi
-python3 "$collect_py" sources "$source_dir" \
+native() { # Windows python does not understand POSIX paths
+  if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
+}
+collect_py=$(native "$WORK/licenses/collect.py")
+source_dir=$(native "$WORK/licenses/source")
+fetch_sources() {
+  [ -n "$DOWNLOADS" ] || { python3 "$collect_py" sources "$source_dir"; return; }
+  local kept
+  kept=$(native "$DOWNLOADS/source")
+  # only what the list names goes into the kit, the folder may hold older files
+  python3 "$collect_py" sources "$kept" && python3 "$collect_py" sources "$source_dir" --from "$kept"
+}
+fetch_sources \
   || die "no kit: the source code listed above as missing could not be fetched. The licences promise it to the customer. Check the network and the work disk of the build computer, then build again; if an address is gone, see docs/product/license-kit.md"
+
+fetch_docker() { # fetch_docker <system> <tar file>
+  docker run --rm -i --memory 1g --memory-swap 1g -e DOCKER_VERSION="$DOCKER_VERSION" -e CONTAINERD_VERSION="$CONTAINERD_VERSION" \
+    -e COMPOSE_VERSION="$COMPOSE_VERSION" "${1/-/:}" bash -s \
+    < "$HERE/fetch-docker-debs.sh" > "$2" 2> "$WORK/debs.log" \
+    || { tail -n 20 "$WORK/debs.log" >&2; die "no Docker packages for $1"; }
+}
 
 IFS=' '
 for system in $SYSTEMS; do
   case "$system" in debian-12|debian-13|ubuntu-24.04) ;; *) die "unknown system $system" ;; esac
-  log "downloading Docker packages for $system"
   mkdir "$WORK/docker/$system"
-  docker run --rm -i --memory 1g --memory-swap 1g -e DOCKER_VERSION="$DOCKER_VERSION" -e CONTAINERD_VERSION="$CONTAINERD_VERSION" \
-    -e COMPOSE_VERSION="$COMPOSE_VERSION" "${system/-/:}" bash -s \
-    < "$HERE/fetch-docker-debs.sh" > "$WORK/debs.tar" 2> "$WORK/debs.log" \
-    || { tail -n 20 "$WORK/debs.log" >&2; die "no Docker packages for $system"; }
-  tar -xf "$WORK/debs.tar" -C "$WORK/docker/$system"
-  rm "$WORK/debs.tar" "$WORK/debs.log"
+  debs="$WORK/debs.tar"
+  if [ -n "$DOWNLOADS" ]; then
+    debs="$DOWNLOADS/docker/$system-docker-$DOCKER_VERSION-containerd-$CONTAINERD_VERSION-compose-$COMPOSE_VERSION.tar"
+  fi
+  if [ -f "$debs.sha256" ] && [ "$(sha256sum < "$debs" | cut -d' ' -f1)" = "$(cat "$debs.sha256")" ]; then
+    log "using the Docker packages for $system downloaded on $(date -r "$debs" +%Y-%m-%d); delete $debs to get newer ones"
+  else
+    log "downloading Docker packages for $system"
+    rm -f "$debs.sha256"
+    fetch_docker "$system" "$debs"
+    sha256sum < "$debs" | cut -d' ' -f1 > "$debs.sha256"
+  fi
+  tar -xf "$debs" -C "$WORK/docker/$system"
+  rm -f "$WORK"/debs.*
   [ -s "$WORK/docker/$system/Packages" ] || die "no Docker packages for $system"
 done
 IFS=$'\n\t'
