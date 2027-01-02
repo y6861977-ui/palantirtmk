@@ -65,11 +65,15 @@ test.describe("Classification — training @medium", () => {
     await frigateApp.page.getByText("object_classifier").click();
 
     const train = frigateApp.page.getByRole("button", { name: /Train Model/ });
+    // listen before the click, or a fast answer is missed
+    const started = frigateApp.page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith("/classification/object_classifier/train"),
+    );
     await train.click();
     // the states below only mean something once the training has started
-    await frigateApp.page.waitForResponse(
-      "**/api/classification/object_classifier/train",
-    );
+    await started;
 
     const state = (value: string) =>
       frigateApp.ws.send(

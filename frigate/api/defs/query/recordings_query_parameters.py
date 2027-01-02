@@ -14,6 +14,12 @@ class MediaRecordingsAvailabilityQueryParams(BaseModel):
     scale: int = Field(default=30, ge=1)
 
 
+class MediaDeletedPeriodsQueryParams(BaseModel):
+    cameras: str = "all"
+    before: FiniteFloat | SkipJsonSchema[None] = None
+    after: FiniteFloat | SkipJsonSchema[None] = None
+
+
 class RecordingsDeleteQueryParams(BaseModel):
     keep: str | None = None
     cameras: str | None = "all"

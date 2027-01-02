@@ -7969,6 +7969,59 @@ paths:
       security:
         - frigateUserAuth: []
       x-required-role: any
+  /recordings/deleted:
+    get:
+      tags:
+        - Recordings
+      summary: Get periods of video deleted early
+      description: |-
+        **Access:** Any authenticated user.
+
+        Returns periods whose video was deleted before its retention
+            ended, and why, oldest first. Without a range all known periods are returned.
+            A period can contain moments that were never recorded. Periods with different
+            reasons can overlap; the shortest one fits a moment best. Video that reached
+            the end of its retention is not listed.
+      operationId: deleted_periods_recordings_deleted_get
+      parameters:
+        - name: cameras
+          in: query
+          required: false
+          schema:
+            type: string
+            default: all
+            title: Cameras
+        - name: before
+          in: query
+          required: false
+          schema:
+            type: number
+            title: Before
+        - name: after
+          in: query
+          required: false
+          schema:
+            type: number
+            title: After
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DeletedPeriodResponse'
+                title: Response Deleted Periods Recordings Deleted Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateUserAuth: []
+      x-required-role: any
   /recordings/start/{start}/end/{end}:
     delete:
       tags:
@@ -9238,6 +9291,46 @@ components:
       required:
         - ids
       title: DeleteFaceImagesBody
+    DeletedPeriodResponse:
+      properties:
+        camera:
+          type: string
+          title: Camera
+        stream_type:
+          type: string
+          enum:
+            - main
+            - sub
+          title: Stream Type
+        reason:
+          type: string
+          title: Reason
+          description: 'disk_full or disk_filled_by_others: the recordings disk ran
+            out of space. administrator: an administrator deleted the video. files_missing:
+            the file was gone when the program checked, for example because something
+            deleted it outside the program or the disk was replaced. More reasons
+            can be added later.'
+        start_time:
+          type: number
+          title: Start Time
+          description: Start of the deleted video (unix).
+        end_time:
+          type: number
+          title: End Time
+          description: End of the deleted video (unix).
+        deleted_at:
+          type: number
+          title: Deleted At
+          description: When video of this period was last deleted (unix).
+      type: object
+      required:
+        - camera
+        - stream_type
+        - reason
+        - start_time
+        - end_time
+        - deleted_at
+      title: DeletedPeriodResponse
     DetectionHardware:
       properties:
         key:
