@@ -90,6 +90,11 @@ from .classification import (
 )
 from .database import DatabaseConfig
 from .logger import LoggerConfig
+from .model_policy import (
+    refusal_text,
+    requested_restricted_features,
+    without_restricted_features,
+)
 from .mqtt import MqttConfig
 from .network import NetworkingConfig
 from .profile import ProfileDefinitionConfig
@@ -554,6 +559,15 @@ def verify_lpr_and_face(
 
 
 class FrigateConfig(FrigateBaseModel):
+    # features the model licence policy switched off in the parsed settings;
+    # set by parse_object(), read by the app to raise the notices
+    _restricted_models_disabled: list[str] = PrivateAttr(default_factory=list)
+
+    @property
+    def restricted_models_disabled(self) -> list[str]:
+        """Features switched off by the model licence policy."""
+        return self._restricted_models_disabled
+
     version: str | None = Field(
         default=None,
         title="Current config version",
@@ -731,6 +745,17 @@ class FrigateConfig(FrigateBaseModel):
         default_factory=LicensePlateRecognitionConfig,
         title="License Plate Recognition",
         description="License plate recognition settings including detection thresholds, formatting, and known plates.",
+    )
+
+    allow_restricted_models: bool = Field(
+        default=False,
+        title="Allow restricted models",
+        description=(
+            "Allow models with a non-commercial or unclear licence (jina-clip-v2, "
+            "face detection and recognition, bird classification, license plate "
+            "recognition). Off by default; enable only with explicit permission. "
+            "A change takes effect after a restart."
+        ),
     )
 
     camera_groups: dict[str, CameraGroupConfig] = Field(
@@ -1092,6 +1117,35 @@ class FrigateConfig(FrigateBaseModel):
 
         # set notifications state
         self.notifications.enabled_in_config = self.notifications.enabled
+
+        # parse_object() switches these off first; this check stops a config
+        # that is built without it
+        if not self.allow_restricted_models:
+            restricted = requested_restricted_features(
+                self.model_dump(
+                    include={
+                        "semantic_search": {"enabled", "model"},
+                        "face_recognition": {"enabled"},
+                        "classification": {"bird": {"enabled"}},
+                        "lpr": {"enabled"},
+                        "cameras": {
+                            "__all__": {
+                                "face_recognition": {"enabled"},
+                                "lpr": {"enabled"},
+                                "profiles": {
+                                    "__all__": {
+                                        "face_recognition": {"enabled"},
+                                        "lpr": {"enabled"},
+                                    }
+                                },
+                            }
+                        },
+                    },
+                    warnings="none",
+                )
+            )
+            if restricted:
+                raise ValueError(refusal_text(restricted))
 
         default_role = (self.proxy.default_role or "").lower()
         if default_role != "none" and default_role not in {
@@ -1665,6 +1719,9 @@ class FrigateConfig(FrigateBaseModel):
             saved = parse_settings(saved)
         obj, ignored = ignore_forbidden_settings(obj, saved, everything=install)
 
+        # every config that starts or is swapped in passes here
+        obj, disabled = without_restricted_features(obj)
+
         if install:
             config = cls.model_validate(obj, context=context)
         else:
@@ -1673,6 +1730,7 @@ class FrigateConfig(FrigateBaseModel):
             with candidate_env_vars(env_vars):
                 config = cls.model_validate(obj, context=context)
         config._ignored_settings = ignored
+        config._restricted_models_disabled = disabled
         return config
 
     @property

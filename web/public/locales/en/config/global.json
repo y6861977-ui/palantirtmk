@@ -1420,6 +1420,10 @@
       "description": "Time in seconds after which an unseen plate is expired from the tracker (for dedicated LPR cameras only)."
     }
   },
+  "allow_restricted_models": {
+    "label": "Allow restricted models",
+    "description": "Allow models with a non-commercial or unclear licence (jina-clip-v2, face detection and recognition, bird classification, license plate recognition). Off by default; enable only with explicit permission. A change takes effect after a restart."
+  },
   "camera_groups": {
     "label": "Camera groups",
     "description": "Configuration for named camera groups used to organize cameras in the UI.",

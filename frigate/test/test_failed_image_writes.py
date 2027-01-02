@@ -17,6 +17,7 @@ import numpy as np
 
 from frigate.comms.event_metadata_updater import EventMetadataTypeEnum
 from frigate.config import FrigateConfig
+from frigate.db.held_writes import HeldWrites
 from frigate.embeddings.maintainer import EmbeddingMaintainer
 from frigate.events.maintainer import EventProcessor
 from frigate.events.types import EventStateEnum
@@ -310,6 +311,7 @@ class TestSnapshotFlag(unittest.TestCase):
             "max_severity": "alert",
         }
         processor = EventProcessor.__new__(EventProcessor)
+        processor.held_writes = HeldWrites("events")
         processor.config = MagicMock()
         processor.config.cameras = {
             "front": SimpleNamespace(

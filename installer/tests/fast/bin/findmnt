@@ -4,6 +4,9 @@
 use strict; my ($mode, $col) = ('', 'SOURCE'); my $path;
 while (@ARGV) { my $a = shift; if ($a eq '--target' || $a eq '--mountpoint') { $mode = $a; $path = shift } elsif ($a =~ /o$/) { $col = shift } }
 open my $f, '<', '/fake/mounts' or exit 1; my @m = map { [split] } <$f>;
+# a device "//..." is a network folder
+my %of = (SOURCE => sub { $_[0][0] }, TARGET => sub { $_[0][1] }, FSTYPE => sub { $_[0][0] =~ m{^//} ? 'cifs' : 'ext4' });
+if (!defined $path) { for my $r (@m) { print join(' ', map { $of{$_}->($r) } split /,/, $col), "\n" } exit }
 my ($best) = $mode eq '--mountpoint' ? $path : sort { length $b <=> length $a } grep { $path eq $_ || index($path, $_ eq '/' ? '/' : "$_/") == 0 } map { $_->[1] } @m;
 my @hit = reverse grep { $_->[1] eq $best } @m; exit 1 unless @hit;
 for (@hit) { my $v = $_->[0]; if ($col eq 'MAJ:MIN') { ($v) = split /\n/, qx(lsblk -dnro MAJ:MIN $v) } print "$v\n" }

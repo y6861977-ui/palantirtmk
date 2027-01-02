@@ -51,6 +51,7 @@ import shutil
 import sqlite3
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from hashlib import sha256
@@ -1114,6 +1115,7 @@ class ActionLog:
         self,
         entries: list[NewActionLogEntry],
         known_head: tuple[int, str] | None = None,
+        renew: tuple[int, Callable[[], NewActionLogEntry]] | None = None,
     ) -> list[ActionLogEntry]:
         """Append entries, comparing the log with the last known head first.
 
@@ -1129,6 +1131,8 @@ class ActionLog:
             entries: What to write.
             known_head: Number and hash of an entry known to be in the log,
                 written by this process or taken from the checkpoint.
+            renew: Position of an entry, and what makes it again as soon as the
+                file is locked. For counts that go on during the wait.
         """
         prepared = [self._validate(entry) for entry in entries]
         deadline = time.monotonic() + self._lock_wait()
@@ -1147,6 +1151,12 @@ class ActionLog:
                 remaining_ms = int((deadline - time.monotonic()) * 1000)
                 conn.execute(f"PRAGMA busy_timeout={max(50, remaining_ms)}")
                 conn.execute("BEGIN IMMEDIATE")
+
+                if renew is not None:
+                    position, make = renew
+                    entries = [*entries]
+                    entries[position] = make()
+                    prepared[position] = self._validate(entries[position])
 
                 row = conn.execute(
                     "SELECT seq, hash FROM action_log ORDER BY seq DESC LIMIT 1"

@@ -1,5 +1,6 @@
 """Tests for the model download failure notice."""
 
+import os
 import shutil
 import tempfile
 import unittest
@@ -135,3 +136,21 @@ class TestModelDownloadState(unittest.TestCase):
 
         states = self._state_calls(model_downloader.requestor)
         self.assertEqual([s["state"] for s in states], ["downloaded"])
+
+
+class TestDownloadFromUrl(unittest.TestCase):
+    def test_a_failed_download_leaves_no_part_file(self):
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        target = os.path.join(directory, "weights.h5")
+
+        # the download fails after the target file was opened
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.iter_content.side_effect = OSError("down")
+
+        with patch("frigate.util.downloader.requests.get", return_value=response):
+            with self.assertRaises(OSError):
+                ModelDownloader.download_from_url("http://mirror/weights.h5", target)
+
+        self.assertEqual(os.listdir(directory), [])

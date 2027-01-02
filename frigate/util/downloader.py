@@ -238,6 +238,8 @@ class ModelDownloader:
         except Exception as e:
             logger.error(f"Error downloading model: {str(e)}")
             last_download_error[save_path] = _first_line(e)
+            if os.path.exists(temporary_filename):
+                os.remove(temporary_filename)
             raise
 
         if not silent:

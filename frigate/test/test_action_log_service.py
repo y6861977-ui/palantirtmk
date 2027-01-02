@@ -275,6 +275,80 @@ class TestOutage(ServiceTestCase):
         (gap,) = self.rows("log.gap")
         self.assertEqual(gap["details"]["refused"], {"video.delete": 10})
 
+    def refuse(self, log: ActionLogService, times: int) -> None:
+        for _ in range(times):
+            with self.assertRaises(ActionLogWriteError):
+                log.append(strict())
+
+    def test_refusals_while_the_writer_waits_for_the_file_are_counted(self) -> None:
+        log = self.make()
+        log.append(entry("auth.login"))
+        lock = self.lock_from_outside()
+        self.refuse(log, 1)
+        with (
+            mock.patch.object(storage_module, "BUSY_TIMEOUT_SECONDS", 10),
+            mock.patch.object(service_module, "BUSY_TIMEOUT_SECONDS", 10),
+            mock.patch.object(service_module, "LOCK_WAIT_SECONDS", 10),
+        ):
+            # from now on one attempt waits, its entry is already prepared
+            self.wait_for(lambda: log._wait == 10 and log._write_lock.locked())
+            time.sleep(0.1)
+            self.refuse(log, 7)
+            lock.execute("ROLLBACK")
+            self.wait_for(lambda: log.writable)
+        (gap,) = self.rows("log.gap")
+        self.assertEqual(gap["details"]["refused"], {"video.delete": 8})
+
+    def test_refusals_during_the_write_go_into_the_next_entry(self) -> None:
+        log = self.make()
+        log.append(entry("auth.login"))
+        lock = self.lock_from_outside()
+        self.refuse(log, 1)
+        find_loss = log._find_loss
+        done = []
+
+        def refuse_meanwhile(*args: Any) -> Any:
+            # the counts of the entry are fixed, and it is not stored yet
+            if not done:
+                done.append(True)
+                with ThreadPoolExecutor(1) as pool:
+                    pool.submit(self.refuse, log, 3).result()
+            return find_loss(*args)
+
+        with mock.patch.object(log, "_find_loss", refuse_meanwhile):
+            lock.execute("ROLLBACK")
+            self.wait_for(lambda: done and log.writable)
+        gaps = [row["details"]["refused"] for row in self.rows("log.gap")]
+        self.assertEqual(gaps, [{"video.delete": 1}, {"video.delete": 3}])
+        self.assert_intact()
+
+    def test_an_outage_that_has_just_ended_refuses_nobody(self) -> None:
+        log = self.make()
+        log.append(entry("auth.login"))
+        lock = self.lock_from_outside()
+        self.refuse(log, 1)
+        acquire = log._write_lock.acquire
+
+        class Lock:
+            """Taken by the attempt that ends the outage."""
+
+            release = log._write_lock.release
+
+            def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+                if blocking:
+                    return acquire(blocking, timeout)
+                log._write_lock = real
+                lock.execute("ROLLBACK")
+                log._write([])
+                return False
+
+        with mock.patch.object(service_module, "RETRY_SECONDS", (60,)):
+            time.sleep(0.5)
+            real, log._write_lock = log._write_lock, Lock()  # type: ignore[assignment]
+            self.assertGreater(log.append(strict()).seq, 0)
+        (gap,) = self.rows("log.gap")
+        self.assertEqual(gap["details"]["refused"], {"video.delete": 1})
+
     def test_an_invalid_entry_keeps_the_whole_batch_out(self) -> None:
         log = self.make()
         self.lock_from_outside()
