@@ -7,6 +7,9 @@ inside the finished image.
     collect.py export > file.tar   everything for the installation kit
     collect.py check               fail if a license text or a source is missing
     collect.py sources DIRECTORY   download the sources for the kit, needs git
+
+`sources` downloads only what is not there yet. With `--from FOLDER` it also takes
+files from an earlier download. Every file is checked before it is used again.
 """
 
 import argparse
@@ -23,10 +26,12 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -398,25 +403,63 @@ def fetch_revision(entry: dict[str, Any], target: Path) -> None:
                 found += files(path) if path.endswith("/") else [path]
         return found
 
-    checksum = hashlib.sha256()
     with tarfile.open(target, "w:gz") as archive:
         for path in sorted(files("")):
             content = read(path)
             name = urllib.parse.unquote(path)
-            checksum.update(f"{hashlib.sha256(content).hexdigest()}  {name}\n".encode())
             member = tarfile.TarInfo(f"{target.name.split('.tar')[0]}/{name}")
             member.size = len(content)
             archive.addfile(member, io.BytesIO(content))
-    if checksum.hexdigest() != entry["sha256"]:
-        raise ValueError(
-            f"checksum {entry['sha256']} expected, {checksum.hexdigest()} received"
-        )
+    found = content_checksum(target)
+    if found != entry["sha256"]:
+        raise ValueError(f"checksum {entry['sha256']} expected, {found} received")
+
+
+def content_checksum(path: Path) -> str:
+    """Return one checksum for the names and contents of a packed revision."""
+    checksum = hashlib.sha256()
+    with tarfile.open(path) as archive:
+        for member in archive:
+            file = archive.extractfile(member)
+            content = hashlib.sha256(file.read() if file else b"").hexdigest()
+            name = member.name.split("/", 1)[-1]
+            checksum.update(f"{content}  {name}\n".encode())
+    return checksum.hexdigest()
 
 
 def sha256(path: Path) -> str:
     """Return the checksum of a file."""
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def read_records(folder: Path) -> dict[str, tuple[str, str]]:
+    """Read SOURCES.txt: the checksum and the origin of each file."""
+    path = folder / "SOURCES.txt"
+    if not path.is_file():
+        return {}
+    lines = [line.split("  ", 2) for line in path.read_text("utf-8").splitlines()]
+    return {line[1]: (line[0], line[2]) for line in lines if len(line) == 3}
+
+
+def is_right_source(
+    path: Path, origin: str, entry: dict[str, Any], record: tuple[str, str] | None
+) -> bool:
+    """Tell whether a file is the source of this entry, whole and unchanged."""
+    try:
+        if "git" not in entry and "svn" not in entry:
+            return bool(sha256(path) == entry["sha256"])
+        # we packed these ourselves, so only the checksum written down after the
+        # download tells whether the archive is whole
+        if record != (sha256(path), origin):
+            return False
+        if "svn" in entry:
+            return bool(content_checksum(path) == entry["sha256"])
+        # the commit id cannot be computed from the files, Git wrote it inside
+        with tarfile.open(path) as archive:
+            return bool(archive.pax_headers.get("comment") == entry["commit"])
+    except (OSError, EOFError, tarfile.TarError, zlib.error):
+        return False
 
 
 def source_entries(root: Path) -> list[tuple[str, str, Any, dict[str, Any]]]:
@@ -434,6 +477,8 @@ def source_entries(root: Path) -> list[tuple[str, str, Any, dict[str, Any]]]:
         for entry in entries:
             if "git" in entry:
                 origin = f"{entry['git']} {entry['commit']}"
+                if "paths" in entry:
+                    origin += f", only {' '.join(entry['paths'])}"
                 name = f"{entry['name']}-{entry['commit'][:12]}.tar.gz"
                 fetch: Any = fetch_commit
             elif "svn" in entry:
@@ -504,24 +549,53 @@ def check(root: Path) -> list[str]:
     return problems
 
 
-def download_sources(root: Path, output: Path) -> list[str]:
-    """Download the listed sources and return what is still missing."""
+def download_sources(
+    root: Path, output: Path, earlier: Path | None = None
+) -> list[str]:
+    """Download the listed sources and return what is still missing.
+
+    Files in the output or in the folder of an earlier download are used again
+    when they are right. Nothing in the earlier folder is changed.
+    """
     output.mkdir(parents=True, exist_ok=True)
+    folders = [output] + ([earlier] if earlier else [])
+    records = {folder: read_records(folder) for folder in folders}
+    lock = threading.Lock()
 
     def download(source: tuple[str, str, Any, dict[str, Any]]) -> tuple[str, str]:
         name, origin, fetch, entry = source
         target = output / name
         target.parent.mkdir(exist_ok=True)
+        kept = next(
+            (
+                folder / name
+                for folder in folders
+                if is_right_source(
+                    folder / name, origin, entry, records[folder].get(name)
+                )
+            ),
+            None,
+        )
+        if kept == target:
+            print(f"{name} (already there)", file=sys.stderr)
+            return f"{sha256(target)}  {name}  {origin}", ""
         # its own folder, so that nothing half finished looks like a source
         with tempfile.TemporaryDirectory(dir=output) as folder:
             part = Path(folder) / target.name
             try:
-                fetch(entry, part)
+                if kept:
+                    shutil.copyfile(kept, part)
+                else:
+                    fetch(entry, part)
             except (OSError, ValueError, subprocess.TimeoutExpired) as error:
                 return "", f"{name} from {origin}: {error}"
             part.replace(target)
-        print(f"{name}", file=sys.stderr)
-        return f"{sha256(target)}  {name}  {origin}", ""
+        line = f"{sha256(target)}  {name}  {origin}"
+        # at once, so that an interrupted download can go on later
+        with lock, (output / "SOURCES.txt").open("a", encoding="utf-8") as file:
+            file.write(f"{line}\n")
+        print(f"{name}{' (from the earlier download)' * bool(kept)}", file=sys.stderr)
+        return line, ""
 
     with ThreadPoolExecutor(6) as pool:
         results = list(pool.map(download, source_entries(root)))
@@ -544,7 +618,9 @@ def main() -> None:
     commands.add_parser("installed")
     commands.add_parser("export")
     commands.add_parser("check")
-    commands.add_parser("sources").add_argument("directory", type=Path)
+    sources = commands.add_parser("sources")
+    sources.add_argument("directory", type=Path)
+    sources.add_argument("--from", dest="earlier", type=Path, metavar="FOLDER")
     arguments = parser.parse_args()
 
     if arguments.command == "installed":
@@ -557,7 +633,7 @@ def main() -> None:
         if arguments.command == "check":
             problems = check(HERE)
         else:
-            problems = download_sources(HERE, arguments.directory)
+            problems = download_sources(HERE, arguments.directory, arguments.earlier)
         for line in problems:
             print(f"missing: {line}", file=sys.stderr)
         if problems:
