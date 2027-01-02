@@ -216,6 +216,17 @@ _KINDS = (
         "system",
         reportable=False,
     ),
+    # the recordings disk may belong to another installation, so its unlisted
+    # recordings are neither taken back nor deleted
+    NoticeKind(
+        "recordings_unknown_cameras",
+        NoticeSeverity.warning,
+        "system",
+        link="/system#storage",
+        counts_repeats=False,
+        lasting=True,
+        reportable=False,
+    ),
     # the nightly copies of the installation kit, see settings_copies.py
     NoticeKind(
         "settings_copy_old",

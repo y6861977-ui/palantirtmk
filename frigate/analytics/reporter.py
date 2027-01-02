@@ -25,7 +25,6 @@ from frigate.analytics.transport import SendOutcome, send_report
 from frigate.config import FrigateConfig
 from frigate.config.holder import ConfigHolder
 from frigate.config.telemetry import TelemetryConfig
-from frigate.const import ANALYTICS_URL
 from frigate.notices import raise_notice, resolve_notice
 from frigate.util.config import find_config_file
 
@@ -72,7 +71,9 @@ class AnalyticsReporter(threading.Thread):
         *,
         state_path: str = STATE_PATH,
         config_path: str | None = None,
-        url: str = ANALYTICS_URL,
+        # None: the address comes from the live config's telemetry.analytics_url;
+        # a fixed value is only for tests
+        url: str | None = None,
         send: Callable[[str, str], SendOutcome] = send_report,
         clock: Callable[[], float] = time.time,
         rng: random.Random | None = None,
@@ -92,6 +93,7 @@ class AnalyticsReporter(threading.Thread):
         self.interval = self._next_interval()
         self.opted_in: bool | None = None
         self.warned_unwritable = False
+        self.warned_no_address = False
         # a settings save runs on an API thread while a wake may be mid-attempt
         self._lock = threading.Lock()
         config_holder.subscribe(self._on_config)
@@ -201,6 +203,20 @@ class AnalyticsReporter(threading.Thread):
         )
 
     def _send(self, install_id: str, now: float) -> None:
+        # the sold product ships no third-party analytics address: without an
+        # address set in the config, no report can be sent at all
+        url = self.url
+        if url is None:
+            url = self.config_holder.config.telemetry.analytics_url
+        if not url:
+            if not self.warned_no_address:
+                logger.info(
+                    "Analytics is on, but no analytics address is set, "
+                    "so no report can be sent"
+                )
+                self.warned_no_address = True
+            return
+
         ctx = gather_context(
             self.config_holder.config, self.stats_emitter, self.notice_registry
         )
@@ -211,7 +227,7 @@ class AnalyticsReporter(threading.Thread):
         if not self.config_holder.config.telemetry.analytics:
             return
 
-        if self.send(self.url, body) is not SendOutcome.accepted:
+        if self.send(url, body) is not SendOutcome.accepted:
             return
 
         logger.info("Sent the daily analytics report")
