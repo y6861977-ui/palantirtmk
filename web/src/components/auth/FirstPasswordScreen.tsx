@@ -4,7 +4,7 @@ import { useForm, type Control } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useTranslation } from "react-i18next";
-import { LuCheck, LuEye, LuEyeOff } from "react-icons/lu";
+import { LuEye, LuEyeOff } from "react-icons/lu";
 import { baseUrl } from "@/api/baseUrl";
 import { getLoginUrl } from "@/api/auth-redirect";
 import Brand from "@/components/Brand";
@@ -21,7 +21,6 @@ import {
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { AuthContext } from "@/context/auth-context";
-import { cn } from "@/lib/utils";
 import {
   getPasswordErrorMessage,
   getPasswordRequirements,
@@ -71,7 +70,6 @@ export default function FirstPasswordScreen() {
     mode: "onTouched",
     defaultValues: { oldPassword: "", password: "", confirmPassword: "" },
   });
-  const longEnough = getPasswordRequirements(form.watch("password")).length;
 
   const onSubmit = async ({ oldPassword, password }: FormValues) => {
     setIsSaving(true);
@@ -157,7 +155,6 @@ export default function FirstPasswordScreen() {
               label={t("firstPassword.new")}
               hint={t("firstPassword.newHint")}
               autoComplete="new-password"
-              hintDone={longEnough}
             />
             <PasswordField
               control={form.control}
@@ -198,7 +195,6 @@ type PasswordFieldProps = {
   name: keyof FormValues;
   label: string;
   hint?: string;
-  hintDone?: boolean;
   autoComplete: string;
   autoFocus?: boolean;
 };
@@ -208,7 +204,6 @@ function PasswordField({
   name,
   label,
   hint,
-  hintDone = false,
   autoComplete,
   autoFocus,
 }: PasswordFieldProps) {
@@ -256,15 +251,7 @@ function PasswordField({
             </Button>
           </div>
           {hint && (
-            <FormDescription
-              className={cn(
-                "flex items-start gap-1.5 text-xs",
-                hintDone && "text-success",
-              )}
-            >
-              {hintDone && <LuCheck className="mt-0.5 size-3 shrink-0" />}
-              {hint}
-            </FormDescription>
+            <FormDescription className="text-xs">{hint}</FormDescription>
           )}
           <FormMessage role="alert" />
         </FormItem>
