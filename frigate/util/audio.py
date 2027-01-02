@@ -179,7 +179,7 @@ def fix_wav_header(data: bytes) -> bytes:
     """Recompute the RIFF and data chunk sizes in a WAV header.
 
     ffmpeg writing to a non-seekable pipe cannot go back and patch the sizes it
-    reserved, so it leaves 0xFFFFFFFF placeholders. PyAV-based demuxers ignore
+    reserved, so it leaves 0xFFFFFFFF placeholders. Lenient demuxers ignore
     them, but strict validators may reject the file or read zero frames.
 
     Args:
@@ -239,6 +239,32 @@ def pcm16_to_wav(samples: np.ndarray, sample_rate: int = AUDIO_SAMPLE_RATE) -> b
         wav.writeframes(samples.tobytes())
 
     return buffer.getvalue()
+
+
+def wav_to_float32(data: bytes, sample_rate: int = AUDIO_SAMPLE_RATE) -> np.ndarray:
+    """Read mono 16-bit WAV bytes as the float32 samples whisper expects.
+
+    Args:
+        data: The complete WAV payload with a valid header
+        sample_rate: The only sample rate that is accepted
+
+    Returns:
+        Samples between -1.0 and 1.0
+
+    Raises:
+        ValueError: The payload is not a mono 16-bit WAV at that sample rate
+    """
+    try:
+        with wave.open(io.BytesIO(data), "rb") as wav:
+            layout = (wav.getnchannels(), wav.getsampwidth(), wav.getframerate())
+            frames = wav.readframes(wav.getnframes())
+    except (wave.Error, EOFError) as e:
+        raise ValueError(f"Not a readable WAV: {e}") from e
+
+    if layout != (1, 2, sample_rate):
+        raise ValueError(f"Expected mono 16-bit audio at {sample_rate} Hz: {layout}")
+
+    return np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
 
 
 def stitch_transcripts(committed: str, incoming: str) -> str:

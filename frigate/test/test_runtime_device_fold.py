@@ -82,6 +82,7 @@ class TestEmbeddingsStats(unittest.TestCase):
         self.config = FrigateConfig(
             **{
                 "mqtt": {"host": "mqtt"},
+                "allow_restricted_models": True,
                 "face_recognition": {"enabled": True},
                 "cameras": {
                     "front_door": {
