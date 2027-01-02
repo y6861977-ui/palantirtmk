@@ -5,7 +5,7 @@ from typing import Any
 
 import regex
 from peewee import DatabaseError, OperationalError
-from playhouse.sqliteq import AsyncCursor, SqliteQueueDatabase
+from playhouse.sqliteq import SqliteQueueDatabase
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +66,7 @@ class SqliteVecQueueDatabase(SqliteQueueDatabase):
 
     def execute_sql(
         self, sql: str, params: Any = None, timeout: float | None = None
-    ) -> sqlite3.Cursor | AsyncCursor:
+    ) -> Any:
         """Refuse a write once the database is stopped.
 
         SqliteQueueDatabase would queue it for a writer thread that is gone,
