@@ -28,7 +28,7 @@ from frigate.config.camera.updater import (
     CameraConfigUpdateEnum,
     CameraConfigUpdateSubscriber,
 )
-from frigate.const import BASE_DIR, CONFIG_DIR
+from frigate.const import BASE_DIR, CONFIG_DIR, PRODUCT_NAME
 from frigate.models import User
 from frigate.util.loops import LoopGuard
 
@@ -543,7 +543,7 @@ class WebPushClient(Communicator):
                 user=user,
                 payload={},
                 title="Test Notification",
-                message="This is a test notification from Frigate.",
+                message=f"This is a test notification from {PRODUCT_NAME}.",
                 direct_url="/",
                 notification_type="test",
             )

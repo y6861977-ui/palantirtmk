@@ -27,6 +27,11 @@ from frigate.models import (
     RecordingsToDelete,
     ReviewSegment,
 )
+from frigate.record.pending import (
+    PENDING_FILE,
+    archive_unsearched,
+    pending_paths,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -220,6 +225,8 @@ def sync_recordings(
                 for file in files
             }
 
+        # files that wait for an entry in the database are not orphans
+        files_on_disk -= pending_paths() | {PENDING_FILE, f"{PENDING_FILE}.new"}
         result.files_checked = len(files_on_disk)
 
         files_to_delete: list[str] = []
@@ -229,6 +236,17 @@ def sync_recordings(
 
         result.orphans_found += len(files_to_delete)
         result.orphan_paths.extend(files_to_delete)
+
+        # half of a lost archive may be listed again, which the threshold below
+        # would take for a healthy one
+        if files_to_delete and archive_unsearched.is_set() and not force:
+            result.error = (
+                "The search for recordings that are missing from the database has "
+                "not finished yet, so no recording files were deleted"
+            )
+            logger.warning(result.error)
+            result.aborted = True
+            return result
 
         if (
             files_on_disk
@@ -580,7 +598,8 @@ def sync_previews(dry_run: bool = False, force: bool = False) -> SyncResult:
 
         result.files_checked = len(preview_files)
 
-        # Find orphans
+        # Find orphans; a file can also wait for its entry in the database
+        preview_paths |= pending_paths()
         orphans: list[str] = []
         for file_path in preview_files:
             if file_path not in preview_paths:

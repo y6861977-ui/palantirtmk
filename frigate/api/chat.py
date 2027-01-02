@@ -55,6 +55,7 @@ from frigate.api.event import _build_attribute_filter_clause, events
 from frigate.api.export import _build_export_job, _validate_export_source
 from frigate.config import FrigateConfig
 from frigate.config.classification import SemanticSearchModelEnum
+from frigate.const import PRODUCT_NAME
 from frigate.embeddings import semantic_search_problem
 from frigate.genai.prompts import (
     build_chat_system_prompt,
@@ -400,7 +401,7 @@ async def _execute_find_similar_objects(
             "error": "semantic_search_disabled",
             "message": (
                 "Semantic search must be enabled to find similar objects. "
-                "Enable it in the Frigate config under semantic_search."
+                f"Enable it in the {PRODUCT_NAME} config under semantic_search."
             ),
         }
 
@@ -1617,7 +1618,7 @@ async def chat_completion(
     if not genai_client:
         return JSONResponse(
             content={
-                "error": "GenAI is not configured. Please configure a GenAI provider in your Frigate config.",
+                "error": f"GenAI is not configured. Please configure a GenAI provider in your {PRODUCT_NAME} config.",
             },
             status_code=400,
         )

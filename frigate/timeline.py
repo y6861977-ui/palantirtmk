@@ -8,6 +8,7 @@ from multiprocessing.synchronize import Event as MpEvent
 from typing import Any
 
 from frigate.config import FrigateConfig
+from frigate.db.held_writes import HeldWrites
 from frigate.events.types import EventStateEnum, EventTypeEnum
 from frigate.models import Timeline
 from frigate.util.builtin import to_relative_box
@@ -30,6 +31,7 @@ class TimelineProcessor(threading.Thread):
         self.queue = queue
         self.stop_event = stop_event
         self.pre_event_cache: dict[str, list[dict[Any, Any]]] = {}
+        self.held_writes = HeldWrites("timeline entries")
 
     def run(self) -> None:
         guard = LoopGuard(logger, self.stop_event)
@@ -49,6 +51,7 @@ class TimelineProcessor(threading.Thread):
                     event_data,
                 ) = self.queue.get(timeout=1)
             except queue.Empty:
+                self.held_writes.retry()
                 continue
 
             if input_type == EventTypeEnum.tracked_object:
@@ -80,11 +83,14 @@ class TimelineProcessor(threading.Thread):
             # the event is saved, insert to db and insert cached into db
             if id in self.pre_event_cache.keys():
                 for e in self.pre_event_cache[id]:
-                    Timeline.insert(e).execute()
+                    self._save(e)
 
                 self.pre_event_cache.pop(id)
 
-            Timeline.insert(entry).execute()
+            self._save(entry)
+
+    def _save(self, entry: dict[Any, Any]) -> None:
+        self.held_writes.run(object(), Timeline.insert(entry).execute)
 
     def handle_object_detection(
         self,
@@ -236,5 +242,5 @@ class TimelineProcessor(threading.Thread):
                 },
             }
 
-        Timeline.insert(timeline_entry).execute()
+        self._save(timeline_entry)
         return True

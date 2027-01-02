@@ -496,6 +496,19 @@ To reduce output file size, add the FFmpeg parameter `-qp n` to `ffmpeg_output_a
 
 Apple devices running the Safari browser may fail to playback h.265 recordings. The [apple compatibility option](../configuration/camera_specific.md#h265-cameras-via-safari) should be used to ensure seamless playback on Apple devices.
 
+## Recordings Missing From the Database
+
+Recordings can lie on the disk without being listed: after the system disk was lost, after an older copy of the database was put back, or after a power cut at the wrong moment. Frigate looks for them ten minutes after it starts and then once a day, slowly and in the background.
+
+- Sound files are listed again, and the retention settings apply to them from then on. Frigate no longer knows whether they show motion or an alert, so it keeps them for the longest of the configured periods (continuous, motion, alerts and detections). Alerts and tracked objects themselves are not restored.
+- Files that hold no readable video are deleted once they are older than a day, and each one is named in the log.
+- Files that are cut off but still play up to there, files that can't be checked for another reason, and files with other names are left alone. Nothing deletes them later, so remove them yourself if you don't need them.
+- If the folder holds video of a camera that is neither in the configuration nor in the database, the disk may belong to another system. Frigate then changes nothing and shows a notice on the Health page. A camera that has the same name in both systems can't be told apart.
+
+A large archive takes days. If the disk is almost full, the oldest recordings are listed first, so that the storage cleanup can delete them instead of newer ones.
+
+The media sync described below deletes unlisted recordings instead of listing them. It therefore deletes no recording files until Frigate has looked through the whole archive once after a start, or while the folder holds video of unknown cameras. `force: true` skips this protection.
+
 ## Syncing Media Files With Disk
 
 Media files (event snapshots, event thumbnails, review thumbnails, previews, exports, and recordings) can become orphaned when database entries are deleted but the corresponding files remain on disk.
@@ -580,6 +593,7 @@ The Health tab of the System page lists these problems, and each notice goes awa
 - **The disk is almost full and deleting old recordings does not help.** The normal replacement of the oldest video on a full disk raises no notice.
 - **Something other than recordings fills the disk.**
 - **A camera's recordings can't be saved**, with the reason: the disk is full, write-protected, does not respond, or is not connected.
+- **The disk with the settings and the database is full** (less than 50 MB free), when it is not the recordings disk. Frigate keeps recording: the entries of new recordings and previews wait in a hidden file on the recordings disk and appear in the interface as soon as there is room again. Alerts, detections and tracked objects wait in memory only and are lost if Frigate restarts before that. Free some space on the disk that holds `/config`.
 
 A disk that is missing when Frigate starts is recognized if recordings were on a separate disk before: Frigate then finds none of the files of its oldest recordings, and `/media/frigate/recordings` is on the same filesystem as `/` or `/config`. Recording continues on that system disk until 5 GB or 5% of it are left, whichever is larger. A missing disk is **not** recognized in these cases:
 

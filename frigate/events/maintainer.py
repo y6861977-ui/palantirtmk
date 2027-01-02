@@ -1,3 +1,4 @@
+import datetime
 import logging
 import threading
 from multiprocessing import Queue
@@ -8,6 +9,7 @@ from frigate.comms.events_updater import EventEndPublisher, EventUpdateSubscribe
 from frigate.config import FrigateConfig
 from frigate.config.classification import ObjectClassificationType
 from frigate.const import REPLAY_CAMERA_PREFIX
+from frigate.db.held_writes import HeldWrites
 from frigate.events.types import EventStateEnum, EventTypeEnum
 from frigate.models import Event
 from frigate.util.builtin import to_relative_box
@@ -80,6 +82,7 @@ class EventProcessor(threading.Thread):
         self.timeline_queue = timeline_queue
         self.events_in_process: dict[str, dict[str, Any]] = {}
         self.stop_event = stop_event
+        self.held_writes = HeldWrites("tracked objects")
 
         self.event_receiver = EventUpdateSubscriber()
         self.event_end_publisher = EventEndPublisher()
@@ -89,9 +92,13 @@ class EventProcessor(threading.Thread):
 
         # set an end_time on events without an end_time on startup
         with guard.step("ending the events of the last run"):
-            Event.update(end_time=Event.start_time + 30).where(
-                Event.end_time == None
-            ).execute()
+            started = datetime.datetime.now().timestamp()
+            self.held_writes.run(
+                "startup",
+                Event.update(end_time=Event.start_time + 30)
+                .where(Event.end_time == None, Event.start_time < started)
+                .execute,
+            )
 
         while not self.stop_event.is_set():
             with guard.step("event processing"):
@@ -107,6 +114,7 @@ class EventProcessor(threading.Thread):
             update = self.event_receiver.check_for_update(timeout=1)
 
             if update == None:
+                self.held_writes.retry()
                 continue
 
             source_type, event_type, camera, _, event_data, _ = update
@@ -294,13 +302,14 @@ class EventProcessor(threading.Thread):
                         event[Event.data][name] = value[0]
                         event[Event.data][f"{name}_score"] = value[1]
 
-            (
+            self.held_writes.run(
+                event_data["id"],
                 Event.insert(event)
                 .on_conflict(
                     conflict_target=[Event.id],
                     update=event,
                 )
-                .execute()
+                .execute,
             )
 
         # check if the stored event_data should be updated
@@ -351,14 +360,15 @@ class EventProcessor(threading.Thread):
                 event[Event.data]["recognized_license_plate_score"] = event_data[
                     "score"
                 ]
-            Event.insert(event).execute()
+            self.held_writes.run(event_data["id"], Event.insert(event).execute)
         elif event_type == EventStateEnum.end:
             event = {
                 Event.id: event_data["id"],
                 Event.end_time: event_data["end_time"],
             }
 
-            try:
-                Event.update(event).where(Event.id == event_data["id"]).execute()
-            except Exception:
-                logger.warning(f"Failed to update manual event: {event_data['id']}")
+            # a key of its own, because the start of the event may still wait
+            self.held_writes.run(
+                (event_data["id"], "end"),
+                Event.update(event).where(Event.id == event_data["id"]).execute,
+            )

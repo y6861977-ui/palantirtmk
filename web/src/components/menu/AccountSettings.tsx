@@ -22,6 +22,7 @@ import {
   DrawerTrigger,
   DrawerClose,
 } from "@/components/ui/drawer";
+import { getPasswordErrorMessage } from "@/utils/passwordUtil";
 import { LuLogOut, LuSquarePen } from "react-icons/lu";
 import useSWR from "swr";
 
@@ -69,10 +70,7 @@ export default function AccountSettings({ className }: AccountSettingsProps) {
         }
       })
       .catch((error) => {
-        const errorMessage =
-          error.response?.data?.message ||
-          error.response?.data?.detail ||
-          "Unknown error";
+        const errorMessage = getPasswordErrorMessage(error, t);
 
         // Keep dialog open and show error
         setPasswordError(errorMessage);

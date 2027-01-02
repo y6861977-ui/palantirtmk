@@ -224,6 +224,7 @@ class TestMessageLoops(LoopTestCase):
             event_receiver=MagicMock(),
             event_end_publisher=MagicMock(),
             handle_external_detection=lambda _, data: self.fail_on("bad")(data["id"]),
+            held_writes=MagicMock(),
         )
         processor.event_receiver.check_for_update.side_effect = self.feed(
             update("bad"), update("good")
@@ -246,6 +247,7 @@ class TestMessageLoops(LoopTestCase):
             stop_event=self.stop,
             queue=MagicMock(),
             handle_api_entry=self.fail_on("bad"),
+            held_writes=MagicMock(),
         )
         processor.queue.get.side_effect = self.feed(
             ("bad", EventTypeEnum.api, "start", {}, {}),
@@ -459,6 +461,7 @@ class TestPeriodicLoops(LoopTestCase):
             early_cleanups=[],
             early_cleanups_paused=False,
             _is_nearly_full=lambda: False,
+            _check_settings_disk=lambda: None,
             _maintain_once=maintain,
         )
         with (

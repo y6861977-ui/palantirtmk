@@ -14,13 +14,17 @@ from pathlib import Path
 
 import psutil
 import uvicorn
-from peewee import SqliteDatabase
+from peewee import PeeweeException, SqliteDatabase
 from peewee_migrate import Router
 
+import frigate.comms.ws
+import frigate.stream_control as stream_control
 from frigate.action_log import ActionLogError, NewActionLogEntry
 from frigate.action_log.commands import CommandLog
 from frigate.action_log.exports import close_unfinished_exports
+from frigate.action_log.reserve import RESERVE_NAME, Reserve
 from frigate.action_log.service import ActionLogService
+from frigate.action_log.storage import default_db_path
 from frigate.analytics.reporter import AnalyticsReporter
 from frigate.api.action_log import installation_timezone
 from frigate.api.auth import hash_password
@@ -48,6 +52,7 @@ from frigate.const import (
     EXPORT_DIR,
     FACE_DIR,
     MODEL_CACHE_DIR,
+    PRODUCT_NAME,
     RECORD_DIR,
     THUMB_DIR,
     TRIGGER_DIR,
@@ -99,10 +104,12 @@ from frigate.record.cleanup import RecordingCleanup
 from frigate.record.export import migrate_exports
 from frigate.record.maintainer import RECORDING_STOP_LIMIT
 from frigate.record.record import RecordProcess
+from frigate.record.recover import RecordingRecovery
 from frigate.review.review import ReviewProcess
 from frigate.stats.emitter import StatsEmitter
 from frigate.stats.util import stats_init
 from frigate.storage import StorageMaintainer
+from frigate.stream_control import StreamRegistry
 from frigate.timeline import TimelineProcessor
 from frigate.track.object_processing import TrackedObjectProcessor
 from frigate.util.builtin import empty_and_close_queue
@@ -115,6 +122,9 @@ from frigate.version import VERSION
 from frigate.watchdog import FrigateWatchdog
 
 logger = logging.getLogger(__name__)
+
+# without this much free space, the start takes some from the action log reserve
+DATABASE_START_BYTES = 16 * 2**20
 
 
 class FrigateApp:
@@ -208,6 +218,27 @@ class FrigateApp:
         # Queue for timeline events
         self.timeline_queue: Queue = mp.Queue()
 
+    def _make_room_for_database(self) -> None:
+        """Take space from the reserve of the action log on a full settings disk.
+
+        The database cannot even be opened without some, so a restart while the
+        disk is full would end all recording.
+        """
+        folder = os.path.dirname(self.config.database.path)
+        reserve = Reserve(
+            os.path.join(os.path.dirname(default_db_path()), RESERVE_NAME)
+        )
+
+        try:
+            while (
+                shutil.disk_usage(folder).free < DATABASE_START_BYTES
+                and os.stat(folder).st_dev == os.stat(reserve.path).st_dev
+                and reserve.release()
+            ):
+                pass
+        except OSError as e:
+            logger.warning("Unable to make room for the database: %s", e)
+
     def init_database(self) -> None:
         def vacuum_db(db: SqliteDatabase) -> None:
             logger.info("Running database vacuum")
@@ -226,7 +257,7 @@ class FrigateApp:
                 return
 
             logger.error(
-                "Frigate is running as uid %s, gid %s and can't write to %s. Make "
+                f"{PRODUCT_NAME} is running as uid %s, gid %s and can't write to %s. Make "
                 "sure it exists and is owned by that user, see "
                 "https://docs.frigate.video/configuration/non_root#custom-database-location",
                 os.getuid(),
@@ -242,6 +273,7 @@ class FrigateApp:
         # the ownership sweep covers /config and /media/frigate only, so a
         # database kept elsewhere can still be owned by root after upgrading
         exit_if_unwritable(db_files[:3])
+        self._make_room_for_database()
 
         # Migrate DB schema
         migrate_db = SqliteDatabase(db_path)
@@ -384,7 +416,7 @@ class FrigateApp:
             try:
                 with open(f"{CONFIG_DIR}/.exports", "w") as f:
                     f.write(str(datetime.datetime.now().timestamp()))
-            except PermissionError:
+            except OSError:
                 logger.error("Unable to write to /config to save export state")
 
             migrate_exports(self.config.ffmpeg, list(self.config.cameras.keys()))
@@ -430,6 +462,13 @@ class FrigateApp:
 
         if notification_cameras:
             comms.append(WebPushClient(self.config, self.stop_event))
+
+        # the registry of this process: user requests close the matching
+        # program websockets directly, the relay and jsmpeg answer the
+        # config-publisher message
+        self.stream_registry = StreamRegistry()
+        stream_control.the_registry = self.stream_registry
+        frigate.comms.ws.WebSocket.stream_registry = self.stream_registry
 
         websocket_client = WebSocketClient(self.config)
         websocket_client.command_log = self.command_log
@@ -580,6 +619,10 @@ class FrigateApp:
     def start_record_cleanup(self) -> None:
         self.record_cleanup = RecordingCleanup(self.config, self.stop_event)
         self.record_cleanup.start()
+
+    def start_recording_recovery(self) -> None:
+        self.recording_recovery = RecordingRecovery(self.config_holder, self.stop_event)
+        self.recording_recovery.start()
 
     def start_storage_maintainer(self) -> None:
         self.storage_maintainer = StorageMaintainer(self.config, self.stop_event)
@@ -734,7 +777,7 @@ class FrigateApp:
                 ).execute()
 
     def start(self) -> None:
-        logger.info(f"Starting Frigate ({VERSION})")
+        logger.info(f"Starting {PRODUCT_NAME} ({VERSION})")
 
         # Ensure global state.
         self.ensure_dirs()
@@ -795,6 +838,7 @@ class FrigateApp:
         self.start_event_processor()
         self.start_event_cleanup()
         self.start_record_cleanup()
+        self.start_recording_recovery()
         self.start_watchdog()
 
         # publish for the recording/review/embeddings processes, which start
@@ -851,12 +895,19 @@ class FrigateApp:
         stop_started = time.monotonic()
 
         # set an end_time on entries without an end_time before exiting
-        Event.update(
-            end_time=datetime.datetime.now().timestamp(), has_snapshot=False
-        ).where(Event.end_time == None).execute()
-        ReviewSegment.update(end_time=datetime.datetime.now().timestamp()).where(
-            ReviewSegment.end_time == None
-        ).execute()
+        now = datetime.datetime.now().timestamp()
+
+        try:
+            Event.update(end_time=now, has_snapshot=False).where(
+                Event.end_time == None
+            ).execute()
+            ReviewSegment.update(end_time=now).where(
+                ReviewSegment.end_time == None
+            ).execute()
+        except PeeweeException as e:
+            # e.g. a full disk: without the steps below the process never ends,
+            # and the container cannot start it again
+            logger.error("Unable to end the open entries: %s", e)
 
         # stop the audio process
         if self.audio_process:
@@ -903,6 +954,8 @@ class FrigateApp:
 
         self.event_cleanup.join()
         self.record_cleanup.join()
+        # a disk that hangs could hold the thread for ever
+        self.recording_recovery.join(timeout=10)
         self.stats_emitter.join()
         # a send in flight can hold the thread for the whole request timeout
         self.analytics_reporter.join(timeout=5)
