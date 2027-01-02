@@ -47,6 +47,8 @@ from frigate.action_log.storage import (
     NewActionLogEntry,
     _cause_of,
     _uri,
+    add_to_details,
+    clean_camera_name,
 )
 from frigate.util.ownership import get_runtime_ids
 
@@ -277,6 +279,7 @@ class ActionLogService(ActionLog):
         *,
         reserve: Reserve | None = None,
         timezone: Callable[[], tzinfo] = lambda: UTC,
+        camera_name: Callable[[str], str | None] = lambda camera: None,
         memory_limit: int = MEMORY_LIMIT,
         view_limit: int = VIEW_LIMIT,
         stranger_limit: int = STRANGER_LIMIT,
@@ -284,6 +287,7 @@ class ActionLogService(ActionLog):
         super().__init__(db_path)
         self.checker = IntegrityChecker(on_finish=self._check_finished)
         self._timezone = timezone
+        self._camera_name = camera_name
         self._memory_limit = memory_limit
         self._shares = {
             "views": view_limit,
@@ -436,6 +440,7 @@ class ActionLogService(ActionLog):
         An entry that may wait comes back with seq 0 when it is not stored
         yet. For every other entry ActionLogWriteError means: do not do it.
         """
+        entry = self._named(entry)
         if not may_wait(entry):
             return self._write([entry])[0]
         item, quick = self._remember(entry)
@@ -448,6 +453,7 @@ class ActionLogService(ActionLog):
         if not may_wait(entry):
             return await asyncio.to_thread(self.append, entry)
 
+        entry = self._named(entry)
         loop = asyncio.get_running_loop()
         stored = asyncio.Event()
         item, quick = self._remember(
@@ -462,6 +468,7 @@ class ActionLogService(ActionLog):
 
     def append_batch(self, entries: list[NewActionLogEntry]) -> list[ActionLogEntry]:
         """Store several entries together; all of them wait only if all may."""
+        entries = [self._named(entry) for entry in entries]
         if not entries or not all(may_wait(entry) for entry in entries):
             return self._write(entries)
         # all or none: the caller repeats the others after an invalid one
@@ -482,6 +489,31 @@ class ActionLogService(ActionLog):
         if entries and all(may_wait(entry) for entry in entries):
             return self.append_batch(entries)
         return await asyncio.to_thread(self.append_batch, entries)
+
+    def _named(self, entry: NewActionLogEntry) -> NewActionLogEntry:
+        """Add what the cameras are called at this moment, beside their ids.
+
+        A camera can be renamed or removed later, and the id alone often says
+        nothing to a person. The name never costs anything else of the entry.
+        """
+        details = entry.details or {}
+        added: dict[str, Any] = {}
+        name = self._camera_name(entry.camera) if entry.camera else None
+        if name and "camera_name" not in details:
+            added["camera_name"] = clean_camera_name(name)
+        cameras = details.get("cameras")
+        if isinstance(cameras, list) and "camera_names" not in details:
+            names = {
+                camera: clean_camera_name(name)
+                for camera in cameras
+                if isinstance(camera, str) and (name := self._camera_name(camera))
+            }
+            if names:
+                added["camera_names"] = names
+        if not added:
+            return entry
+        named = add_to_details(details, added)
+        return entry if named is details else replace(entry, details=named)
 
     def _remember(
         self, entry: NewActionLogEntry, on_done: Callable[[], object] | None = None

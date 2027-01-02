@@ -100,6 +100,16 @@ def camera_changes(
     return changes
 
 
+def camera_name_in(settings: dict[str, Any], camera: str) -> str | None:
+    """What the settings call a camera, None when it has only its id."""
+    cameras = settings.get("cameras")
+    camera_settings = cameras.get(camera) if isinstance(cameras, dict) else None
+    if not isinstance(camera_settings, dict):
+        return None
+    name = camera_settings.get("friendly_name")
+    return name if isinstance(name, str) and name else None
+
+
 def database_path_refusal(database_path: str) -> str | None:
     """Return why the main database must not use this path, None if it may.
 

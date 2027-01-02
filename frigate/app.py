@@ -322,9 +322,15 @@ class FrigateApp:
         # recording, strict actions are refused, everything else waits in
         # memory, and the service opens the log again without a restart
         self.action_log = ActionLogService(
-            timezone=lambda: installation_timezone(self.config)[0]
+            timezone=lambda: installation_timezone(self.config)[0],
+            camera_name=self._camera_name,
         ).begin()
         self.command_log = CommandLog(self.action_log)
+
+    def _camera_name(self, camera: str) -> str | None:
+        """What the settings call a camera now, None when it has only its id."""
+        settings = self.config.cameras.get(camera)
+        return settings.friendly_name if settings is not None else None
 
     def _log_system_event(self, action: str) -> None:
         """Best-effort system start/stop entry (design section 1.3)."""

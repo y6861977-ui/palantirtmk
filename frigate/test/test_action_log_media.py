@@ -117,6 +117,15 @@ class TestClassification(unittest.TestCase):
             self.assertEqual(download.action, "download.image")
         self.assertIsNone(classify_file("/exports", self.config))
 
+    def test_an_export_can_be_played_or_downloaded(self) -> None:
+        for played, action in ((True, "play.export"), (False, "download.export")):
+            found = classify_file("/exports/a.mp4", self.config, played=played)
+            self.assertEqual(found.action, action)
+        clip = "/clips/cam1-1766952001.1-abc.mp4"
+        self.assertEqual(
+            classify_file(clip, self.config, played=True).action, "download.clip"
+        )
+
 
 class TestIsPartial(unittest.TestCase):
     def setUp(self) -> None:
@@ -246,6 +255,32 @@ class DownloadTestCase(BaseTestHttp):
             for entry in read_entries(self.action_log)
             if entry["action"].startswith(prefix)
         ]
+
+
+class TestPlayedExports(DownloadTestCase):
+    def test_playing_is_told_from_downloading(self) -> None:
+        url = self.add_file("/exports/a.mp4")
+        played = {"x_original_fetch_dest": "video"}
+        self.ask(url, x_original_range="bytes=0-", **played)
+        # seeking on the page
+        self.ask(url, x_original_range="bytes=50-", **played)
+        # what was played is no reason to call a download its continuation
+        self.ask(url, x_original_range="bytes=50-", x_original_fetch_dest="document")
+        self.ask(url)
+        self.assertEqual(
+            [(entry["action"], entry["result"]) for entry in self.entries("")][-3:],
+            [
+                ("play.export", "issued"),
+                ("download.export", "issued"),
+                ("download.export", "issued"),
+            ],
+        )
+
+    def test_nothing_is_played_without_an_entry(self) -> None:
+        url = self.add_file("/exports/a.mp4")
+        self.client_of("boss")
+        self.app.action_log = ActionLogUnavailable("broken")
+        self.assertEqual(self.ask(url, x_original_fetch_dest="video"), 403)
 
 
 class TestFileDownloads(DownloadTestCase):
