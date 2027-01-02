@@ -32,8 +32,17 @@ SECONDS_PER_DAY = 86400
 # many short gaps, and one row for each segment would be far too many
 MERGE_GAP = 3600  # seconds
 
+# Missing files can come back with their disk, and then exactly their part of a
+# period must go. So these only share a period when nothing lies between them
+MISSING_MERGE_GAP = 5  # seconds
+
 # rows kept for one camera, stream, and reason; the oldest go first
 MAX_PERIODS = 500
+MAX_MISSING_PERIODS = 5000
+
+# a recording that comes back can start up to a second earlier than before,
+# because the name of its file has no fraction of a second
+RETURN_TOLERANCE = 1  # seconds
 
 FLUSH_DELAY = 5  # seconds, collects the segments of one cleanup
 RETRY_DELAY = 60  # seconds, after the database refused
@@ -70,14 +79,22 @@ class _Period:
 _Key = tuple[str, str, str]
 
 
-def _merge(periods: Iterable[_Period]) -> list[_Period]:
+def _limits(reason: str) -> tuple[float, int]:
+    """Largest gap inside a period, and the number of periods to keep."""
+    if reason == DeletionReason.files_missing:
+        return MISSING_MERGE_GAP, MAX_MISSING_PERIODS
+
+    return MERGE_GAP, MAX_PERIODS
+
+
+def _merge(periods: Iterable[_Period], gap: float) -> list[_Period]:
     """Join periods that overlap or lie close together, oldest first."""
     merged: list[_Period] = []
 
     for period in sorted(periods, key=lambda p: p.start):
         last = merged[-1] if merged else None
 
-        if last is None or period.start - last.end > MERGE_GAP:
+        if last is None or period.start - last.end > gap:
             merged.append(
                 _Period(
                     period.start,
@@ -101,6 +118,45 @@ def _merge(periods: Iterable[_Period]) -> list[_Period]:
     return merged
 
 
+def _cut(periods: list[_Period], returned: list[_Period]) -> list[_Period]:
+    """Take the parts out of the periods whose video is there again."""
+    spans = _merge(returned, MISSING_MERGE_GAP)
+    left = []
+    first = 0
+
+    for period in periods:
+        # both lists are sorted
+        while (
+            first < len(spans) and spans[first].end + RETURN_TOLERANCE <= period.start
+        ):
+            first += 1
+
+        pieces = []
+        start = period.start
+
+        for span in spans[first:]:
+            if span.start - RETURN_TOLERANCE >= period.end:
+                break
+
+            pieces.append((start, span.start - RETURN_TOLERANCE))
+            start = span.end + RETURN_TOLERANCE
+
+        if not pieces:
+            left.append(period)
+            continue
+
+        pieces.append((start, period.end))
+        # what remains next to a returned segment is only the tolerance
+        kept = [(a, b) for a, b in pieces if b - a > MISSING_MERGE_GAP]
+        ids = period.ids
+
+        for start, end in kept or [(period.start, period.start)]:
+            left.append(_Period(start, end, period.deleted_at, ids, True))
+            ids = []
+
+    return left
+
+
 class DeletedPeriodRecorder(threading.Thread):
     """Merges notes of deleted video in memory and writes them to the database."""
 
@@ -109,6 +165,8 @@ class DeletedPeriodRecorder(threading.Thread):
         self.config = config
         self._lock = threading.Lock()
         self._pending: dict[_Key, list[_Period]] = {}
+        # recordings that are there again, for the same keys
+        self._returned: dict[_Key, list[_Period]] = {}
         self._wake = threading.Event()
         self._stopping = threading.Event()
         self._failed = False
@@ -122,31 +180,42 @@ class DeletedPeriodRecorder(threading.Thread):
         end: float,
     ) -> None:
         """Remember one deleted segment. Only touches memory."""
+        self._add(self._pending, (camera, stream_type, str(reason)), start, end)
+
+    def note_returned(
+        self, camera: str, stream_type: str, start: float, end: float
+    ) -> None:
+        """Remember that a missing segment is there again. Only touches memory."""
+        key = (camera, stream_type, str(DeletionReason.files_missing))
+        self._add(self._returned, key, start, end)
+
+    def _add(
+        self, notes: dict[_Key, list[_Period]], key: _Key, start: float, end: float
+    ) -> None:
         now = time.time()
+        gap, _ = _limits(key[2])
 
         with self._lock:
-            periods = self._pending.setdefault((camera, stream_type, str(reason)), [])
+            periods = notes.setdefault(key, [])
             last = periods[-1] if periods else None
 
-            if (
-                last is not None
-                and start - last.end <= MERGE_GAP
-                and last.start - end <= MERGE_GAP
-            ):
+            if last is not None and start - last.end <= gap and last.start - end <= gap:
                 last.start = min(last.start, start)
                 last.end = max(last.end, end)
                 last.deleted_at = now
             else:
                 periods.append(_Period(start, end, now))
-                self._limit(periods)
+                self._limit(key, periods)
 
         self._wake.set()
 
     @staticmethod
-    def _limit(periods: list[_Period]) -> None:
+    def _limit(key: _Key, periods: list[_Period]) -> None:
         """Keep the notes small while the database cannot take them."""
-        if len(periods) > MAX_PERIODS:
-            periods[:] = _merge(periods)[-MAX_PERIODS // 2 :]
+        gap, most = _limits(key[2])
+
+        if len(periods) > most:
+            periods[:] = _merge(periods, gap)[-most // 2 :]
 
     def run(self) -> None:
         """Write notes shortly after they arrive, and drop old ones hourly."""
@@ -181,15 +250,20 @@ class DeletedPeriodRecorder(threading.Thread):
 
         with self._lock:
             taken, self._pending = self._pending, {}
+            returned, self._returned = self._returned, {}
 
-        for key, periods in taken.items():
-            if self._guard(self._write, key, periods):
+        for key in taken.keys() | returned.keys():
+            periods, back = taken.get(key, []), returned.get(key, [])
+
+            if self._guard(self._write, key, periods, back):
                 continue
 
             with self._lock:
-                kept = periods + self._pending.get(key, [])
-                self._limit(kept)
-                self._pending[key] = kept
+                for notes, old in ((self._pending, periods), (self._returned, back)):
+                    if old:
+                        kept = old + notes.get(key, [])
+                        self._limit(key, kept)
+                        notes[key] = kept
 
             self._wake.set()
 
@@ -208,14 +282,16 @@ class DeletedPeriodRecorder(threading.Thread):
         return True
 
     @staticmethod
-    def _write(key: _Key, periods: list[_Period]) -> None:
+    def _write(key: _Key, periods: list[_Period], returned: list[_Period]) -> None:
         """Merge notes into the rows of one camera, stream, and reason.
 
         The queue database has no transactions. A row is extended before the
         rows it replaces are deleted, so an interruption leaves an overlap that
-        the next merge removes, never a hole.
+        the next merge removes, never a hole. For the same reason the pieces of
+        a period that was cut are stored before it is shortened.
         """
         camera, stream_type, reason = key
+        gap, most = _limits(reason)
         rows = cast(
             list[tuple[int, float, float, float]],
             list(
@@ -235,14 +311,23 @@ class DeletedPeriodRecorder(threading.Thread):
         )
         merged = _merge(
             [_Period(start, end, at, [row_id]) for row_id, start, end, at in rows]
-            + periods
+            + periods,
+            gap,
         )
-        obsolete = [row_id for period in merged for row_id in period.ids[1:]]
-        obsolete += [
-            row_id for period in merged[:-MAX_PERIODS] for row_id in period.ids[:1]
-        ]
 
-        for period in merged[-MAX_PERIODS:]:
+        if returned:
+            # an empty period is one whose video is all there again
+            cut = _cut(merged, returned)
+            gone = [p for p in cut if p.end <= p.start]
+            merged = [p for p in cut if p.end > p.start]
+        else:
+            gone = []
+
+        obsolete = [row_id for period in merged for row_id in period.ids[1:]]
+        obsolete += [row_id for period in merged[:-most] for row_id in period.ids[:1]]
+        obsolete += [row_id for period in gone for row_id in period.ids]
+
+        for period in sorted(merged[-most:], key=lambda p: bool(p.ids)):
             if not period.changed:
                 continue
 
@@ -468,3 +553,18 @@ def note_deleted(
         _recorder.note(reason, camera, stream_type, start, end)
     except Exception:
         logger.exception("Unable to note a deleted recording")
+
+
+def note_returned(camera: str, stream_type: str, start: float, end: float) -> None:
+    """Forget that a segment was missing, its file is there again.
+
+    For whoever lists a file again, for example after its disk was away for a
+    while. Never waits, never raises.
+    """
+    if _recorder is None:
+        return
+
+    try:
+        _recorder.note_returned(camera, stream_type, start, end)
+    except Exception:
+        logger.exception("Unable to note a recording that is there again")

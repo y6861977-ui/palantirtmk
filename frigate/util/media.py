@@ -217,11 +217,12 @@ def sync_recordings(
                 result.aborted = True
                 return result
 
-            for recording in recordings_to_delete:
+            missing = [r["recording"] for r in recordings_to_delete]
+
+            # in order, neighbors share a note at once
+            for recording in sorted(missing, key=lambda r: r.start_time):
                 note_if_deleted_early(
-                    DeletionReason.files_missing,
-                    cameras or {},
-                    recording["recording"],
+                    DeletionReason.files_missing, cameras or {}, recording
                 )
 
         if result.aborted:

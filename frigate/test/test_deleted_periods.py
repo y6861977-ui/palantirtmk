@@ -33,6 +33,7 @@ from frigate.record.deleted_periods import (
     is_deleted_early,
     note_deleted,
     note_if_deleted_early,
+    note_returned,
 )
 from frigate.record.pending import PendingEntries
 from frigate.storage import EARLY_CLEANUP_WINDOW, StorageMaintainer
@@ -43,6 +44,7 @@ from frigate.util.media import sync_recordings
 DAY = 86400
 FULL = DeletionReason.disk_full
 ADMIN = DeletionReason.administrator
+MISSING = DeletionReason.files_missing
 
 
 def make_config(record: dict | None = None) -> FrigateConfig:
@@ -299,6 +301,99 @@ class TestRecorder(DeletedPeriodTestCase):
         # the queue database may still be writing
         self.db.stop()
         self.assertEqual([row[0] for row in self.rows()], ["yard"])
+
+
+class TestReturned(DeletedPeriodTestCase):
+    """A missing file that is there again takes its note with it."""
+
+    def lose(self, *starts: float, reason=MISSING, stream="main") -> None:
+        for start in starts:
+            note_deleted(reason, "door", stream, start, start + 10)
+
+    def find(self, *starts: float) -> None:
+        for start in starts:
+            note_returned("door", "main", start, start + 10)
+        self.recorder.flush()
+
+    def spans(self) -> list[tuple]:
+        return [row[3:] for row in self.rows()]
+
+    def test_everything_is_back(self):
+        # recorded by motion, with gaps, found newest first and in parts
+        starts = [0, 10, 20, 1000, 1010, 5000, 90000]
+        self.lose(*starts)
+        self.recorder.flush()
+        self.assertEqual(
+            self.spans(), [(0, 30), (1000, 1020), (5000, 5010), (90000, 90010)]
+        )
+
+        for start in reversed(starts):
+            # the name of the file leaves out the fraction of a second
+            self.find(start - 0.6)
+        self.assertEqual(self.rows(), [])
+
+    def test_a_part_is_back(self):
+        self.lose(*range(0, 100, 10))
+        self.recorder.flush()
+
+        self.find(90)
+        self.assertEqual(self.spans(), [(0, 89)])
+        self.find(40, 50)
+        self.assertEqual(self.spans(), [(0, 39), (61, 89)])
+        self.find(0)
+        self.assertEqual(self.spans(), [(11, 39), (61, 89)])
+        # one that was never missing
+        self.find(300)
+        self.assertEqual(self.spans(), [(11, 39), (61, 89)])
+
+    def test_back_before_the_note_was_written(self):
+        self.lose(0, 10, 20)
+        self.find(0, 10, 20)
+        self.assertEqual(self.rows(), [])
+
+    def test_missing_again(self):
+        self.lose(0, 10)
+        self.find(0, 10)
+        self.lose(0, 10)
+        self.recorder.flush()
+        self.assertEqual(self.spans(), [(0, 20)])
+
+    def test_other_reasons_and_streams_stay(self):
+        self.lose(0, reason=FULL)
+        self.lose(0, reason=ADMIN)
+        self.lose(0, stream="sub")
+        self.lose(0)
+        self.find(0)
+        self.assertEqual(
+            {row[1:3] for row in self.rows()},
+            {
+                ("main", "disk_full"),
+                ("main", "administrator"),
+                ("sub", "files_missing"),
+            },
+        )
+
+    def test_repeated_after_the_database_refused(self):
+        self.lose(*range(0, 60, 10))
+        self.recorder.flush()
+
+        # refused at every step of cutting the period in two
+        with self.assertLogs(deleted_periods.logger, "WARNING"):
+            for method in ("insert", "update"):
+                with patch.object(DeletedPeriod, method, side_effect=sqlite3.Error):
+                    self.find(20, 30)
+                self.assertIn((0, 60), self.spans())
+
+        self.recorder.flush()
+        self.assertEqual(self.spans(), [(0, 19), (41, 60)])
+
+    def test_never_raises(self):
+        with patch.object(self.recorder, "note_returned", side_effect=RuntimeError):
+            with self.assertLogs(deleted_periods.logger, "ERROR"):
+                note_returned("door", "main", 0, 10)
+
+        install_recorder(None)
+        note_returned("door", "main", 0, 10)
 
 
 class TestIsDeletedEarly(unittest.TestCase):
