@@ -43,10 +43,10 @@ free security updates the longest, and the guide follows its installer. Every ot
 is refused.
 
 The kit also carries the licence texts and the source code of the open parts
-(`docs/product/license-kit.md`): the image provides the texts
-(`/opt/frigate/licenses/collect.py`), the checkout provides
-`licenses/collect.py` for the source archives. The build stops loudly when
-either is missing.
+(`docs/product/license-kit.md`). Both come from the lists inside the image, the
+source is downloaded and compared with its checksums. This needs python3 (3.11 or
+newer) and git on the build computer. No kit is built when a licence text or a
+source is missing: the script names what is missing before it saves the image.
 
 At the end the script prints a control code. Give it to the installer person
 separately from the stick. The checksums inside the kit find damaged files; only

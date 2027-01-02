@@ -342,39 +342,53 @@ echo '{"Layers":["layer.tgz"]}' > /tmp/img/manifest.json
 tar -cf /tmp/img/image.tar -C /tmp/img manifest.json layer.tgz
 cat > /tmp/stubbin/docker <<'STUB'
 #!/bin/bash
-# just enough docker for build-kit: one small image, no licence collector
+# just enough docker for build-kit: one small image; /tmp/collector says what
+# the licence collector inside it does
 if [ "$1 $2" = "image inspect" ]; then
   if [ "$3" = -f ]; then echo amd64; fi
   exit 0
 fi
-[ "$1 $2" = "image save" ] && exec cat /tmp/img/image.tar
+if [ "$1 $2" = "image save" ]; then
+  : > /tmp/img/saved
+  exec cat /tmp/img/image.tar
+fi
 if [ "$1" = run ]; then
-  echo "python3: can't open file '/opt/frigate/licenses/collect.py'" >&2
-  exit 2
+  case "$(cat /tmp/collector) ${!#}" in
+    absent*) echo "python3: can't open file '/opt/frigate/licenses/collect.py'" >&2; exit 2 ;;
+    text*) echo "missing: no license text: somepackage-1.0" >&2; exit 3 ;;
+    *check) exit 0 ;;
+    *export) exec tar -c -C /tmp/img licenses ;;
+  esac
 fi
 exit 1
 STUB
 chmod 755 /tmp/stubbin/docker
+printf '#!/bin/bash\nexit 0\n' > /tmp/stubbin/git
+# the collector that the export brings along cannot fetch one source
+mkdir -p /tmp/img/licenses
+echo 'echo "missing: x264-0480cb05fa18.tar.gz from https://example.org: 404" >&2; exit 3' > /tmp/img/licenses/collect.py
+printf '#!/bin/bash\nexec bash "$@"\n' > /tmp/stubbin/python3
+chmod 755 /tmp/stubbin/git /tmp/stubbin/python3
 rm -rf /tmp/kits
-out=$(PATH=/tmp/stubbin:$PATH bash /src/offline/build-kit.sh --image palantirtmk:check-1 --version check1 \
-  --output /tmp/kits --docker-version 29.10.2 --containerd-version 2.4.3 --compose-version 5.8.1 \
-  --systems debian-13 2>&1); rc=$?
-if [ $rc -ne 0 ] && grep -q 'licenses/collect.py is missing' <<<"$out"; then
-  ok "no kit without the licence collector in the checkout"
-else
-  bad "no kit without the licence collector in the checkout: rc=$rc $out"
-fi
-mkdir -p /licenses
-printf '# licence collector stub for the test\n' > /licenses/collect.py
-out=$(PATH=/tmp/stubbin:$PATH bash /src/offline/build-kit.sh --image palantirtmk:check-2 --version check2 \
-  --output /tmp/kits --docker-version 29.10.2 --containerd-version 2.4.3 --compose-version 5.8.1 \
-  --systems debian-13 2>&1); rc=$?
-if [ $rc -ne 0 ] && grep -q 'licence texts did not export' <<<"$out"; then
-  ok "no kit when the image has no collector"
-else
-  bad "no kit when the image has no collector: rc=$rc $out"
-fi
-rm -rf /licenses /tmp/stubbin /tmp/img /tmp/kits
+refused() { # what the collector does, the words expected, the name of the check
+  echo "$1" > /tmp/collector
+  rm -f /tmp/img/saved
+  out=$(PATH=/tmp/stubbin:$PATH bash /src/offline/build-kit.sh --image palantirtmk:check-1 --version check1 \
+    --output /tmp/kits --docker-version 29.10.2 --containerd-version 2.4.3 --compose-version 5.8.1 \
+    --systems debian-13 2>&1); rc=$?
+  if [ $rc -ne 0 ] && grep -q "$2" <<<"$out" && [ ! -e /tmp/kits/ptmk-kit-check1 ]; then
+    ok "$3"
+  else
+    bad "$3: rc=$rc $out"
+  fi
+}
+refused absent 'could not be checked' "no kit when the image has no collector"
+refused text 'lacks the licence texts or the source code' "no kit when a licence text is missing"
+check "and the image is not even saved" test ! -e /tmp/img/saved
+refused source 'could not be fetched' "no kit when a source is missing"
+says_source() { grep -q 'x264-0480cb05fa18' <<<"$out"; }
+check "and the missing source is named" says_source
+rm -rf /tmp/stubbin /tmp/img /tmp/kits /tmp/collector
 
 echo "--- docker objects of other programs survive every command"
 # customers run other things in Docker; the installer may only ever touch

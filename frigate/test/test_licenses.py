@@ -1,9 +1,12 @@
 """Tests for the license texts and the source that ship with the program."""
 
+import hashlib
 import importlib.util
 import io
 import json
 import re
+import shutil
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -54,8 +57,49 @@ class TestLicenseFiles(unittest.TestCase):
                 with self.subTest(component=component["id"]):
                     self.assertTrue(component["share_source"])
                     self.assertTrue(
-                        component.get("archives") or component.get("source_incomplete")
+                        component.get("archives") or component.get("source_list")
                     )
+
+    def test_every_source_is_pinned(self):
+        """A source must be the same tomorrow: a checksum or a full commit id."""
+        names = []
+        for name, _, _, entry in load_collector().source_entries(LICENSES):
+            with self.subTest(source=name):
+                if "git" in entry:
+                    self.assertRegex(entry["commit"], r"^[0-9a-f]{40}$")
+                    self.assertTrue(entry["git"].startswith("https://"))
+                elif "tree" in entry:
+                    self.assertRegex(entry["tree"], r"^[0-9a-f]{40}$")
+                else:
+                    self.assertRegex(entry["sha256"], r"^[0-9a-f]{64}$")
+            names.append(name)
+        self.assertEqual(len(names), len(set(names)), "one file would replace another")
+
+    def test_source_lists_hold_the_named_ffmpeg(self):
+        for component in self.components:
+            if "source_list" not in component:
+                continue
+            with self.subTest(component=component["id"]):
+                entries = json.loads(
+                    (LICENSES / "source-lists" / component["source_list"]).read_text(
+                        "utf-8"
+                    )
+                )
+                commits = {
+                    entry["name"]: entry["commit"]
+                    for entry in entries
+                    if "commit" in entry
+                }
+                self.assertTrue(component["source"].endswith(commits["ffmpeg"]))
+                for name in ("build-scripts", "x264", "x265", "openssl"):
+                    self.assertIn(name, commits)
+
+    def test_go_module_texts_are_for_the_shipped_go2rtc(self):
+        version = next(
+            item["version"] for item in self.components if item["id"] == "go2rtc"
+        )
+        text = (LICENSES / "texts/go2rtc-modules.txt").read_text("utf-8")
+        self.assertIn(f"inside go2rtc {version}\n", text)
 
     def test_the_kit_variant_is_the_main_image(self):
         dockerfile = (REPO / "docker/main/Dockerfile").read_text("utf-8")
@@ -376,40 +420,180 @@ class TestLicenseCollector(unittest.TestCase):
         self.assertIn("licenses/source/nginx-source.tar.gz", names)
         self.assertIn("licenses/debian/common-licenses/GPL-3", names)
 
-    def test_download_names_what_is_not_complete(self):
-        archive = self.app / "part.tar.gz"
-        archive.write_bytes(b"source")
-        (self.root / "nginx-vod-module").mkdir()
+    def write_sources(self, *components):
+        """Write a components.json whose parts all have to hand over source."""
+        (self.root / "nginx-vod-module").mkdir(exist_ok=True)
         (self.root / "nginx-vod-module/palantirtmk.patch").write_text("p", "utf-8")
         (self.root / "components.json").write_text(
             json.dumps(
                 [
                     {
-                        "id": "whole",
-                        "name": "Whole",
+                        "name": item["id"].title(),
                         "share_source": True,
-                        "archives": [archive.as_uri()],
-                    },
-                    {
-                        "id": "partly",
-                        "name": "Partly",
-                        "share_source": True,
-                        "source_incomplete": True,
-                        "note": "x264 is missing",
-                    },
-                    {"id": "free", "name": "Free", "share_source": False},
+                        "texts": [],
+                        **item,
+                    }
+                    for item in components
                 ]
             ),
             "utf-8",
         )
-        output = self.app / "source"
+        return self.app / "source"
+
+    def test_download_names_what_is_not_complete(self):
+        archive = self.app / "part.tar.gz"
+        archive.write_bytes(b"source")
+        entry = {"url": archive.as_uri(), "sha256": self.collector.sha256(archive)}
+        output = self.write_sources(
+            {"id": "whole", "archives": [entry]},
+            {"id": "partly", "source_incomplete": True, "note": "x264 is missing"},
+            {"id": "free", "share_source": False, "archives": [entry]},
+        )
         self.assertEqual(
             self.collector.download_sources(self.root, output),
             ["Partly: x264 is missing"],
         )
         self.assertEqual((output / "whole-part.tar.gz").read_bytes(), b"source")
+        self.assertFalse((output / "free-part.tar.gz").exists())
         self.assertIn("x264", (output / "MISSING.txt").read_text("utf-8"))
         self.assertIn("whole-part.tar.gz", (output / "SOURCES.txt").read_text("utf-8"))
+
+    def test_changed_and_lost_sources_are_missing(self):
+        changed = self.app / "changed.tar.gz"
+        changed.write_bytes(b"something else")
+        output = self.write_sources(
+            {
+                "id": "part",
+                "archives": [
+                    {"url": changed.as_uri(), "sha256": "0" * 64},
+                    {"url": (self.app / "gone.zip").as_uri(), "sha256": "0" * 64},
+                ],
+            }
+        )
+        with patch.object(self.collector.time, "sleep"):
+            missing = self.collector.download_sources(self.root, output)
+        self.assertEqual(len(missing), 2)
+        self.assertIn("checksum", missing[0])
+        self.assertIn("gone.zip", missing[1])
+        self.assertEqual(
+            sorted(path.name for path in output.iterdir()),
+            ["MISSING.txt", "SOURCES.txt", "nginx-vod-module-palantirtmk.patch"],
+        )
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_a_commit_is_packed_whole(self):
+        """Files that a project leaves out of its releases are handed over too."""
+        project = self.app / "project"
+        project.mkdir()
+        (project / "main.c").write_text("int main;", "utf-8")
+        (project / "test.c").write_text("int test;", "utf-8")
+        (project / ".gitattributes").write_text("test.c export-ignore\n", "utf-8")
+
+        def git(*command):
+            return subprocess.run(
+                ["git", "-C", str(project), *command],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+
+        git("init", "--quiet")
+        git("add", ".")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "t")
+        commit = git("rev-parse", "HEAD")
+        entry = {"name": "lib", "git": project.as_uri(), "commit": commit}
+        (self.root / "source-lists").mkdir()
+        (self.root / "source-lists/big.json").write_text(
+            json.dumps(
+                [
+                    {**entry, "submodules": {"sub/mod": {**entry}}},
+                    {**entry, "name": "headers", "paths": ["main.c"]},
+                    {**entry, "name": "wrong", "commit": "1" * 40},
+                ]
+            ),
+            "utf-8",
+        )
+        output = self.write_sources({"id": "big", "source_list": "big.json"})
+        with patch.object(self.collector.time, "sleep"):
+            missing = self.collector.download_sources(self.root, output)
+
+        self.assertEqual(len(missing), 1)
+        self.assertIn("big/wrong-111111111111", missing[0])
+        folder = output / "big"
+        for name, files in (
+            ("lib", {".gitattributes", "main.c", "test.c"}),
+            ("lib-sub-mod", {".gitattributes", "main.c", "test.c"}),
+            ("headers", {"main.c"}),
+        ):
+            with self.subTest(name=name):
+                label = f"{name}-{commit[:12]}"
+                with tarfile.open(folder / f"{label}.tar.gz") as archive:
+                    found = {item.name for item in archive if item.isfile()}
+                self.assertEqual(found, {f"{label}/{file}" for file in files})
+
+        # the id that Git gives to the same files
+        with tarfile.open(folder / f"lib-{commit[:12]}.tar.gz"):
+            tree = self.collector.git_tree_id(folder / f"lib-{commit[:12]}.tar.gz")
+        self.assertEqual(tree, git("rev-parse", "HEAD^{tree}"))
+
+    def test_a_subversion_revision_is_read_over_http(self):
+        pages = {
+            "": b'<li><a href="../">..</a></li><li><a href="src/">src/</a></li>'
+            b'<li><a href="a%20b.txt">a b.txt</a></li>',
+            "src/": b'<li><a href="../">..</a></li><li><a href="x.c">x.c</a></li>',
+            "a%20b.txt": b"text",
+            "src/x.c": b"code",
+        }
+        lines = "".join(
+            f"{hashlib.sha256(content).hexdigest()}  {name}\n"
+            for name, content in (("a b.txt", b"text"), ("src/x.c", b"code"))
+        )
+        entry = {
+            "name": "lame",
+            "svn": "https://svn.example/!svn/bc/7/",
+            "revision": "7",
+            "sha256": hashlib.sha256(lines.encode()).hexdigest(),
+        }
+        target = self.app / "lame-r7.tar.gz"
+        with patch.object(
+            self.collector,
+            "open_url",
+            lambda url, login: io.BytesIO(pages[url.removeprefix(entry["svn"])]),
+        ):
+            self.collector.fetch_revision(entry, target)
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                self.collector.fetch_revision({**entry, "sha256": "0"}, target)
+        with tarfile.open(target) as archive:
+            self.assertEqual(archive.getnames(), ["lame-r7/a b.txt", "lame-r7/src/x.c"])
+
+    def test_check_names_every_gap(self):
+        self.write_sources({"id": "whole"})
+        for kind in ("python", "npm", "debian"):
+            (self.root / kind).mkdir(exist_ok=True)
+            (self.root / kind / "index.json").write_text(
+                json.dumps([{"id": f"{kind}-part", "license": "MIT", "texts": ["t"]}]),
+                "utf-8",
+            )
+        self.assertEqual(self.collector.check(self.root), [])
+
+        (self.root / "npm/index.json").write_text(
+            json.dumps([{"id": "bare", "license": "MIT", "texts": []}]), "utf-8"
+        )
+        (self.root / "debian/index.json").unlink()
+        self.write_sources(
+            {"id": "partly", "source_incomplete": True, "texts": ["lost.txt"]}
+        )
+        self.set_variant("rocm")
+        problems = "\n".join(self.collector.check(self.root))
+        for words in (
+            "'rocm'",
+            "list of the debian packages",
+            "no license text: bare",
+            "no license text: Partly, lost.txt",
+            "source is missing: Partly",
+        ):
+            with self.subTest(words=words):
+                self.assertIn(words, problems)
 
 
 if __name__ == "__main__":
