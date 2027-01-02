@@ -46,6 +46,11 @@ SUPPORTED_PROTOCOLS = ["mse", "webrtc", "mp4", "mjpeg", "hls", "jpeg", "png"]
 # the thread that closes an ended session
 SEND_TIMEOUT_SECONDS = 5
 
+# go2rtc on localhost answers a handshake at once. This limits each wait for it
+# until the connection stands, since a go2rtc that hangs would hold the browser,
+# and every browser after it, for ever
+CONNECT_TIMEOUT_SECONDS = 5
+
 CLOSE_SESSION_ENDED = 4000
 CLOSE_UPSTREAM_GONE = 1011
 
@@ -156,6 +161,22 @@ class _Upstream(WebSocketClient):  # type: ignore[misc]
         super().__init__(url, protocols=protocols)
         self._downstream = downstream
         self._send_lock = threading.Lock()
+
+    def connect(self) -> None:
+        sock = self.sock
+        sock.settimeout(CONNECT_TIMEOUT_SECONDS)
+        try:
+            super().connect()
+        except Exception:
+            # ws4py leaves the socket open after most errors
+            self.close_connection()
+            sock.close()
+            raise
+
+    def handshake_ok(self) -> None:
+        # an open stream may be silent for any time
+        self.sock.settimeout(None)
+        super().handshake_ok()
 
     def forward(self, message: Any) -> None:
         """Send a browser message to go2rtc, keeping frame types."""
