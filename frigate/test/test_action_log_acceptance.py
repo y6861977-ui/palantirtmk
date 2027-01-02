@@ -1,6 +1,7 @@
 """The acceptance script of the action log must not pass a bad log."""
 
 import argparse
+import contextlib
 import copy
 import hashlib
 import importlib.util
@@ -239,6 +240,37 @@ class TestJudge(AcceptanceTestCase):
         self.assert_code(
             1, change=lambda log: log[2].update(time="2027-01-15T13:00:00+00:00")
         )
+
+
+class TestReading(AcceptanceTestCase):
+    def test_a_second_run_soon_after_the_first_is_no_false_alarm(self) -> None:
+        """Reading again within ten minutes belongs to the group before."""
+        s = self.script
+        options = argparse.Namespace(
+            address="http://127.0.0.1:1",
+            internal=None,
+            known=[],
+            user="boss",
+            password="Right-horse-77",
+            reading=True,
+        )
+        table = s.Table()
+        run = s.Acceptance(options, table)
+        run.first_seq = 2
+        log = [entry(1, "auth.login"), entry(2, "log.view")]
+        refused = s.Answer(401, {}, b"", {}, 0, 0, 0.0)
+        with (
+            patch.object(run.site, "call", return_value=refused),
+            patch.object(
+                run,
+                "entries",
+                lambda _who, after: [e for e in log if e["seq"] > after],
+            ),
+        ):
+            # the later rows need a whole server
+            with contextlib.suppress(Exception):
+                run.try_reading()
+        self.assertEqual(table.rows[0].problems, [])
 
 
 class TestChain(AcceptanceTestCase):
