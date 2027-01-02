@@ -63,6 +63,7 @@
         "action_log_changed": "The action log was changed or replaced outside the program, or its file was damaged. Open the action log for details",
         "action_log_entries_lost": "{{count}} action log entries were lost while the log could not be written",
         "action_log_checkpoint_missing": "The checkpoint of the action log is missing. This is normal after the recordings disk was replaced; otherwise someone may have removed it",
+        "recordings_unknown_cameras": "The recordings disk holds video of cameras that this system does not know: {{cameras}}. Recordings that are missing from the list were left as they are. If this is the right disk, add these cameras under the same names or delete their folders",
         "settings_copy_old": "There has been no good copy of the settings, users, and action log on the recordings disk for {{days}} days. Recording goes on. Run on the server: sudo ptmk copies",
         "settings_second_copy_old": "There has been no good second copy of the settings, users, and action log for {{days}} days. Check that the USB stick, disk, or network folder for it is connected, then run on the server: sudo ptmk backup",
         "settings_ignored": "These settings in the configuration file are ignored: {{settings}}. They point at the action log, name an FFmpeg that does not come with the program, or set a variable that can load other code. Cameras keep recording; please correct the file",

@@ -3,6 +3,10 @@ import re
 
 INSTALL_DIR = "/opt/frigate"
 CONFIG_DIR = "/config"
+
+# Product name shown to customers. The owner may still correct the spelling:
+# it lives here alone on the backend, one string to change.
+PRODUCT_NAME = "Palantirmk"
 DEFAULT_DB_PATH = f"{CONFIG_DIR}/frigate.db"
 MODEL_CACHE_DIR = f"{CONFIG_DIR}/model_cache"
 BASE_DIR = "/media/frigate"
@@ -102,9 +106,6 @@ MAX_WAL_SIZE = 10  # MB
 
 DEFAULT_FFMPEG_VERSION = os.environ.get("DEFAULT_FFMPEG_VERSION", "")
 INCLUDED_FFMPEG_VERSIONS = os.environ.get("INCLUDED_FFMPEG_VERSIONS", "").split(":")
-ANALYTICS_URL = os.environ.get(
-    "FRIGATE_ANALYTICS_URL", "https://analytics.frigate.video/report"
-)
 LIBAVFORMAT_VERSION_MAJOR = int(os.environ.get("LIBAVFORMAT_VERSION_MAJOR", "59"))
 FFMPEG_HWACCEL_NVIDIA = "preset-nvidia"
 FFMPEG_HWACCEL_VAAPI = "preset-vaapi"

@@ -225,6 +225,10 @@
       "label": "Anonim maglumaty paýlaşmak",
       "description": "Frigate-i ösdürýänlere nämäni goldamalydygyny çözmäge kömek etmek üçin günde bir gezek ulanylyş barada anonim hasabat ibermek. Bu açylýança hiç zat iberilmeýär."
     },
+    "analytics_url": {
+      "label": "Analitika adresi",
+      "description": "Gündelik ulanylyş hasabaty iberilýän ýer. Öňünden boş: şonda ibermek açyk bolsa-da hasabat iberilmeýär. FRIGATE_ANALYTICS_URL gurşaw üýtgeýjisi iberýän bahany berýär. Ibernip başlamak üçin öz ýygnap alýjy serweriňiziň adresini görkeziň."
+    },
     "network_interfaces": {
       "label": "Tor interfeýsleri",
       "description": "Maglumat tizligi ölçenýän tor interfeýsleriniň atlarynyň başy."
