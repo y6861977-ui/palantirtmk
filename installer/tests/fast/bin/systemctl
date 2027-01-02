@@ -1,5 +1,6 @@
 #!/bin/bash
 case "$*" in
+  "is-enabled "*) [ ! -e "/fake/disabled-$2" ] && echo enabled || echo disabled ;;
   "start ptmk.service") "$PTMK_ROOT/scripts/guard-and-start.sh" ;;
   "stop ptmk.service") [ ! -e /fake/docker/state ] || echo exited > /fake/docker/state ;;
   "enable --now docker.service") [ -x /usr/bin/docker ] ;;

@@ -1,0 +1,6 @@
+#!/bin/bash
+# Fake journal: /fake/login is the second of the first sign-in since the start.
+case "$*" in
+  *systemd-logind*) echo "10.000001 server systemd-logind[500]: New session 'c1' of user 'Debian-gdm' with class 'greeter' and type 'x11'."
+    [ ! -e /fake/login ] || echo "$(cat /fake/login).000001 server systemd-logind[500]: New session '1' of user 'master' with class 'user' and type 'tty'." ;;
+esac

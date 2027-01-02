@@ -4,6 +4,7 @@
 # From the USB kit:   sudo bash install.sh        install, or update
 # On the server:      sudo ptmk status            is everything working?
 #                     sudo ptmk address           the server got a new address
+#                     sudo ptmk check             measure it for the acceptance certificate
 #                     sudo ptmk backup            copy the settings to the archive disk now
 #                     sudo ptmk rollback          back to the version before the update
 #                     sudo ptmk support-info      report without passwords
@@ -939,6 +940,8 @@ install_files() {
   write_file "$PTMK_ROOT/scripts/install.sh" 700 < "$KIT_DIR/scripts/install.sh"
   write_file "$PTMK_ROOT/scripts/guard-and-start.sh" 700 < "$KIT_DIR/scripts/guard-and-start.sh"
   write_file "$PTMK_ROOT/scripts/settings.py" 600 < "$KIT_DIR/scripts/settings.py"
+  write_file "$PTMK_ROOT/scripts/check.sh" 700 < "$KIT_DIR/scripts/check.sh"
+  write_file "$PTMK_ROOT/scripts/site_check.py" 600 < "$KIT_DIR/scripts/site_check.py"
   write_file /usr/local/bin/ptmk 755 < "$KIT_DIR/scripts/ptmk"
   local unit
   unit=$(systemd-escape --path --suffix=mount "$PTMK_ARCHIVE")
@@ -1434,7 +1437,7 @@ main() {
     nightly) cmd_nightly ;;
     uninstall) cmd_uninstall ;;
     support-info) cmd_support_info ;;
-    *) sed -n '2,11p' "${BASH_SOURCE[0]}"; exit 1 ;;
+    *) sed -n '2,12p' "${BASH_SOURCE[0]}"; exit 1 ;;
   esac
 }
 
