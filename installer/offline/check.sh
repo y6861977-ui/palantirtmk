@@ -95,8 +95,8 @@ facts() {
     echo "PUBLISHED=$(awk '$3 !~ /^(127\.|\[::1\])/ { print $1 }' <<<"$state" | sort -u | tr '\n' ' ')"
   fi
   if state=$(ss -H -ln 2>/dev/null); then
-    # an address of IPv6 is "tcp" or "tcp6", as the version of ss likes
-    echo "LISTEN=$(awk '$1 ~ /^tcp6?$/ { print $5 }' <<<"$state" | grep -vE '^(127\.|\[::1\])' | sed 's/.*://' | sort -un | tr '\n' ' ')"
+    # ss of iproute2 says "tcp" for IPv6 too; "tcp6" is taken as well, to miss nothing
+    echo "LISTEN=$(awk '$1 ~ /^tcp6?$/ { print $5 }' <<<"$state" | grep -vE '^(127\.|\[::1\]|\[::ffff:127\.)' | sed 's/.*://' | sort -un | tr '\n' ' ')"
   fi
   echo "LEAKS=$(leaks)"
 
