@@ -315,7 +315,7 @@ class TestCloseDuringConnect(unittest.TestCase):
             while not close_seen:
                 try:
                     chunk = sock.recv(4096)
-                except socket.timeout:
+                except TimeoutError:
                     self.fail(
                         "the relay kept the connection open after the upstream failed"
                     )
@@ -350,9 +350,7 @@ class TestCloseDuringConnect(unittest.TestCase):
                     if opcode == 8:
                         # echo the close so the server side cleans up promptly
                         mask = os.urandom(4)
-                        echoed = bytes(
-                            b ^ mask[i % 4] for i, b in enumerate(payload)
-                        )
+                        echoed = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
                         sock.sendall(bytes([0x88, 0x80 | len(echoed)]) + mask + echoed)
                         close_seen = True
                         break
