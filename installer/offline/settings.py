@@ -8,18 +8,37 @@ this file to the Python of the system image. Only the standard library is used.
                        LOG=none|damaged|<last number>:<its hash>:<schema>
   knows DIR HEAD...    prints every HEAD (<number>:<hash>...) that is an entry of
                        the action log in DIR, that is: this log continues it
+
+The second copy leaves the building, so it can be closed with a passphrase:
+
+  key PHRASE           prints a new key made from the passphrase in this file
+  encrypt KEY IN OUT   closes IN with the key in the file KEY
+  decrypt KEY IN       prints the contents to stdout
+  open PHRASE IN OUT   opens IN with the passphrase, on a computer without the key
+
+A closed file is MAGIC, the salt of the passphrase, the output of "openssl enc"
+and an HMAC-SHA256 over all of it. A wrong passphrase ends with exit code 3.
 """
 
+import hashlib
+import hmac
 import os
 import shutil
 import sqlite3
+import subprocess
 import sys
 
 DATABASE = "frigate.db"
 LOG = os.path.join("action_log", "action_log.db")
 # 64 MB of random data that the program sets aside for a full disk and makes again
 RESERVE = os.path.join("action_log", "reserve.bin")
+# written by install.sh for the program, about the copies of this computer only
+COPIES = ".settings-copies.json"
 SIDECARS = ("-wal", "-shm", "-journal")
+
+MAGIC = b"PTMKENC1"
+SALT, MAC, BLOCK = 16, 32, 1 << 20
+WRONG_PHRASE = 3
 
 
 def is_sqlite(path):
@@ -87,7 +106,7 @@ def snapshot(source, target):
         for name in files:
             path = os.path.join(folder, name)
             base = next((name.removesuffix(s) for s in SIDECARS if name.endswith(s)), None)
-            if name in done or base in done or os.path.relpath(path, source) == RESERVE:
+            if name in done or base in done or os.path.relpath(path, source) in (RESERVE, COPIES):
                 continue
             if os.path.islink(path) or os.path.isfile(path):
                 copy_plain(path, os.path.join(there, name))
@@ -136,6 +155,93 @@ def knows(folder, heads):
     conn.close()
 
 
+def derive(phrase, salt):
+    # 128 MB and about half a second for every guess
+    return hashlib.scrypt(phrase, salt=salt, n=2**17, r=8, p=1, maxmem=2**28, dklen=32)
+
+
+def read_phrase(path):
+    with open(path, "rb") as file:
+        return file.read().rstrip(b"\r\n")
+
+
+def read_key(path):
+    with open(path) as file:
+        salt, key = file.read().split()
+    return bytes.fromhex(salt), bytes.fromhex(key)
+
+
+def openssl(key, options, source, target):
+    """Run "openssl enc"; the secret goes through a pipe, never into the arguments.
+
+    The secret is already as strong as the cipher, so one round is enough here.
+    """
+    secret = hmac.new(key, b"cipher", hashlib.sha256).hexdigest().encode()
+    read, write = os.pipe()
+    os.write(write, secret + b"\n")
+    os.close(write)
+    process = subprocess.Popen(
+        ["openssl", "enc", "-aes-256-ctr", "-pbkdf2", "-iter", "1", "-pass", f"fd:{read}", *options],
+        stdin=source,
+        stdout=target,
+        pass_fds=(read,),
+    )
+    os.close(read)
+    return process
+
+
+def new_mac(key):
+    return hmac.new(hmac.new(key, b"check", hashlib.sha256).digest(), digestmod=hashlib.sha256)
+
+
+def encrypt(salt, key, source, target):
+    mac = new_mac(key)
+    with open(source, "rb") as plain, open(target, "wb") as closed:
+        closed.write(MAGIC + salt)
+        mac.update(MAGIC + salt)
+        process = openssl(key, ["-salt"], plain, subprocess.PIPE)
+        while block := process.stdout.read(BLOCK):
+            mac.update(block)
+            closed.write(block)
+        if process.wait():
+            sys.exit("openssl failed")
+        closed.write(mac.digest())
+        closed.flush()
+        os.fsync(closed.fileno())
+
+
+def decrypt(find_key, source, target):
+    """Check the whole file first: nothing of a changed file is ever unpacked."""
+    size = os.path.getsize(source)
+    with open(source, "rb") as closed:
+        head = closed.read(len(MAGIC) + SALT)
+        if not head.startswith(MAGIC) or size < len(MAGIC) + SALT + MAC:
+            sys.exit("not a closed copy")
+        key = find_key(head[len(MAGIC) :])
+        mac = new_mac(key)
+        mac.update(head)
+        left = size - len(head) - MAC
+        while left:
+            block = closed.read(min(BLOCK, left))
+            if not block:
+                sys.exit("the file became shorter")
+            mac.update(block)
+            left -= len(block)
+        if not hmac.compare_digest(mac.digest(), closed.read(MAC)):
+            sys.exit(WRONG_PHRASE)
+
+        closed.seek(len(head))
+        process = openssl(key, ["-d"], subprocess.PIPE, target)
+        left = size - len(head) - MAC
+        while left:
+            block = closed.read(min(BLOCK, left))
+            process.stdin.write(block)
+            left -= len(block)
+        process.stdin.close()
+        if process.wait():
+            sys.exit("openssl failed")
+
+
 os.umask(0o077)
 command, args = sys.argv[1], sys.argv[2:]
 if command == "snapshot":
@@ -145,5 +251,15 @@ elif command == "check":
     sys.exit(0 if state(args[0]) else 1)
 elif command == "knows":
     knows(args[0], args[1:])
+elif command == "key":
+    new_salt = os.urandom(SALT)
+    print(new_salt.hex(), derive(read_phrase(args[0]), new_salt).hex())
+elif command == "encrypt":
+    encrypt(*read_key(args[0]), args[1], args[2])
+elif command == "decrypt":
+    decrypt(lambda _: read_key(args[0])[1], args[1], sys.stdout.buffer)
+elif command == "open":
+    with open(args[2], "wb") as opened:
+        decrypt(lambda salt: derive(read_phrase(args[0]), salt), args[1], opened)
 else:
     sys.exit(f"unknown command {command}")

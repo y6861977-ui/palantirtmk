@@ -62,6 +62,8 @@
         "action_log_changed": "Hereketler žurnaly programmanyň daşynda üýtgedildi ýa-da çalşyryldy, ýa-da onuň faýly zaýalandy. Jikme-jiklikler hereketler žurnalynda",
         "action_log_entries_lost": "Hereketler žurnaly ýazylmaýarka ýitirilen ýazgylar: {{count}}",
         "action_log_checkpoint_missing": "Hereketler žurnalynyň barlag belgisi ýok. Ýazgylar diski çalşylandan soň bu kadaly ýagdaý; başga ýagdaýda ony biri pozan bolup biler",
+        "settings_copy_old": "Ýazgy diskinde sazlamalaryň, ulanyjylaryň we hereketler žurnalynyň gowy nusgasy {{days}} gün bäri ýok. Wideo ýazgysy dowam edýär. Serwerde ýerine ýetiriň: sudo ptmk copies",
+        "settings_second_copy_old": "Sazlamalaryň, ulanyjylaryň we hereketler žurnalynyň gowy ikinji nusgasy {{days}} gün bäri ýok. Onuň üçin USB ýygnaýjynyň ýa-da tor bukjasynyň birikdirilendigini barlaň we serwerde ýerine ýetiriň: sudo ptmk backup",
         "settings_ignored": "Sazlama faýlyndaky şu sazlamalar işlemeýär: {{settings}}. Olar hereketler žurnalyna barýar, programma bilen gelmedik FFmpeg-i görkezýär ýa-da başga kody ýükläp bilýän üýtgeýjini goýýar. Kameralar ýazýar; faýly düzediň",
         "update_available": "Frigate {{version}} çykdy",
         "analytics_prompt": "Işläp düzüjilere Frigate-i gowulandyrmaga kömek etmek üçin anonim ulanyş maglumatyny paýlaşyp bilersiňiz",

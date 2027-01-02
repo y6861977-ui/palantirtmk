@@ -22,13 +22,13 @@ find_loop() {
 node() { [ -e "/dev/$1" ] || mknod "/dev/$1" b "$(cut -d: -f1 "/sys/class/block/$1/dev")" "$(cut -d: -f2 "/sys/class/block/$1/dev")"; }
 
 case "$1" in
-  add) # add <name>: the file was made by run-lab.sh
+  add) # add <name> [-r]: the file was made by run-lab.sh; -r: write-protected
     [ -e /dev/loop-control ] || mknod /dev/loop-control c 10 237
     [ -f "/disks/$TOKEN-$2.img" ]
     for i in $(seq 40 99); do
       [ -e "/dev/loop$i" ] || mknod "/dev/loop$i" b 7 "$i"
       [ ! -s "/sys/block/loop$i/loop/backing_file" ] || continue
-      if losetup "/dev/loop$i" "/disks/$TOKEN-$2.img" 2>/dev/null; then break; fi
+      if losetup ${3:+"$3"} "/dev/loop$i" "/disks/$TOKEN-$2.img" 2>/dev/null; then break; fi
     done
     l=$(find_loop "$2") && is_ours "$l" "$2" || { echo "wrong loop device" >&2; exit 1; }
     echo "$2" >> /etc/ptmk-lab/names
@@ -39,6 +39,12 @@ case "$1" in
     ;;
   dev) # dev <name>
     l=$(find_loop "$2") && is_ours "$l" "$2" && echo "/dev/$l" ;;
+  remove) # remove <name>: pull it out
+    l=$(find_loop "$2") || exit 0
+    is_ours "$l" "$2" && losetup -d "/dev/$l"
+    sed -i "\\#^/dev/$l\$#d" /etc/ptmk-lab/devices
+    sed -i "/^$2\$/d" /etc/ptmk-lab/names
+    ;;
   nodes) # after a restart: /dev is empty
     while read -r n; do l=$(find_loop "$n") && node "$l"; done < /etc/ptmk-lab/names
     ;;
