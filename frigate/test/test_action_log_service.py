@@ -997,6 +997,76 @@ class TestCameraNames(ServiceTestCase):
             ],
         )
 
+    def stored(self, names: dict[str, str], new: NewActionLogEntry) -> tuple:
+        """The details the log keeps for an entry, and as the stored text."""
+        log = self.make(camera_name=names.get)
+        log.append(new)
+        log.close()
+        ((text,),) = sqlite3.connect(self.db_path).execute(
+            "SELECT details FROM action_log WHERE actor = 'aman'"
+        )
+        return json.loads(text), text
+
+    def test_an_address_as_name_costs_only_the_name(self) -> None:
+        names = {
+            "cam_1": "rtsp://admin:pw12345@10.0.0.9/1",
+            "cam_2": "Ворота",
+            # the sign the check looks for stands behind the cut
+            "cam_3": f"rtsp://admin:pw12345{'x' * 100}@10.0.0.9/1",
+            "cam_4": "admin:pw12345@10.0.0.9",
+            "cam_5": "RTSPS://10.0.0.9/1",
+            "cam_6": "Двор 10.0.0.9",
+        }
+        details, text = self.stored(
+            names, strict(details={"cameras": list(names), "deleted": 7})
+        )
+        self.assertEqual(details["cameras"], list(names))
+        self.assertEqual(details["deleted"], 7)
+        self.assertEqual(
+            details["camera_names"],
+            {camera: "[removed]" for camera in names} | {"cam_2": "Ворота"},
+        )
+        for secret in ("pw12345", "10.0.0.9", "://"):
+            self.assertNotIn(secret, text)
+
+    def test_an_address_as_name_keeps_the_changed_fields(self) -> None:
+        details, _ = self.stored(
+            {"cam_1": "rtsp://admin:pw12345@10.0.0.9/1"},
+            strict(camera="cam_1", details={"fields": ["detect.fps"]}),
+        )
+        self.assertEqual(
+            details, {"camera_name": "[removed]", "fields": ["detect.fps"]}
+        )
+
+    def test_a_name_that_looks_like_a_secret_only_in_its_place_is_left_out(
+        self,
+    ) -> None:
+        # both are harmless, the stored text with one after the other is not
+        known = {"address": "http://shop", "deleted": 7}
+        details, _ = self.stored(
+            {"cam_1": "gate@home"}, strict(camera="cam_1", details=known)
+        )
+        self.assertEqual(details, known)
+
+    def test_long_names_do_not_push_out_anything_else(self) -> None:
+        cameras = [f"cam_{number}" for number in range(8)]
+        details, text = self.stored(
+            {camera: "Ж" * 100 for camera in cameras},
+            strict(details={"cameras": cameras, "deleted": 7}),
+        )
+        self.assertEqual(details["cameras"], cameras)
+        self.assertEqual(details["deleted"], 7)
+        # as many names as fit, the first ones
+        self.assertEqual(list(details["camera_names"]), cameras[:6])
+        self.assertLessEqual(len(text), 4096)
+
+    def test_details_that_are_full_already_get_no_name(self) -> None:
+        full = {"fields": ["x" * 4000], "note": "y" * 60}
+        details, _ = self.stored(
+            {"cam_1": "Ворота"}, strict(camera="cam_1", details=full)
+        )
+        self.assertEqual(details, full)
+
 
 if __name__ == "__main__":
     unittest.main()

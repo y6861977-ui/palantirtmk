@@ -65,7 +65,12 @@ from frigate.action_log.grouping import (
     ViewGrouping,
 )
 from frigate.action_log.own_reads import is_own_read
-from frigate.action_log.storage import INT64_MAX, INT64_MIN
+from frigate.action_log.storage import (
+    INT64_MAX,
+    INT64_MIN,
+    add_to_details,
+    clean_camera_name,
+)
 from frigate.action_log.views import ViewRecorder, group_key
 from frigate.models import Event, Export, ReviewSegment
 
@@ -333,7 +338,9 @@ def record_config_change(
                 action,
                 camera,
                 # a removed camera is known only to the settings before
-                {"camera_name": name[:TEXT_IN_DETAILS_LIMIT], **field_details(paths_)}
+                add_to_details(
+                    field_details(paths_), {"camera_name": clean_camera_name(name)}
+                )
                 if action == "camera.delete"
                 and (name := camera_name_in(before, camera))
                 else field_details(paths_),

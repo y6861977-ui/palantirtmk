@@ -47,6 +47,8 @@ from frigate.action_log.storage import (
     NewActionLogEntry,
     _cause_of,
     _uri,
+    add_to_details,
+    clean_camera_name,
 )
 from frigate.util.ownership import get_runtime_ids
 
@@ -88,8 +90,6 @@ LOCK_WAIT_SECONDS = 3
 RETRY_WAIT_SECONDS = 0.5
 
 KEEPER_SECONDS = 5
-# camera names are cut to this length (design section 1.5)
-NAME_LIMIT = 100
 CHECKPOINT_SECONDS = 60
 # a short hiccup is not worth a warning
 NOTICE_AFTER_SECONDS = 10
@@ -494,23 +494,26 @@ class ActionLogService(ActionLog):
         """Add what the cameras are called at this moment, beside their ids.
 
         A camera can be renamed or removed later, and the id alone often says
-        nothing to a person.
+        nothing to a person. The name never costs anything else of the entry.
         """
         details = entry.details or {}
         added: dict[str, Any] = {}
         name = self._camera_name(entry.camera) if entry.camera else None
         if name and "camera_name" not in details:
-            added["camera_name"] = name[:NAME_LIMIT]
+            added["camera_name"] = clean_camera_name(name)
         cameras = details.get("cameras")
         if isinstance(cameras, list) and "camera_names" not in details:
             names = {
-                camera: name[:NAME_LIMIT]
+                camera: clean_camera_name(name)
                 for camera in cameras
                 if isinstance(camera, str) and (name := self._camera_name(camera))
             }
             if names:
                 added["camera_names"] = names
-        return replace(entry, details={**details, **added}) if added else entry
+        if not added:
+            return entry
+        named = add_to_details(details, added)
+        return entry if named is details else replace(entry, details=named)
 
     def _remember(
         self, entry: NewActionLogEntry, on_done: Callable[[], object] | None = None

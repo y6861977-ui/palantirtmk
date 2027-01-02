@@ -70,8 +70,16 @@ test.describe("Auth — viewer restrictions @high", () => {
       await expect(
         frigateApp.page.locator("[data-camera='front_door']"),
       ).toBeVisible({ timeout: 10_000 });
-      await frigateApp.page.waitForTimeout(1_000);
-      expect(requests.length > 0).toBe(asked);
+      if (asked) {
+        await expect.poll(() => requests.length).toBeGreaterThan(0);
+        return;
+      }
+      // by the time a second page stands, the first has asked what it asks
+      await frigateApp.page.goto("/review");
+      await expect(frigateApp.page.getByLabel("Alerts")).toBeVisible({
+        timeout: 10_000,
+      });
+      expect(requests).toEqual([]);
     });
   }
 

@@ -34,7 +34,7 @@ from frigate.action_log.grouping import (
 )
 from frigate.action_log.storage import INT64_MAX
 from frigate.action_log.views import ViewRecorder
-from frigate.models import Event, Recordings, ReviewSegment, User
+from frigate.models import Event, Previews, Recordings, ReviewSegment, User
 from frigate.test.http_api.base_http_test import AuthTestClient, BaseTestHttp
 
 from .test_action_log_api import read_entries
@@ -361,7 +361,7 @@ class TestRecorder(unittest.TestCase):
 
 class TestViewingApi(BaseTestHttp):
     def setUp(self) -> None:
-        super().setUp(models=[Event, Recordings, ReviewSegment, User])
+        super().setUp(models=[Event, Previews, Recordings, ReviewSegment, User])
         self.minimal_config["auth"] = {
             "enabled": True,
             "roles": {"back_only": ["back_door"]},

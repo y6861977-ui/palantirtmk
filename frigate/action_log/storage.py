@@ -225,6 +225,12 @@ _SECRET_PATTERNS = (
     _CREDENTIAL_ARGUMENT,
 )
 
+# a camera name is free text, and people paste addresses into it. An id stands
+# beside it, so a name is removed sooner than any other text
+_ADDRESS_IN_NAME = re.compile(
+    r"://|:[^\s]*@|(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])"
+)
+
 
 class ActionLogCause(StrEnum):
     """Why the log could not be opened, read, or written."""
@@ -406,6 +412,51 @@ def _clean_display(attr: str, value: str) -> str:
     if len(value) > NAME_MAX_CHARS:
         return value[: NAME_MAX_CHARS - 1] + CUT_MARKER
     return value
+
+
+def clean_camera_name(name: str) -> str:
+    """Prepare a camera name for details: no address, no secret, then a cut.
+
+    The check comes first: a cut could remove the sign a pattern looks for and
+    leave the password.
+    """
+    if _ADDRESS_IN_NAME.search(name):
+        return REDACTED
+    return _clean_display("camera_name", name)
+
+
+def add_to_details(details: dict[str, Any], added: dict[str, Any]) -> dict[str, Any]:
+    """Add to details only what does not cost anything they already say.
+
+    Too long or secret-looking details lose everything, so an addition that
+    would cause this is left out. From an added dict the last items go first.
+    """
+    result = details
+    for key, value in added.items():
+        candidate = {**result, key: value}
+        while not _is_stored_whole(candidate):
+            if not isinstance(value, dict) or len(value) < 2:
+                break
+            value = dict(list(value.items())[:-1])
+            candidate = {**result, key: value}
+        else:
+            result = candidate
+    return result
+
+
+def _is_stored_whole(details: dict[str, Any]) -> bool:
+    """Whether details are stored as they are, neither hidden nor shortened."""
+    try:
+        plain = _plain_details(details)
+        serialized = _canonical_json(plain)
+    except (TypeError, ValueError, RecursionError):
+        # the log refuses these itself
+        return False
+    return (
+        len(serialized.encode("utf-8")) <= DETAILS_MAX_BYTES
+        and not _details_hold_secret(plain)
+        and not _looks_like_secret(serialized)
+    )
 
 
 def _clean_identifier(attr: str, value: str) -> str:
