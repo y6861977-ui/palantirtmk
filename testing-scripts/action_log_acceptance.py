@@ -32,7 +32,10 @@ right; to notice that, pass the number and the hash from an earlier report or
 CSV file with --known NUMBER:HASH.
 
 Nobody else may work under the name of the administrator meanwhile: entries of
-that name that the script did not cause count as failed.
+that name that the script did not cause count as failed. Entries of other people
+are listed, and the code is 2, because only they can say whether they did that.
+The same goes for entries the log lost before the run, and for an address in the
+entries that this computer does not know as its own (--my-address).
 
 What it changes: it makes its own users, a role, two switched off cameras, short
 exports, a case, and an event, and removes them at the end. The entries stay in
@@ -68,7 +71,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
-from urllib.parse import quote, urlencode, urljoin, urlsplit
+from urllib.parse import quote, unquote, urlencode, urljoin, urlsplit
 
 PASSED, FAILED, NOT_TRIED = "прошло", "НЕ ПРОШЛО", "не проверено"
 
@@ -283,6 +286,9 @@ class Expected:
         }
         if self.person.kind != "mqtt" and ip is not None and not self.any_ip:
             wanted["ip"] = ip
+        elif self.person.kind == "internal_port" and not entry["ip"]:
+            # unknown to us, but the program must know it
+            wanted["ip"] = "?"
         if not self.any_object:
             wanted["object_id"] = self.object_id
         if not self.any_range:
@@ -313,7 +319,7 @@ class Comparison:
 
     Attributes:
         invented: Entries of our people or our address for nothing we did.
-        others: Entries of other people.
+        others: Entries of other people, or that came over MQTT.
         system: Entries of the program itself.
     """
 
@@ -370,8 +376,10 @@ def compare(
     invented, others, system = [], [], []
     for entry in free.values():
         nameless = entry["actor_kind"] in ("unknown", "internal_port")
-        if entry["actor_kind"] == "system" and entry["action"] in SYSTEM_ACTIONS:
-            system.append(entry)
+        if entry["actor_kind"] == "system":
+            # the program itself does nothing else
+            known = entry["action"] in SYSTEM_ACTIONS
+            (system if known else invented).append(entry)
         elif entry["actor"] in names or (nameless and entry["ip"] == ip):
             invented.append(entry)
         else:
@@ -435,6 +443,10 @@ def _check_group(
             return
 
 
+# the program keeps this text, with the space, instead of details with a secret
+HIDDEN_DETAILS, HIDDEN_TEXT = {"_redacted": True}, '{"_redacted": true}'
+
+
 def canonical(value: Any) -> str:
     """The form of JSON the hash is computed from (part 4 of the document)."""
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
@@ -462,7 +474,9 @@ def link(entry: dict[str, Any]) -> Link:
     details = entry["details"]
     if details is not None:
         # stored as text, and that text is what the hash covers
-        values["details"] = canonical(details)
+        values["details"] = (
+            HIDDEN_TEXT if details == HIDDEN_DETAILS else canonical(details)
+        )
     loss = entry["action"] == "log.integrity_failed"
     return Link(
         seq=entry["seq"],
@@ -470,6 +484,70 @@ def link(entry: dict[str, Any]) -> Link:
         lost_to=(details or {}).get("lost_to") if loss else None,
         exact=REPLACED not in json.dumps(entry, ensure_ascii=False),
     )
+
+
+def texts(value: Any) -> Iterator[str]:
+    """Every text in an entry, as it is and not as JSON writes it."""
+    match value:
+        case str():
+            yield value
+        case dict():
+            for name, item in value.items():
+                yield str(name)
+                yield from texts(item)
+        case list():
+            for item in value:
+                yield from texts(item)
+
+
+_ADDRESS = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*)://")
+# a login in front of an address, also without a scheme
+_LOGIN = re.compile(r"[^\s:/@]+:[^\s@]+@[^\s@]")
+
+# an address in numbers, which the program removes from names of cameras
+_NUMBERS = re.compile(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])")
+
+
+def leak(entry: dict[str, Any], values: Iterable[str]) -> str | None:
+    """Name what must not stand in an entry: "secret", "address", or "web".
+
+    "web" is a plain web address, which a person can have typed into a name.
+    """
+    found = None
+    for text in texts(entry):
+        if any(value in text for value in values):
+            return "secret"
+        if _LOGIN.search(text):
+            found = "address"
+        for scheme in _ADDRESS.findall(text):
+            if scheme.lower() not in ("http", "https"):
+                found = "address"
+            else:
+                found = found or "web"
+    return found
+
+
+def passwords_in(settings: str) -> set[str]:
+    """The passwords and keys in the text of the settings file."""
+    found = set()
+    for line in settings.splitlines():
+        for pattern in (r"://[^\s:/@]*:(\S+)@", r"://[^\s:/@]*:([^\s@]+)@"):
+            for value in re.findall(pattern, line):
+                found |= {value, unquote(value)}
+        named = re.match(
+            r"(?i)[\s-]*[\"']?[\w-]*(?:password|passwd|pwd|secret|token|api_key)"
+            r"[\"']?\s*:\s+(\"[^\"]*\"|'[^']*'|[^\s#]\S*)",
+            line,
+        )
+        if named:
+            found.add(named[1].strip("\"'"))
+    # a name in braces stands for a value the file does not hold
+    return {value for value in found if value and "{" not in value}
+
+
+def can_be_searched(value: str) -> bool:
+    """Whether a password cannot be an ordinary word of the log, like "admin"."""
+    return len(value) >= 6 and not re.fullmatch(r"[a-z]+|[A-Z]?[a-z]+", value)
 
 
 class Chain:
@@ -642,6 +720,8 @@ class Site:
         self.port = parts.port or (443 if self.tls else 80)
         self.base = parts.path.rstrip("/")
         self.cookies: dict[str | None, str] = {}
+        # the address this computer has on the way to the server
+        self.own_ip: str | None = None
         # server clock minus ours
         self.offset_ms = 0
         # the certificate of a new installation is its own
@@ -699,6 +779,8 @@ class Site:
         begin_ms, began = self.now_ms(), time.monotonic()
         try:
             connection.request(method, self.base + path, data, lines)
+            if connection.sock is not None:
+                self.own_ip = connection.sock.getsockname()[0]
             response = connection.getresponse()
             if first_bytes is None:
                 content = response.read()
@@ -970,6 +1052,8 @@ class Acceptance:
         # rows that several steps write into; judged under these names
         self.signing = Row("Вход администратора")
         self.reading = Row("Чтение журнала само записывается")
+        # the settings file as the administrator sees it, None when not asked for
+        self.raw_settings: str | None = None
         # what must never appear in the log, nor in the report
         self.secrets = table.secrets
         self.secrets.append(options.password)
@@ -1082,7 +1166,11 @@ class Acceptance:
         if status == 200 and answer.ok:
             return
         text = f"{what}: сервер ответил {answer.status}, ожидали {status}"
-        if status in (401, 403, 503) or answer.status in (401, 403):
+        if (
+            status in (401, 403, 503)
+            or answer.status in (401, 403)
+            or answer.status >= 500
+        ):
             row.problems.append(text)
         else:
             row.skipped.append(text)
@@ -2093,6 +2181,9 @@ class Acceptance:
             for _ in range(2):
                 answer = self.site.call(self.admin, "GET", "/api/config/raw")
             self.want(row, "Сырые настройки", answer, 200)
+            text = answer.json()
+            if answer.ok and isinstance(text, str):
+                self.raw_settings = text
             answer.begin_ms -= 5000
             self.expect(
                 row,
@@ -2948,20 +3039,46 @@ class Acceptance:
     def judge(self) -> None:
         """Compare everything that was done with everything that was written."""
         whole = Row("Цепочка записей пересчитана этим скриптом", core=True)
+        losses = Row("Программа не теряла записей", core=True)
+        address = Row("Адрес человека в записях верен", core=True)
         extra = Row("Лишних записей нет")
-        order = Row("Номера подряд, без пропусков")
+        order = Row("Номера подряд, без пропусков; время показано верно")
         names_row = Row("Рядом с номером камеры есть её название")
-        secret = Row("Паролей, адресов камер и ключей в журнале нет")
-        self.table.rows += [whole, extra, order, names_row, secret]
+        secret = Row(
+            "Паролей, адресов камер и ключей в журнале нет"
+            if self.raw_settings is not None
+            else "Паролей этого запуска и адресов камер в журнале нет"
+        )
+        self.table.rows += [whole, losses, address, extra, order, names_row, secret]
         # reading begins a group, and finishes and views follow the answer
         next(self.pages())
         time.sleep(3)
         expected = list(self.expected)
-        self.status()
-        entries, history = self._read_all(whole)
+        status = self.status()
+        known_names = {
+            name
+            for kind in ("actors", "cameras")
+            for name in status.get("filters", {}).get(kind) or []
+        }
+        passwords = passwords_in(self.raw_settings or "")
+        searched = {
+            value
+            for value in passwords
+            if can_be_searched(value) and value not in known_names
+        }
+        self.secrets += searched
+        entries, history = self._read_all(whole, losses, order, secret)
+        if len(passwords) > len(searched):
+            secret.notes.append(
+                f"слишком простых паролей в настройках: "
+                f"{len(passwords) - len(searched)}, их не искали"
+            )
 
-        own = [e for e in entries if e["actor"] in self.people and e["via"] == "web"]
-        self.ip = own[0]["ip"] if own else None
+        losses.checks += 1
+        if status.get("lost_entries"):
+            losses.problems.append(f"потеряно сейчас: {status['lost_entries']}")
+
+        self._judge_address(entries, address)
         found = compare(
             expected,
             entries,
@@ -2970,19 +3087,16 @@ class Acceptance:
             history,
             self.options.window * 1000,
         )
-        self.table.rows[-5:-5] = [r for r in (self.signing, self.reading) if r.checks]
+        self.table.rows[-7:-7] = [r for r in (self.signing, self.reading) if r.checks]
         extra.checks += 1
         extra.problems += [describe(entry) for entry in found.invented]
         if found.others:
-            extra.notes.append(
-                f"записей других людей за это время: {len(found.others)}"
+            # only these people know whether they did that
+            extra.core = True
+            extra.skipped.append(
+                f"записей не от этого скрипта: {len(found.others)}, сверьте их сами: "
+                + ", ".join(describe(entry) for entry in found.others[:5])
             )
-        lost = [e for e in found.system if e["action"] == "log.integrity_failed"]
-        whole.problems += [
-            f"программа сама записала потерю или подмену: № {entry['seq']}, "
-            f"причина {(entry['details'] or {}).get('reason')}"
-            for entry in lost
-        ]
         if found.system:
             names = sorted({entry["action"] for entry in found.system})
             extra.notes.append(f"сама программа: {', '.join(names)}")
@@ -2996,23 +3110,6 @@ class Acceptance:
         order.notes.append(f"записей: {len(entries)}")
 
         self._check_names(names_row, entries)
-
-        secret.checks += 1
-        text = json.dumps(entries, ensure_ascii=False)
-        cookies = [
-            part.partition("=")[2]
-            for line in self.site.cookies.values()
-            for part in line.split("; ")
-        ]
-        for value in (*self.secrets, *cookies):
-            if value and value in text:
-                # the value itself must not get into the report either
-                secret.problems.append(
-                    "в журнале найден пароль, ключ или набранный текст"
-                )
-                break
-        if re.search(r"(rtsp|rtmp|https?)://", text):
-            secret.problems.append("в журнале найден адрес")
 
     def _check_names(self, row: Row, entries: list[dict[str, Any]]) -> None:
         names = {
@@ -3029,13 +3126,53 @@ class Acceptance:
             ):
                 continue
             row.checks += 1
-            if (entry["details"] or {}).get("camera_name") != name[:100]:
+            shown = name if len(name) <= 100 else f"{name[:99]}…"
+            if any(rule.search(name) for rule in (_ADDRESS, _LOGIN, _NUMBERS)):
+                shown = "[removed]"
+            if (entry["details"] or {}).get("camera_name") != shown:
                 row.problems.append(describe(entry))
         if not row.checks:
             row.skipped.append("ни у одной камеры нет отдельного названия")
 
-    def _read_all(self, row: Row) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        """Compute the chain over the whole log.
+    def _judge_address(self, entries: list[dict[str, Any]], row: Row) -> None:
+        """Compare the address in our entries with what is known without the log."""
+        own = [e for e in entries if e["actor"] in self.people and e["via"] == "web"]
+        if not own:
+            return
+        row.checks += 1
+        found = {entry["ip"] for entry in own}
+        self.ip = own[0]["ip"]
+        empty = [entry["seq"] for entry in own if not entry["ip"]]
+        if empty:
+            row.problems.append(f"адреса нет в записях: {len(empty)}, № {empty[0]}")
+            return
+        given = self.options.my_address
+        # a container on this computer sees the gateway of its network instead
+        mine = {given} if given else {self.site.own_ip, *self._gateways()}
+        names = ", ".join(sorted(found))
+        if found <= mine:
+            row.notes.append(names)
+        elif given or len(found) > 1:
+            row.problems.append(f"в записях {names}, ожидали {given or 'один адрес'}")
+        else:
+            row.skipped.append(
+                f"в записях {names}, а у этого компьютера {self.site.own_ip}; "
+                "между ними может стоять другое устройство. Если адрес верный, "
+                f"запустите с --my-address {names}"
+            )
+
+    def _gateways(self) -> set[str]:
+        if not self.options.container:
+            return set()
+        networks = json.loads(docker("inspect", self.options.container))[0][
+            "NetworkSettings"
+        ]["Networks"]
+        return {network["Gateway"] for network in networks.values()} - {""}
+
+    def _read_all(
+        self, whole: Row, losses: Row, order: Row, secret: Row
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Look at the whole log: chain, losses, times, and secrets.
 
         Returns:
             The entries since the start of the run, and those of the hour before.
@@ -3043,23 +3180,72 @@ class Acceptance:
         links: list[Link] = []
         recent: list[dict[str, Any]] = []
         since = self.began_ms - GROUP_MAX_MS - 60_000
+        cookies = [
+            part.partition("=")[2]
+            for line in self.site.cookies.values()
+            for part in line.split("; ")
+        ]
+        values = {value for value in (*self.secrets, *cookies) if value}
+        leaks: dict[str, list[int]] = {}
         for number, page in enumerate(self.pages()):
             # a log can hold hundreds of thousands of entries
             if number % 100 == 99:
                 print(f"... читаю журнал, записей: {len(links)}", flush=True)
-            links += [link(entry) for entry in page]
-            recent += [
-                entry
-                for entry in page
-                if entry["seq"] > self.first_seq or entry["ts_ms"] >= since
-            ]
+            for entry in page:
+                ours = entry["seq"] > self.first_seq
+                links.append(link(entry))
+                if ours or entry["ts_ms"] >= since:
+                    recent.append(entry)
+                if text := loss(entry):
+                    # an old loss is no fault of this run, but never "passed"
+                    (losses.problems if ours else losses.skipped).append(text)
+                kind = leak(entry, values)
+                if kind == "web" and ours:
+                    kind = "address"
+                if kind:
+                    leaks.setdefault(kind, []).append(entry["seq"])
+                shown = datetime.fromisoformat(entry["time"]).timestamp() * 1000
+                if abs(shown - entry["ts_ms"]) >= 1000 and not order.problems:
+                    order.problems.append(
+                        f"у записи № {entry['seq']} показано другое время"
+                    )
+        secret.checks += 1
+        # the value itself must not get into the report either
+        for kind, what in (
+            ("secret", "пароль, ключ или набранный текст"),
+            ("address", "адрес"),
+        ):
+            if found := leaks.get(kind):
+                secret.problems.append(
+                    f"в журнале найден {what}: записей {len(found)}, № {min(found)}"
+                )
+        if found := leaks.get("web"):
+            secret.notes.append(
+                f"веб-адреса в старых записях: {len(found)}, № {min(found)}"
+            )
+        secret.notes.append(f"просмотрено записей: {len(links)}")
         links.reverse()
         recent.reverse()
-        self.chain.check(links, row)
+        self.chain.check(links, whole)
         return (
             [entry for entry in recent if entry["seq"] > self.first_seq],
             [entry for entry in recent if entry["seq"] <= self.first_seq],
         )
+
+
+def loss(entry: dict[str, Any]) -> str | None:
+    """Say what the program itself recorded as lost, None for other entries."""
+    if entry["actor_kind"] != "system":
+        return None
+    details = entry["details"] or {}
+    when = entry["time"][:16].replace("T", " ")
+    if entry["action"] == "log.integrity_failed":
+        first, last = details.get("lost_from"), details.get("lost_to")
+        which = f", пропали № {first}-{last}" if first and last else ""
+        return f"№ {entry['seq']} ({when}): {details.get('reason')}{which}"
+    if entry["action"] == "log.gap" and details.get("lost"):
+        return f"№ {entry['seq']} ({when}): при сбое потеряно {details['lost']}"
+    return None
 
 
 def _plain(entry: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -3213,6 +3399,19 @@ cameras:
             *(*mounts, *program, image),
         )
         self.wait()
+        self.change_password()
+
+    def change_password(self) -> None:
+        """Replace the printed password: with it the program can refuse the rest."""
+        new = f"Zq7-{secrets.token_hex(12)}"
+        answer = self.site.call(
+            "admin", "PUT", "/api/users/admin/password", {"password": new}
+        )
+        if not answer.ok:
+            raise Trouble(f"вторая копия: пароль не сменён, ответ {answer.status}")
+        self.password = new
+        if not self.site.sign_in("admin", new).ok:
+            raise Trouble("вторая копия: вход с новым паролем не удался")
 
     def shell(self, script: str, text: str | None = None) -> str:
         """Run a script beside the program, on its disks."""
@@ -3514,6 +3713,12 @@ def parse_options() -> argparse.Namespace:
         metavar="ИМЯ",
         help="для --reading: кому журнал закрыт; пароль спросит или возьмёт из "
         "переменной ACCEPTANCE_PASSWORD_ИМЯ",
+    )
+    parser.add_argument(
+        "--my-address",
+        metavar="АДРЕС",
+        help="какой адрес этого компьютера видит сервер, если между ними есть "
+        "другое устройство",
     )
     parser.add_argument(
         "--known",

@@ -2,7 +2,7 @@
 # Runs inside the container of run-fast.sh.
 set -u
 R=/opt/palantirtmk A=/mnt/ptmk-archive K=/media/kit
-export PTMK_ROOT=$R PTMK_ARCHIVE=$A PTMK_HEALTH_TIMEOUT=1 PTMK_SWAPS=/fake/swaps PTMK_CPUINFO=/fake/cpu PTMK_MEMINFO=/fake/mem
+export PTMK_ROOT=$R PTMK_ARCHIVE=$A PTMK_HEALTH_TIMEOUT=1 PTMK_SWAPS=/fake/swaps PTMK_CPUINFO=/fake/cpu PTMK_MEMINFO=/fake/mem PTMK_RTC=/fake/rtc
 FAILED=0
 chmod 755 /t/fast/bin/*; export PATH=/t/fast/bin:$PATH
 mkdir -p /run/systemd/system
@@ -17,7 +17,7 @@ silent() { refuse "$1" grep -qF -- "$2" /tmp/log; }
 make_kit() { # make_kit <folder> <version> <built at>
   mkdir -p "$1"/{docker/debian-12,docker/debian-13,docker/ubuntu-24.04,compose,config,scripts}
   cp /src/offline/kit-install.sh "$1/install.sh"
-  cp /src/offline/{install.sh,guard-and-start.sh,settings.py,ptmk} "$1/scripts/"
+  cp /src/offline/{install.sh,guard-and-start.sh,settings.py,check.sh,site_check.py,ptmk} "$1/scripts/"
   cp /src/compose/docker-compose.yml "$1/compose/"; cp /src/compose/config/config.yml "$1/config/"
   echo "docker-ce=1" | tee "$1"/docker/{debian-12,debian-13,ubuntu-24.04}/VERSIONS.txt >/dev/null
   printf 'IMAGE=palantirtmk:%s\nIMAGE_MB=10\nBUILT_AT=%s\n' "$2" "$3" > "$1/kit.env"
@@ -461,6 +461,49 @@ sed -i '/nas/d' /fake/mounts; n=$(ls "/srv/наш nas"/ptmk-copy-*/ | wc -l); co
 ptmk "DELETE\n\n" uninstall; says "uninstall names the second place" "Вторая копия осталась на своём месте"
 rm -rf "/srv/наш nas"
 stick ntfs; fresh; stick ntfs; run "yes\n1\nERASE\n4\n"; says "NTFS is refused with advice" "НЕ ПОДХОДИТ: ntfs"
+
+echo "--- check for the acceptance certificate"
+check "measurements and verdicts" python3 -m unittest discover -s /src/tests/check
+fresh; run "yes\n1\nERASE\n4\n"; cd /tmp || exit 1
+before=$(find $R/config $A -type f -exec sha256sum {} + | sort)
+python3 /src/tests/check/fake_site.py 8971 & site=$!; /usr/bin/sleep 1
+SIGN="admin\ninvented-password\n"
+looks() { rm -f /tmp/ptmk-check-*.html; ptmk "${SIGN}24\n2\nyes\nopen\nclosed\nclosed\n" check; cat /tmp/ptmk-check-*.html >> /tmp/log; }
+booted=$(awk '$1 == "btime" { print $2 }' /proc/stat); echo $((booted + 7000)) > /fake/login
+looks; says "the page is there" "Приложение к акту приёмки"; says "both files are checked" "файл журнала действий цел"
+says "the copy is seen" "копия сделана 0 ч назад"; says "ports are seen" "5000 и 8554 наружу не открыты"; silent "no password" "invented-password"
+says "file for the second computer" "ptmk-ports.cmd"; check "with the address" grep -q "192.168.1.20" /tmp/ptmk-ports.cmd
+check "nothing was changed" test "$before" = "$(find $R/config $A -type f -exec sha256sum {} + | sort)"
+bad_line() { says "$1" "НЕ ПРОЙДЕНО  $2"; }
+echo 'tcp LISTEN 0 128 0.0.0.0:5000 0.0.0.0:*' > /fake/ports; looks; bad_line "open 5000" "Закрытые порты, на самом сервере: открыты наружу: 5000"
+echo 'tcp LISTEN 0 128 127.0.0.1:5000 0.0.0.0:*' > /fake/ports; looks; silent "5000 only for this computer" "НЕ ПРОЙДЕНО  Закрытые порты"; rm /fake/ports
+echo 'tcp6 LISTEN 0 128 [::]:5000 [::]:*' > /fake/ports; looks; bad_line "open 5000 over IPv6" "Закрытые порты, на самом сервере: открыты наружу: 5000"
+echo 'tcp LISTEN 0 128 *:8554 *:*' > /fake/ports; looks; bad_line "open 8554 on every address" "Закрытые порты, на самом сервере: открыты наружу: 8554"
+echo 'tcp6 LISTEN 0 128 [::1]:5000 [::]:*' > /fake/ports; looks; silent "5000 over IPv6 only for this computer" "НЕ ПРОЙДЕНО  Закрытые порты"
+echo 'tcp LISTEN 0 128 [::ffff:127.0.0.1]:5000 *:*' > /fake/ports; looks; silent "and written as IPv4 in IPv6" "НЕ ПРОЙДЕНО  Закрытые порты"; rm /fake/ports
+echo '8554/tcp -> 0.0.0.0:18554' > /fake/published; looks; bad_line "8554 under another number" "Закрытые порты, на самом сервере: открыты наружу: 8554"; rm /fake/published
+echo 'rtsp://admin:geheim@192.168.1.64/1' >> /fake/docker/logs; looks; bad_line "password in the log" "Пароли камер не попадают в журнал программы: строк с открытым паролем: 1"; silent "and not shown" geheim
+echo 'rtsp://*:*@192.168.1.64/1 http://cam/flv?user=a&password=*' > /fake/docker/logs; looks; silent "masked ones are fine" "НЕ ПРОЙДЕНО  Пароли"
+: > /fake/disabled-ptmk.service; looks; bad_line "no automatic start" "Запуск без входа пользователя"; rm /fake/disabled-ptmk.service
+echo Europe/Moscow > /fake/zone; looks; bad_line "wrong time zone" "Часовой пояс: компьютер: Europe/Moscow"; echo Asia/Ashgabat > /fake/zone
+echo $(($(/usr/bin/date +%s) - 18000)) > /fake/rtc; looks; bad_line "clock of the board" "Часы компьютера"; rm /fake/rtc
+looks; silent "nobody set the clock" "часы переводили"
+echo -300 > /fake/clock; looks; says "the clock was set back" "часы переводили назад на 300 с"; rm /fake/clock
+sed -i "s/^CREATED=.*/CREATED=$(( $(/usr/bin/date +%s) - 5 * 86400 ))/" $SETTINGS/*/info.env; looks; bad_line "old copy" "Копия настроек"
+for f in "$SETTINGS"/*/config.tgz; do cp -p "$f" /tmp/whole.tgz; echo x >> "$f"; done; looks; bad_line "copy that does not read" "Копия настроек: последняя копия не читается"; cp -p /tmp/whole.tgz "$f"
+fresh; stick; run "yes\n1\nERASE\n4\n1\nno\n"; looks; says "two places" "копии на обоих местах целые"; pull; older 80 $R/second-last; looks; bad_line "the second copy is old" "Копия настроек: на одном из двух мест"
+mv $SETTINGS /tmp/aside; looks; bad_line "no copy" "Копия настроек: копии нет"; mv /tmp/aside $SETTINGS
+cp $R/config/frigate.db /tmp/whole.db; break_database; looks; bad_line "broken database" "Базы данных целы: база данных повреждена"
+ptmk "$SIGN" check before power; says "no test on a broken system" "не в порядке уже сейчас"; cp /tmp/whole.db $R/config/frigate.db
+ptmk "$SIGN" check before disk; says "full disk: what to do" "sudo fallocate -l"; check "the state is kept" test -s $R/site-check/before-disk.json
+ptmk "$SIGN" check after disk; says "disk was never full" "диск не был заполнен"; says "test is not passed" "Полный диск: не проверено"
+exec 7> $R/site-check/lock; flock -n 7; ptmk "" check report 7>&-; says "only one at a time" "проверка уже открыта в другом окне"; exec 7>&-
+ptmk "" check report; silent "free again" "в другом окне"
+ptmk "" check after zone; says "after without before" "Сначала нужно: sudo ptmk check before zone"
+ptmk "" check before flood; says "unknown test" "sudo ptmk check before power|disk|offline|zone"
+ptmk "" check --hours abc; says "wrong number of hours" "sudo ptmk check [--hours 168]"
+umount $A; ptmk "" check; says "without the disk" "диск записей не подключён"
+kill $site; wait $site 2>/dev/null; cd / || exit 1
 
 echo "--- uninstall"
 fresh; run "yes\n1\nERASE\n4\n"; ptmk "delete\n" uninstall; says "wrong word" "ничего не удалено"
