@@ -57,6 +57,7 @@ from frigate.config import FrigateConfig
 from frigate.config.camera.updater import CameraConfigUpdatePublisher
 from frigate.config.holder import ConfigHolder
 from frigate.config.profile_manager import ProfileManager
+from frigate.const import PRODUCT_NAME
 from frigate.debug_replay import DebugReplayManager, debug_replay_auto_stop_watchdog
 from frigate.embeddings import EmbeddingsContext
 from frigate.genai import GenAIClientManager
@@ -136,6 +137,7 @@ def create_fastapi_app(
         await auth.check_route_rights(request)
 
     app = FastAPI(
+        title=PRODUCT_NAME,
         debug=False,
         lifespan=lifespan,
         swagger_ui_parameters={"apisSorter": "alpha", "operationsSorter": "alpha"},

@@ -468,3 +468,115 @@ class TestAuthEndsStreams(SessionTestCase):
             assert client.get("/profile").status_code == 200
 
         assert open_streams == []
+
+
+class TestRelayCandidate(unittest.TestCase):
+    """The relay offers the browser its own page address as a WebRTC candidate."""
+
+    def test_candidate_lines_are_added(self):
+        from frigate.output.stream_relay import add_reachable_candidate
+
+        sdp = (
+            "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n"
+            "a=candidate:1 1 udp 1 10.0.0.5 8555 typ host\r\n"
+        )
+        out = add_reachable_candidate(sdp, "192.168.1.20", 8555, "0123456789")
+        self.assertIsNotNone(out)
+        assert out is not None
+        self.assertIn(
+            "a=candidate:0123456789 1 udp 2130706428 192.168.1.20 8555 typ host", out
+        )
+        self.assertIn(
+            "a=candidate:0123456789 1 tcp 1671430141 192.168.1.20 8555 "
+            "typ host tcptype passive",
+            out,
+        )
+        self.assertEqual(out.count("a=candidate:"), 3)
+        self.assertTrue(out.endswith("\r\n"))
+
+    def test_existing_candidate_is_not_duplicated(self):
+        from frigate.output.stream_relay import add_reachable_candidate
+
+        sdp = (
+            "v=0\nm=video 9 UDP/TLS/RTP/SAVPF 96\n"
+            "a=candidate:1 1 udp 1 192.168.1.20 8555 typ host\n"
+        )
+        self.assertIsNone(
+            add_reachable_candidate(sdp, "192.168.1.20", 8555, "0123456789")
+        )
+
+    def test_non_sdp_is_left_alone(self):
+        from frigate.output.stream_relay import add_reachable_candidate
+
+        self.assertIsNone(add_reachable_candidate("hello", "192.168.1.20", 8555, "0"))
+
+    def test_destination_validation(self):
+        from frigate.output.stream_relay import _reachable_destination
+
+        self.assertEqual(
+            _reachable_destination({"HTTP_REMOTE_DEST": "192.168.1.20"}),
+            "192.168.1.20",
+        )
+        self.assertEqual(
+            _reachable_destination({"HTTP_REMOTE_DEST": "203.0.113.7"}), "203.0.113.7"
+        )
+        self.assertIsNone(_reachable_destination({"HTTP_REMOTE_DEST": "127.0.0.1"}))
+        self.assertIsNone(_reachable_destination({"HTTP_REMOTE_DEST": "0.0.0.0"}))
+        self.assertIsNone(_reachable_destination({"HTTP_REMOTE_DEST": "fe80::1"}))
+        self.assertIsNone(_reachable_destination({"HTTP_REMOTE_DEST": "not-an-ip"}))
+        self.assertIsNone(_reachable_destination({}))
+        self.assertIsNone(_reachable_destination(None))
+
+    def test_only_webrtc_answers_are_rewritten(self):
+        from frigate.output.stream_relay import _answer_with_candidate
+
+        sdp = (
+            "v=0\nm=video 9 UDP/TLS/RTP/SAVPF 96\n"
+            "a=candidate:1 1 udp 1 10.0.0.5 8555 typ host\n"
+        )
+        offer = '{"type":"webrtc/offer","value":"v=0"}'
+        mse = '{"type":"mse","value":"video/mp4"}'
+        answer = (
+            '{"type":"webrtc/answer","value":"'
+            + sdp.replace(chr(10), chr(92) + "n")
+            + '"}'
+        )
+
+        self.assertEqual(
+            _answer_with_candidate(offer, "192.168.1.20", 8555, "0"), offer
+        )
+        self.assertEqual(_answer_with_candidate(mse, "192.168.1.20", 8555, "0"), mse)
+        rewritten = _answer_with_candidate(answer, "192.168.1.20", 8555, "0123456789")
+        self.assertNotEqual(rewritten, answer)
+        self.assertIn("192.168.1.20", rewritten)
+        # without a reachable destination nothing changes
+        self.assertEqual(_answer_with_candidate(answer, None, 8555, "0"), answer)
+
+
+class TestAnalyticsEnvDefault(unittest.TestCase):
+    def test_frigate_analytics_url_stays_the_default(self):
+        import os
+        from unittest.mock import patch
+
+        from frigate.config import FrigateConfig
+
+        minimal = {
+            "mqtt": {"host": "mqtt"},
+            "cameras": {
+                "c": {
+                    "ffmpeg": {"inputs": [{"path": "rtsp://x", "roles": ["detect"]}]},
+                    "detect": {"height": 720, "width": 1280, "fps": 5},
+                }
+            },
+        }
+        with patch.dict(
+            os.environ, {"FRIGATE_ANALYTICS_URL": "https://collector.example/r"}
+        ):
+            config = FrigateConfig.parse_object(
+                {**minimal, "telemetry": {"analytics": True}}
+            )
+        self.assertEqual(config.telemetry.analytics_url, "https://collector.example/r")
+
+        with patch.dict(os.environ, {}, clear=True):
+            config = FrigateConfig.parse_object(minimal)
+        self.assertEqual(config.telemetry.analytics_url, "")
