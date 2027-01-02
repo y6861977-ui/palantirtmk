@@ -45,6 +45,7 @@ PACKAGES=(
 )
 
 mode="${1:?usage: build.sh packages|gpl|lgpl OUTPUT [DOWNLOADS]}"
+script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 output="$(mkdir -p "${2:?}" && cd "$2" && pwd)"
 
 if [[ "${mode}" == packages ]]; then
@@ -152,7 +153,7 @@ make -j"${jobs}"
 make install
 
 install -s -m 755 "${work}/install/bin/ffmpeg" "${work}/install/bin/ffprobe" "${output}/bin/"
-cp "${BASH_SOURCE[0]}" "${output}/source/"
+cp "${script}" "${output}/source/"
 # the Debian packages that are linked in, with the version of their source
 dpkg-query -W -f '${Package} ${Version} ${source:Package} ${source:Version}\n' \
     gcc-12 libc6-dev libdrm-dev libssl-dev libva-dev zlib1g-dev \
