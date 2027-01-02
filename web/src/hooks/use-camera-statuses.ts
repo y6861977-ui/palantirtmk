@@ -1,3 +1,4 @@
+import { getStatsReceipt } from "@/api/stats-receipt";
 import {
   useCallback,
   useEffect,
@@ -20,15 +21,7 @@ export function useCameraStatuses(cameras: CameraConfig[]): CameraStatus[] {
   const { data: config } = useSWR<FrigateConfig>("config");
   const [now, setNow] = useState(() => performance.now());
   const updated = stats?.service?.last_updated;
-  const [receipt, setReceipt] = useState<{
-    updated: number;
-    at: number;
-  }>();
-  // Server timestamps identify new samples; never compare them with the
-  // browser's wall clock, which may be wrong on an offline installation.
-  useEffect(() => {
-    setReceipt(updated ? { updated, at: performance.now() } : undefined);
-  }, [updated]);
+  const receipt = getStatsReceipt(updated);
   // One timer for the dashboard, not one per tile. Recheck immediately when
   // returning to a suspended tab, where interval callbacks may have stopped.
   useEffect(() => {
@@ -41,12 +34,7 @@ export function useCameraStatuses(cameras: CameraConfig[]): CameraStatus[] {
     };
   }, []);
   const maxAge = Math.max(60, (config?.mqtt?.stats_interval ?? 60) * 3);
-  const fresh = Boolean(
-    updated &&
-    (!receipt ||
-      receipt.updated !== updated ||
-      now - receipt.at <= maxAge * 1000),
-  );
+  const fresh = receipt !== undefined && now - receipt <= maxAge * 1000;
 
   const subscribe = useCallback(
     (listener: () => void) => {

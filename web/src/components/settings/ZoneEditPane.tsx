@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import Heading from "../ui/heading";
 import { Separator } from "../ui/separator";
 import { Button } from "@/components/ui/button";
@@ -29,7 +30,6 @@ import { flattenPoints, interpolatePoints } from "@/utils/canvasUtil";
 import ActivityIndicator from "../indicators/activity-indicator";
 import { getAttributeLabels } from "@/utils/iconUtil";
 import { Trans, useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
 import { LuExternalLink } from "react-icons/lu";
 import { useDocDomain } from "@/hooks/use-doc-domain";
 import { getTranslatedLabel } from "@/utils/i18n";
@@ -768,8 +768,8 @@ export default function ZoneEditPane({
                 <FormDescription>
                   {t("masksAndZones.zones.speedEstimation.desc")}
                   <span className="mt-2 flex items-center text-primary">
-                    <Link
-                      to={getLocaleDocUrl(
+                    <ExternalLink
+                      href={getLocaleDocUrl(
                         "configuration/zones#speed-estimation",
                       )}
                       target="_blank"
@@ -778,7 +778,7 @@ export default function ZoneEditPane({
                     >
                       {t("readTheDocumentation", { ns: "common" })}
                       <LuExternalLink className="ml-2 inline-flex size-3" />
-                    </Link>
+                    </ExternalLink>
                   </span>
                 </FormDescription>
                 <FormMessage />

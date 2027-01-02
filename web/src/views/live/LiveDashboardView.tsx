@@ -1,3 +1,4 @@
+import CameraDisabledSummary from "@/components/camera/CameraDisabledSummary";
 import { useFrigateReviews } from "@/api/ws";
 import Brand from "@/components/Brand";
 import AccountSettings from "@/components/menu/AccountSettings";
@@ -85,7 +86,7 @@ function fitToScreen(
   const rows = tileCount > 2 ? 2 : 1;
   const columns = tileCount > 1 ? 2 : 1;
   // top bar, summary, camera groups and status bar
-  const reserved = fullscreen ? 5 : 15;
+  const reserved = fullscreen ? 5 : 16.5;
   return {
     maxWidth: `min(100%, calc((100dvh - ${reserved}rem - ${rows * 4}rem) / ${rows} * 16 / 9 * ${columns}))`,
   };
@@ -577,6 +578,7 @@ export default function LiveDashboardView({
           </div>
         )}
 
+        <CameraDisabledSummary cameras={cameras} />
         {cameras.length == 0 && !includeBirdseye ? (
           <NoCameraView cameraGroup={cameraGroup} />
         ) : (

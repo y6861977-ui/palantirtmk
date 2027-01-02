@@ -2,6 +2,7 @@ import path, { resolve } from "path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import monacoEditorPlugin from "vite-plugin-monaco-editor";
+import { productBuild } from "./product-build";
 
 const proxyHost = process.env.PROXY_HOST || "localhost:5000";
 
@@ -44,6 +45,7 @@ export default defineConfig({
     },
   },
   plugins: [
+    productBuild(),
     react(),
     monacoEditorPlugin.default({
       customWorkers: [{ label: "yaml", entry: "monaco-yaml/yaml.worker" }],

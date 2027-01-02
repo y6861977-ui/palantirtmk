@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import { CombinedStorageGraph } from "@/components/graph/CombinedStorageGraph";
 import { StorageGraph } from "@/components/graph/StorageGraph";
 import { CameraStorage, FrigateStats } from "@/types/stats";
@@ -18,7 +19,6 @@ import {
 import { RecordingsSummary } from "@/types/review";
 import { useTranslation } from "react-i18next";
 import { TZDate } from "react-day-picker";
-import { Link } from "react-router-dom";
 import { useDocDomain } from "@/hooks/use-doc-domain";
 import { LuExternalLink } from "react-icons/lu";
 import { FaExclamationTriangle } from "react-icons/fa";
@@ -228,8 +228,8 @@ export default function StorageMetrics({
                         min_shm: stats.service.storage["/dev/shm"]["min_shm"],
                       })}
                       <div className="mt-2 flex items-center text-primary">
-                        <Link
-                          to={getLocaleDocUrl(
+                        <ExternalLink
+                          href={getLocaleDocUrl(
                             "frigate/installation#calculating-required-shm-size",
                           )}
                           target="_blank"
@@ -238,7 +238,7 @@ export default function StorageMetrics({
                         >
                           {t("readTheDocumentation", { ns: "common" })}
                           <LuExternalLink className="ml-2 inline-flex size-3" />
-                        </Link>
+                        </ExternalLink>
                       </div>
                     </div>
                   </PopoverContent>

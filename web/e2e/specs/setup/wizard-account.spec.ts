@@ -52,7 +52,7 @@ test.describe("setup wizard account @high @mobile", () => {
     await installFirstRun(frigateApp, page);
     const sent = await captureUserCalls(page);
 
-    await frigateApp.gotoAndWait("/", "text=Welcome to Frigate");
+    await frigateApp.gotoAndWait("/", "text=Welcome to Palantirmk");
     await gotoAccountStep(page);
 
     await page.getByRole("button", { name: "Change password" }).click();
@@ -83,7 +83,7 @@ test.describe("setup wizard account @high @mobile", () => {
     await installFirstRun(frigateApp, page);
     const sent = await captureUserCalls(page);
 
-    await frigateApp.gotoAndWait("/", "text=Welcome to Frigate");
+    await frigateApp.gotoAndWait("/", "text=Welcome to Palantirmk");
     await gotoAccountStep(page);
 
     await page.getByRole("button", { name: "Add user" }).click();
@@ -120,7 +120,7 @@ test.describe("setup wizard account @high @mobile", () => {
     });
     await captureUserCalls(page);
 
-    await frigateApp.gotoAndWait("/", "text=Welcome to Frigate");
+    await frigateApp.gotoAndWait("/", "text=Welcome to Palantirmk");
     await gotoAccountStep(page);
 
     await expect(page.getByText("doesn't require a login")).toBeVisible();
@@ -136,7 +136,7 @@ test.describe("setup wizard account @high @mobile", () => {
     });
     await captureUserCalls(page);
 
-    await frigateApp.gotoAndWait("/", "text=Welcome to Frigate");
+    await frigateApp.gotoAndWait("/", "text=Welcome to Palantirmk");
     await page.getByRole("button", { name: "Get Started" }).click();
 
     // straight from welcome to the camera step, with no gap in the indicator
@@ -150,7 +150,7 @@ test.describe("setup wizard account @high @mobile", () => {
     await installFirstRun(frigateApp, page);
     const sent = await captureUserCalls(page);
 
-    await frigateApp.gotoAndWait("/", "text=Welcome to Frigate");
+    await frigateApp.gotoAndWait("/", "text=Welcome to Palantirmk");
     await gotoAccountStep(page);
     await page.getByRole("button", { name: "Skip" }).click();
 
@@ -164,7 +164,7 @@ test.describe("setup wizard account @high @mobile", () => {
     await installFirstRun(frigateApp, page);
     await captureUserCalls(page);
 
-    await frigateApp.gotoAndWait("/", "text=Welcome to Frigate");
+    await frigateApp.gotoAndWait("/", "text=Welcome to Palantirmk");
     await gotoAccountStep(page);
 
     await page.getByRole("button", { name: "Change password" }).click();

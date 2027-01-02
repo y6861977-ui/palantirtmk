@@ -456,7 +456,7 @@ test.describe("UI settings import/export @medium", () => {
     );
   });
 
-  test("rejects a file that is not a Frigate settings export", async ({
+  test("rejects a file that is not a Palantirmk settings export", async ({
     frigateApp,
   }) => {
     await frigateApp.goto("/settings?page=uiSettings");
@@ -465,7 +465,7 @@ test.describe("UI settings import/export @medium", () => {
 
     await expect(
       frigateApp.page.getByText(
-        "Failed to import settings: file is not a Frigate settings export",
+        "Failed to import settings: file is not a Palantirmk settings export",
       ),
     ).toBeVisible();
     expect(await readIdb(frigateApp.page, OUTDOOR_LAYOUT_KEY)).toBeNull();
@@ -682,7 +682,7 @@ test.describe("UI settings import/export @medium", () => {
     expect(await readIdb(frigateApp.page, OUTDOOR_LAYOUT_KEY)).toBeNull();
   });
 
-  test("rejects a file from a newer version of Frigate", async ({
+  test("rejects a file from a newer version of Palantirmk", async ({
     frigateApp,
   }) => {
     await frigateApp.goto("/settings?page=uiSettings");
@@ -691,7 +691,7 @@ test.describe("UI settings import/export @medium", () => {
 
     await expect(
       frigateApp.page.getByText(
-        "Failed to import settings: file requires a newer version of Frigate",
+        "Failed to import settings: file requires a newer version of Palantirmk",
       ),
     ).toBeVisible();
     expect(await readIdb(frigateApp.page, OUTDOOR_LAYOUT_KEY)).toBeNull();
