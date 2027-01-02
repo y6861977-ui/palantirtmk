@@ -989,7 +989,9 @@ def sync_all_media(
     return results
 
 
-async def get_playback_index(path: str) -> tuple[list[int] | None, float | None]:
+async def get_playback_index(
+    path: str, timeout: float = 5
+) -> tuple[list[int] | None, float | None]:
     """Get the video keyframe offsets (ms from segment start) and audio length of an mp4.
 
     Runs at record time so playback never needs to probe. The audio length
@@ -1012,8 +1014,8 @@ async def get_playback_index(path: str) -> tuple[list[int] | None, float | None]
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
-    except (TimeoutError, FileNotFoundError):
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except (TimeoutError, FileNotFoundError, PermissionError):
         if proc is not None and proc.returncode is None:
             with contextlib.suppress(ProcessLookupError):
                 proc.kill()

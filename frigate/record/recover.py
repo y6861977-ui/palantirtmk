@@ -29,6 +29,7 @@ from collections.abc import Generator, Iterable, Iterator
 from dataclasses import dataclass, field
 from enum import Enum
 from multiprocessing.synchronize import Event as MpEvent
+from types import SimpleNamespace
 from typing import Any, cast
 
 from peewee import chunked
@@ -65,6 +66,10 @@ MIN_REST = 0.02  # seconds
 # below this share of free space the oldest files come first and without rests:
 # until they have rows, the storage cleanup can only delete newer recordings
 LOW_SPACE = 0.05
+
+PROBE_TIMEOUT = 6  # seconds
+# for a file that a busy system could not probe in time
+LONG_PROBE_TIMEOUT = 30  # seconds
 
 READ_SIZE = 2**20  # bytes
 MAX_UNREADABLE = 20  # files with bad sectors, with more the disk is failing
@@ -158,7 +163,7 @@ def ffprobe_finds_video(path: str) -> bool | None:
                 path,
             ],
             capture_output=True,
-            timeout=30,
+            timeout=LONG_PROBE_TIMEOUT,
         )
     except (OSError, sp.SubprocessError):
         return None
@@ -198,6 +203,8 @@ class RecordingRecovery(threading.Thread):
         self._last_end: dict[tuple[str, str], float] = {}
         # whether ffprobe has recognized a sound file during this run
         self._ffprobe_works = False
+        # whether it gave no answer about any recording, until it gives one
+        self._ffprobe_broken = False
         # files of this run that the disk could not read
         self._unreadable = 0
 
@@ -228,6 +235,7 @@ class RecordingRecovery(threading.Thread):
         self._rows = []
         self._last_end = {}
         self._ffprobe_works = False
+        self._ffprobe_broken = False
         self._unreadable = 0
 
         try:
@@ -550,7 +558,12 @@ class RecordingRecovery(threading.Thread):
             verdict, properties = self._check(fd, fd_path)
 
             if verdict == Verdict.sound:
-                keyframes, audio_duration = asyncio.run(get_playback_index(fd_path))
+                keyframes, audio_duration = asyncio.run(
+                    get_playback_index(
+                        fd_path,
+                        PROBE_TIMEOUT if self._ffprobe_broken else LONG_PROBE_TIMEOUT,
+                    )
+                )
                 self._add_row(
                     camera,
                     stream_type,
@@ -581,25 +594,59 @@ class RecordingRecovery(threading.Thread):
             # something behind its end plays as a whole
             return self._check_damage(fd, fd_path), {}
 
-        properties = asyncio.run(
-            get_video_properties(
-                self.config_holder.config.ffmpeg, fd_path, get_duration=True
-            )
+        properties = self._probe(
+            self.config_holder.config.ffmpeg, fd_path, PROBE_TIMEOUT
         )
 
-        # the same conditions as for a new segment
-        if (
-            properties.get("has_valid_video")
-            and 0 < float(properties.get("duration", -1)) < MAX_SEGMENT_DURATION
-        ):
-            # codecs are only known if ffprobe answered instead of its stand-in
-            if properties.get("video_codec"):
-                self._ffprobe_works = True
+        if properties is None:
+            # a busy or broken system looks the same as a damaged file up to here
+            return self._check_damage(fd, fd_path), {}
 
+        if properties.get("video_codec") or self._ffprobe_broken:
             return Verdict.sound, properties
 
-        # a busy or broken system looks the same as a damaged file up to here
-        return self._check_damage(fd, fd_path), {}
+        # Only the stand-in of ffprobe answered, which knows neither codec nor
+        # sound. Next to others, such a row can break playback or cost the sound
+        # of an export, and nothing would ever complete it
+        complete = self._probe(
+            SimpleNamespace(ffprobe_path=FFPROBE_PATH), fd_path, LONG_PROBE_TIMEOUT
+        )
+
+        if complete is not None and complete.get("video_codec"):
+            return Verdict.sound, complete
+
+        if ffprobe_finds_video(fd_path) is not False:
+            if self._does_ffprobe_work():
+                # the next run tries again
+                return Verdict.unclear, {}
+
+            # an incomplete row is better than none
+            self._ffprobe_broken = True
+            logger.warning(
+                "ffprobe does not work, so recordings are taken back into the "
+                "list without their codecs"
+            )
+
+        return Verdict.sound, properties
+
+    def _probe(self, ffmpeg: Any, path: str, timeout: float) -> dict[str, Any] | None:
+        """What is known about a file, None if it would be no valid new segment."""
+        properties = asyncio.run(
+            get_video_properties(ffmpeg, path, get_duration=True, timeout=timeout)
+        )
+
+        if (
+            not properties.get("has_valid_video")
+            or not 0 < float(properties.get("duration", -1)) < MAX_SEGMENT_DURATION
+        ):
+            return None
+
+        # codecs are only known if ffprobe itself answered
+        if properties.get("video_codec"):
+            self._ffprobe_works = True
+            self._ffprobe_broken = False
+
+        return properties
 
     def _check_damage(self, fd: int, fd_path: str) -> Verdict:
         """Whether a file certainly holds no video that anybody could watch."""
