@@ -1118,44 +1118,51 @@ def _secrets_match(sent: str, configured: str) -> bool:
     )
 
 
-def _initial_password_change_allowed(
-    request: Request, original_url: str | None, user: str
-) -> bool:
-    """Paths that stay reachable while the generated password is unchanged.
+def _must_change_password(request: Request, username: str | None) -> bool:
+    """Whether this user still signs in with the password Frigate generated.
 
-    The admin created at the first start keeps the printed password until it
-    is changed; `password_changed_at` stays empty until then. Until it is
-    changed, only the interface itself and the sign-in and own-password
-    routes may pass, so the change cannot be postponed and the generated
-    password cannot silently stay in use for years.
+    Only the generated password of an administrator has no change time. A
+    migration gives one to everybody who was there before this rule, so an
+    update never locks an existing installation.
+    """
+    if username is None or not request.app.frigate_config.auth.enabled:
+        return False
+
+    session = request.app.user_sessions.get(username)
+    return session is not None and session[0] == "admin" and session[1] is None
+
+
+def _initial_password_change_allowed(original_url: str | None, user: str) -> bool:
+    """Whether a path stays reachable while the generated password is unchanged.
+
+    Only the interface itself, sign-in, sign-out, the profile (it tells the
+    interface to show the password screen and nothing more) and the change of
+    the own password may pass, so the change cannot be postponed.
     """
     if original_url is None:
-        # the direct /auth check the interface makes to learn its session
-        # state is refused on purpose: the 403 with the header tells it a
-        # password change is required before anything else
         return False
-    path = original_url.split("?", 1)[0]
-    # only the interface itself may load: its document, static assets and
-    # manifests. Data and streaming paths (/ws, /live/, /vod/, /clips/,
-    # /recordings/, /stream/) are not "the interface" and must not pass just
-    # because they have no /api/ prefix. FRIGATE_BASE_PATH deployments see the
-    # prefix in x-original-url, so the checks look at the tail too.
+
+    # read the path the way nginx does: a raw /assets/../api/config is served
+    # as /api/config
+    path = normalize_request_path(split_request_uri(original_url)[0])
     base = os.environ.get("FRIGATE_BASE_PATH", "").rstrip("/")
-    if path == "/" or (base and path == f"{base}/"):
+    if base and (path == base or path.startswith(f"{base}/")):
+        path = path[len(base) :] or "/"
+
+    # only the start of the path counts: a camera can be called "assets", and
+    # /api/assets/latest.jpg is its picture
+    if path in ("/", "/index.html") or path.startswith(("/assets/", "/locales/")):
         return True
-    if path in ("/index.html", f"{base}/index.html" if base else ""):
+    if path.count("/") == 1 and path.endswith((".webmanifest", ".ico")):
         return True
-    if "/assets/" in path or "/locales/" in path:
-        return True
-    if path.endswith((".webmanifest", ".ico")):
-        return True
-    if path.startswith("/api/") or (base and path.startswith(f"{base}/api/")):
-        api_path = path[len(base) :] if base else path
-        if api_path in ("/api/login", "/api/logout", "/api/auth/first_time_login"):
-            return True
-        if api_path == f"/api/users/{user}/password":
-            return True
-    return False
+
+    return path in (
+        "/api/login",
+        "/api/logout",
+        "/api/auth/first_time_login",
+        "/api/profile",
+        f"/api/users/{user}/password",
+    )
 
 
 @router.get(
@@ -1316,16 +1323,14 @@ def _authenticate(request: Request) -> Response:
             return fail_response
 
         user = token.claims["sub"]
-        role, changed_at = request.app.user_sessions[user]
+        role = request.app.user_sessions[user][0]
 
         # the first, generated password must be changed before anything else
-        # is allowed; password_changed_at stays empty until the change
-        if (
-            role == "admin"
-            and changed_at is None
-            and not (_initial_password_change_allowed(request, original_url, user))
-        ):
-            logger.warning(
+        # is allowed
+        if _must_change_password(
+            request, user
+        ) and not _initial_password_change_allowed(original_url, user):
+            logger.debug(
                 "initial password of '%s' must be changed before other access",
                 user,
             )
@@ -1391,11 +1396,23 @@ def _authenticate(request: Request) -> Response:
     "/profile",
     dependencies=[Depends(allow_any_authenticated())],
     summary="Get user profile",
-    description="Returns the current authenticated user's profile including username, role, allowed cameras, and whether the user can access every enabled camera. This endpoint requires authentication and returns information about the user's permissions.",
+    description="Returns the current authenticated user's profile including username, role, allowed cameras, whether the user can access every enabled camera, and whether the generated first password must be changed before anything else. This endpoint requires authentication and returns information about the user's permissions.",
 )
 def profile(request: Request):
     username = request.headers.get("remote-user", "viewer")
     role = request.headers.get("remote-role", "viewer")
+
+    if _must_change_password(request, username):
+        # enough for the password screen; the cameras stay unknown
+        return JSONResponse(
+            content={
+                "username": username,
+                "role": role,
+                "allowed_cameras": [],
+                "full_camera_access": False,
+                "password_change_required": True,
+            }
+        )
 
     all_camera_names = set(request.app.frigate_config.cameras.keys())
     roles_dict = request.app.frigate_config.auth.roles
@@ -1419,6 +1436,7 @@ def profile(request: Request):
             "role": role,
             "allowed_cameras": allowed_cameras,
             "full_camera_access": full_camera_access,
+            "password_change_required": False,
         }
     )
 
@@ -1707,7 +1725,7 @@ def delete_user(request: Request, username: str):
     "/users/{username}/password",
     dependencies=[Depends(allow_any_authenticated())],
     summary="Update user password",
-    description="Updates a user's password. Users can only change their own password unless they have admin role. Requires the current password to verify identity for non-admin users. Password must be at least 12 characters long. If user changes their own password, a new JWT cookie is automatically issued.",
+    description="Updates a user's password. Users can only change their own password unless they have admin role. Requires the current password to verify identity for non-admin users, and for an admin who still has the generated first password. Password must be at least 12 characters long. If user changes their own password, a new JWT cookie is automatically issued.",
 )
 @limiter.limit(limit_value=rateLimiter.get_limit)
 async def update_password(
@@ -1738,9 +1756,14 @@ async def update_password(
         return JSONResponse(content={"message": "User not found"}, status_code=404)
 
     # Require old_password when non-admin user is changing any password
-    # Admin users changing passwords do NOT need to provide the current password
+    # Admin users changing passwords do NOT need to provide the current password,
+    # except for the generated one: a session from before a password reset is
+    # still valid then, and must not be enough to choose the new password
+    first_change = current_username == username and _must_change_password(
+        request, username
+    )
     device_id = None
-    if current_role != "admin":
+    if current_role != "admin" or first_change:
         # Throttle the current-password check the same way as login, reserving
         # the attempt before the check, so this route cannot be used to
         # brute-force a password (GHSA-74fj-g666-3rv9) and a client that is over
@@ -1779,6 +1802,16 @@ async def update_password(
                 content={"message": "Current password is incorrect"},
                 status_code=401,
             )
+
+    if first_change and body.password == body.old_password:
+        # it was printed in the log, so keeping it changes nothing
+        return JSONResponse(
+            content={
+                "message": "The new password must differ from the current one",
+                "reason": "same_as_current",
+            },
+            status_code=400,
+        )
 
     # Validate new password strength
     refusal = refuse_weak_password(body.password, username)
