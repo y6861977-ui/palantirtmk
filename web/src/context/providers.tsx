@@ -7,6 +7,7 @@ import { StatusBarMessagesProvider } from "@/context/statusbar-provider";
 import { LanguageProvider } from "./language-provider";
 import { StreamingSettingsProvider } from "./streaming-settings-provider";
 import { AuthProvider } from "./auth-provider";
+import FirstPasswordGate from "@/components/auth/FirstPasswordGate";
 
 type TProvidersProps = {
   children: ReactNode;
@@ -15,21 +16,23 @@ type TProvidersProps = {
 function providers({ children }: TProvidersProps) {
   return (
     <AuthProvider>
-      <ApiProvider>
-        <ThemeProvider defaultTheme="light" storageKey="frigate-ui-theme">
-          <LanguageProvider>
-            <TooltipProvider>
-              <IconContext.Provider value={{ size: "20" }}>
-                <StatusBarMessagesProvider>
-                  <StreamingSettingsProvider>
-                    {children}
-                  </StreamingSettingsProvider>
-                </StatusBarMessagesProvider>
-              </IconContext.Provider>
-            </TooltipProvider>
-          </LanguageProvider>
-        </ThemeProvider>
-      </ApiProvider>
+      <ThemeProvider defaultTheme="light" storageKey="frigate-ui-theme">
+        <LanguageProvider>
+          <FirstPasswordGate>
+            <ApiProvider>
+              <TooltipProvider>
+                <IconContext.Provider value={{ size: "20" }}>
+                  <StatusBarMessagesProvider>
+                    <StreamingSettingsProvider>
+                      {children}
+                    </StreamingSettingsProvider>
+                  </StatusBarMessagesProvider>
+                </IconContext.Provider>
+              </TooltipProvider>
+            </ApiProvider>
+          </FirstPasswordGate>
+        </LanguageProvider>
+      </ThemeProvider>
     </AuthProvider>
   );
 }

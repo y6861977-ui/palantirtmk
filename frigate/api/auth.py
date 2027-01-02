@@ -895,6 +895,15 @@ def _session_refusal(request: Request, claims: dict) -> str | None:
     ):
         return "issued before password change"
 
+    # A generated password has no change time. It is set before the API starts, so
+    # a session from before the start may belong to the password it replaced.
+    if (
+        role == "admin"
+        and password_changed_at is None
+        and int(claims.get("iat", 0)) < getattr(request.app, "auth_started_at", 0)
+    ):
+        return "issued before the password was generated"
+
     now = int(time.time())
     if int(claims["exp"]) <= now:
         return "expired"
@@ -1777,8 +1786,8 @@ async def update_password(
 
     # Require old_password when non-admin user is changing any password
     # Admin users changing passwords do NOT need to provide the current password,
-    # except for the generated one: a session from before a password reset is
-    # still valid then, and must not be enough to choose the new password
+    # except for the generated one: an open page must not be enough to choose
+    # the first password of the system
     first_change = current_username == username and _must_change_password(
         request, username
     )

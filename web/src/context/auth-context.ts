@@ -10,6 +10,8 @@ export interface AuthState {
 
 interface AuthContextType {
   auth: AuthState;
+  /** undefined until the server has answered who is signed in */
+  passwordChangeRequired: boolean | undefined;
   login: (user: AuthState["user"]) => void;
   logout: () => void;
 }
@@ -22,6 +24,7 @@ export const AuthContext = createContext<AuthContextType>({
     isLoading: true,
     isAuthenticated: false,
   },
+  passwordChangeRequired: undefined,
   login: () => {},
   logout: () => {},
 });

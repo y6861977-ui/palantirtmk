@@ -38,6 +38,7 @@ NGINX_CONF = "/tmp/nginx/conf"
 API_PORT = 5001
 GO2RTC_PORT = 1984
 JSMPEG_PORT = 8082
+RELAY_PORT = 8083
 INTERNAL_PORT = 5000
 EXTERNAL_PORT = 8971
 
@@ -78,6 +79,11 @@ def run_jsmpeg() -> None:
         app=WebSocketWSGIApplication(handler_cls=WebSocket),
     )
     server.initialize_websockets_manager()
+    # the same process serves MSE and WebRTC in the product
+    from frigate.output.stream_relay import serve_relay
+    from frigate.stream_control import StreamRegistry
+
+    serve_relay(f"http://127.0.0.1:{GO2RTC_PORT}", StreamRegistry(), RELAY_PORT)
     server.serve_forever()
 
 
@@ -344,6 +350,7 @@ class Server:
         for port in (
             API_PORT,
             JSMPEG_PORT,
+            RELAY_PORT,
             GO2RTC_PORT,
             INTERNAL_PORT,
             EXTERNAL_PORT,

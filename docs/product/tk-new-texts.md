@@ -26,6 +26,29 @@
 
 В столбце «Вопрос» стоит номер вопроса из [словаря](tk-glossary.md). После ответа владельца найдите здесь все строки с этим номером и поменяйте слово в файле `web/public/locales/tk`, ключ указан в первом столбце. Вопрос 1 (форма кнопки) отмечен только у кнопок. Одинаковые настройки общие и настройки камеры показаны один раз.
 
+## Экран смены первого пароля (`components/auth.json`, 2.01.2027)
+
+Черновик, носитель языка не проверял. Слова «parol», «ýatda saklamak», «çykmak»
+и «arhiw» взяты из словаря. Не уверены: «paroly saýlamak» (придумать пароль),
+«parol täzelenende» (при сбросе пароля; в словаре для сброса «başa gaýtarmak»,
+о пароле так не говорят) и «ýatda saklap dowam etmek» на кнопке.
+
+| Ключ | Русский | Туркменский |
+| --- | --- | --- |
+| `firstPassword.title` | Придумайте свой пароль | Öz parolyňyzy saýlaň |
+| `firstPassword.description` | Вы вошли с первым паролем. Его создала программа при установке или сбросе. Замените его своим, и откроются камеры и архив. | Siz ilkinji parol bilen girdiňiz. Ony programma gurlanda ýa-da parol täzelenende programma döretdi. Ony öz parolyňyz bilen çalşyň, şonda kameralar we arhiw açylar. |
+| `firstPassword.old` | Старый пароль | Köne parol |
+| `firstPassword.oldHint` | Тот, что программа показала при установке или сбросе. | Programma gurlanda ýa-da parol täzelenende görkezilen parol. |
+| `firstPassword.new` | Новый пароль | Täze parol |
+| `firstPassword.newHint` | Не меньше 12 символов. Не берите простые слова, годы и ряды клавиш. | Azyndan 12 belgi. Ýönekeý sözleri, ýyllary we klawişleriň hataryny ulanmaň. |
+| `firstPassword.repeat` | Повторите новый пароль | Täze paroly gaýtadan giriziň |
+| `firstPassword.save` | Сохранить и продолжить | Ýatda saklap dowam etmek |
+| `firstPassword.logout` | Выйти | Çykmak |
+| `firstPassword.errors.oldRequired` | Введите старый пароль | Köne paroly giriziň |
+| `firstPassword.errors.oldWrong` | Старый пароль неверный | Köne parol nädogry |
+| `firstPassword.errors.notSaved` | Пароль не сохранён. Проверьте связь с сервером и свободное место на его диске, потом попробуйте снова. | Parol ýatda saklanmady. Serwer bilen aragatnaşygy we onuň diskindäki boş ýeri barlaň, soňra gaýtadan synanyşyň. |
+| `firstPassword.errors.same` | Новый пароль должен отличаться от старого | Täze parol köne paroldan tapawutly bolmaly |
+
 ## Настройки камеры и общие настройки (`config/cameras.json`, те же ключи есть в `config/global.json`)
 
 | Ключ | Русский | Туркменский | Вопрос |
