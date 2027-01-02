@@ -515,7 +515,7 @@
     "description": "FFmpeg sazlamalary: programmanyň ýeri, parametrler, enjam tizleşdirmesi we her roluň çykyş parametrleri.",
     "path": {
       "label": "FFmpeg-iň ýeri",
-      "description": "Ulanyljak FFmpeg wersiýasy: «default» ýa-da programma bilen gelýän başga wersiýa («7.0» ýa-da «8.0»)."
+      "description": "Ulanyljak FFmpeg wersiýasy. Programma bir wersiýa bilen gelýär, şonuň üçin «default» goýuň."
     },
     "global_args": {
       "label": "FFmpeg-iň umumy parametrleri",

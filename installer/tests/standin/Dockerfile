@@ -6,6 +6,8 @@ FROM debian:12
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 python3-pip >/dev/null && rm -rf /var/lib/apt/lists/*
 RUN pip install -q --break-system-packages --root-user-action=ignore filelock==3.16.1
 COPY app.py storage.py /app/
+# build-kit.sh refuses an image without the licence collector
+COPY collect.py /opt/frigate/licenses/
 RUN mkdir -p /app/frigate && touch /app/frigate/__init__.py \
  && printf 'CONFIG_DIR = "/config"\nREGEX_URL_USERINFO = r"(?<=://)[^/@]*(?=@)"\n' > /app/frigate/const.py
 ARG V

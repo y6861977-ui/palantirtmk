@@ -164,7 +164,7 @@
     "description": "Camera stream inputs and FFmpeg options, including binary path, args, hwaccel, and per-role output args.",
     "path": {
       "label": "FFmpeg path",
-      "description": "FFmpeg version to use: \"default\" or another version that comes with the program (\"7.0\" or \"8.0\")."
+      "description": "FFmpeg version to use. The program comes with one version, so keep \"default\"."
     },
     "global_args": {
       "label": "FFmpeg global arguments",

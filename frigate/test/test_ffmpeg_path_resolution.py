@@ -1,10 +1,13 @@
 """Tests for ffmpeg.path, which only accepts builds that come with the program."""
 
 import os
+import re
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
+from frigate.config import FrigateConfig
 from frigate.util import config as config_util
 from frigate.util.config import (
     _warn_ignored_ffmpeg_path,
@@ -12,6 +15,94 @@ from frigate.util.config import (
     resolve_ffmpeg_path,
     service_is_granular_root,
 )
+
+REPO = Path(__file__).parents[2]
+
+
+# the finished image has no build scripts next to the program
+@unittest.skipUnless(
+    (REPO / "docker/main/Dockerfile").is_file(), "needs the repository"
+)
+class TestShippedVersions(unittest.TestCase):
+    """The versions in the image, and files that name one that was removed."""
+
+    def setUp(self) -> None:
+        _warn_ignored_ffmpeg_path.cache_clear()
+        dockerfile = (REPO / "docker/main/Dockerfile").read_text("utf-8")
+        values = dict(
+            re.findall(r'^ENV (\w+_FFMPEG_VERSIONS?)="(.*)"$', dockerfile, re.M)
+        )
+        self.default = values["DEFAULT_FFMPEG_VERSION"]
+        self.included = (
+            values["INCLUDED_FFMPEG_VERSIONS"]
+            .replace("${DEFAULT_FFMPEG_VERSION}", self.default)
+            .split(":")
+        )
+        for name, value in (
+            ("DEFAULT_FFMPEG_VERSION", self.default),
+            ("INCLUDED_FFMPEG_VERSIONS", self.included),
+        ):
+            patcher = patch.object(config_util, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_the_list_names_what_is_installed(self) -> None:
+        script = (REPO / "docker/main/install_deps.sh").read_text("utf-8")
+        for arch in ("amd64", "arm64"):
+            with self.subTest(arch=arch):
+                start = script.index(f"# ffmpeg -> {arch}")
+                block = script[start : script.index("\nfi\n", start)]
+                installed = re.findall(r"^\s+install_ffmpeg (\S+)", block, re.M)
+                self.assertEqual(sorted(installed), sorted(self.included))
+
+    def test_no_code_names_a_folder_that_is_not_in_the_image(self) -> None:
+        named = {}
+        for folder in ("frigate", "docker/main", "docker/ffmpeg"):
+            for path in (REPO / folder).rglob("*"):
+                if not path.is_file() or "test" in path.relative_to(REPO).parts:
+                    continue
+                text = path.read_bytes().decode("utf-8", "ignore")
+                for version in re.findall(r"/usr/lib/ffmpeg/(\d+\.\d+)", text):
+                    named[str(path)] = version
+        # the folder of the export is fixed, so an empty result is a broken search
+        self.assertIn(self.default, named.values())
+        self.assertLessEqual(set(named.values()), set(self.included), named)
+
+    def test_a_removed_version_starts_with_the_default(self) -> None:
+        for path in ("7.0", "5.0", "/usr/lib/ffmpeg/7.0"):
+            for place in ("ffmpeg", "cameras.gate.ffmpeg"):
+                with self.subTest(path=path, place=place):
+                    self.start(path, place)
+
+    def start(self, path: str, place: str) -> None:
+        gate = {
+            "ffmpeg": {
+                "inputs": [{"path": "rtsp://10.0.0.1:554/gate", "roles": ["detect"]}]
+            },
+            "detect": {"height": 1080, "width": 1920, "fps": 5},
+        }
+        config = {"mqtt": {"host": "mqtt"}, "cameras": {"gate": gate}}
+        if place == "ffmpeg":
+            config["ffmpeg"] = {"path": path}
+        else:
+            gate["ffmpeg"]["path"] = path
+
+        with self.assertLogs("frigate", "WARNING") as logs:
+            result = FrigateConfig.parse_object(config, install=True)
+
+        self.assertFalse(result.safe_mode)
+        self.assertTrue(result.cameras["gate"].enabled)
+        self.assertEqual(
+            result.cameras["gate"].ffmpeg.ffmpeg_path,
+            f"/usr/lib/ffmpeg/{self.default}/bin/ffmpeg",
+        )
+        # the Health tab lists it, the log says what happened
+        self.assertEqual(result.ignored_settings, [f"{place}.path"])
+        version = path.rsplit("/", 1)[-1]
+        self.assertIn(
+            f"FFmpeg {version} was removed, the program uses {self.default} instead",
+            "\n".join(logs.output),
+        )
 
 
 class TestBundledFfmpeg(unittest.TestCase):

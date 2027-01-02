@@ -418,7 +418,7 @@
     "ffmpeg": {
         "path": {
             "label": "FFmpeg 경로",
-            "description": "사용할 FFmpeg 바이너리 경로 또는 버전 별칭(\"7.0\" 또는 \"8.0\")입니다."
+            "description": "사용할 FFmpeg 바이너리 경로 또는 버전 별칭(\"8.0\")입니다."
         },
         "global_args": {
             "label": "FFmpeg 글로벌 인수",

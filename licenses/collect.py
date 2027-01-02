@@ -5,12 +5,16 @@ inside the finished image.
 
     collect.py installed           add the Python and Debian parts of this image
     collect.py export > file.tar   everything for the installation kit
-    collect.py sources DIRECTORY   download the source archives for the kit
+    collect.py check               fail if a license text or a source is missing
+    collect.py sources DIRECTORY   download the sources for the kit, needs git
 """
 
 import argparse
+import base64
 import hashlib
+import html
 import importlib.metadata
+import io
 import json
 import os
 import re
@@ -18,7 +22,12 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -44,6 +53,8 @@ LICENSE_BY_TEXT = {
 # components.json describes only this image. The others contain more, for example
 # the FFmpeg with GPL parts that the Jetson image builds for itself.
 KIT_VARIANT = "standard"
+# Tells the kit builder that something is missing, unlike a crash of this script.
+MISSING_EXIT = 3
 
 
 def declared_license(metadata: Any) -> str:
@@ -299,33 +310,231 @@ def export(root: Path, stream: BinaryIO) -> None:
                 archive.add(text, f"licenses/debian/{Path(text).parent.name}.txt")
 
 
-def download_sources(root: Path, output: Path) -> list[str]:
-    """Download the listed source archives and return the parts without one."""
-    output.mkdir(parents=True, exist_ok=True)
-    checksums = []
-    incomplete = []
+def open_url(url: str, login: str = "") -> Any:
+    """Open an address, trying again when the server does not answer."""
+    request = urllib.request.Request(url, headers={"User-Agent": "collect.py"})
+    if login:
+        token = base64.b64encode(login.encode()).decode()
+        request.add_header("Authorization", f"Basic {token}")
+    for wait in (2, 10, 0):
+        try:
+            return urllib.request.urlopen(request, timeout=60)
+        except (urllib.error.URLError, TimeoutError) as error:
+            # a page that does not exist will not exist in ten seconds either
+            if not wait or getattr(error, "code", 500) in (401, 403, 404, 410):
+                raise
+            time.sleep(wait)
 
+
+def fetch_archive(entry: dict[str, Any], target: Path) -> None:
+    """Download one file and compare it with the checksum of the entry."""
+    with open_url(entry["url"]) as reply, target.open("wb") as file:
+        shutil.copyfileobj(reply, file)
+    expected, found = entry["sha256"], sha256(target)
+    if expected != found:
+        raise ValueError(f"checksum {expected} expected, {found} received")
+
+
+def fetch_commit(entry: dict[str, Any], target: Path) -> None:
+    """Pack the files of one Git commit. The commit id is their checksum."""
+    commit = entry["commit"]
+    with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+
+        def git(*command: str) -> bytes:
+            result = subprocess.run(
+                ["git", "-C", folder, *command],
+                capture_output=True,
+                timeout=1800,
+                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            )
+            if result.returncode:
+                error = result.stderr.decode("utf-8", "replace").strip()
+                raise OSError(error[-300:] or f"git {command[0]} failed")
+            return result.stdout
+
+        git("init", "--quiet", "--bare")
+        # give up on a server that stopped sending; large projects take minutes
+        # before the first byte
+        git("config", "http.lowSpeedLimit", "1000")
+        git("config", "http.lowSpeedTime", "300")
+        # names that Windows refuses are fine, the files never leave the archive
+        git("config", "core.protectNTFS", "false")
+        for wait in (2, 10, 0):
+            try:
+                git("fetch", "--quiet", "--depth", "1", entry["git"], commit)
+                break
+            except OSError:
+                if not wait:
+                    raise
+                time.sleep(wait)
+        # projects leave files out of their release archives, we hand over all
+        (Path(folder) / "info").mkdir(exist_ok=True)
+        (Path(folder) / "info" / "attributes").write_text(
+            "* -export-ignore -export-subst -text\n", "utf-8"
+        )
+        git(
+            "archive",
+            "--format=tar.gz",
+            f"--prefix={target.name.split('.tar')[0]}/",
+            f"--output={target}",
+            commit,
+            *entry.get("paths", []),
+        )
+
+
+def fetch_revision(entry: dict[str, Any], target: Path) -> None:
+    """Pack one Subversion revision, read over HTTP without a svn program."""
+    base, login = entry["svn"], entry.get("login", "")
+
+    def read(path: str) -> bytes:
+        with open_url(base + path, login) as reply:
+            return bytes(reply.read())
+
+    def files(folder: str) -> list[str]:
+        found = []
+        for link in re.findall(r'<li><a href="([^"]+)">', read(folder).decode()):
+            path = folder + html.unescape(link)
+            if link != "../":
+                found += files(path) if path.endswith("/") else [path]
+        return found
+
+    checksum = hashlib.sha256()
+    with tarfile.open(target, "w:gz") as archive:
+        for path in sorted(files("")):
+            content = read(path)
+            name = urllib.parse.unquote(path)
+            checksum.update(f"{hashlib.sha256(content).hexdigest()}  {name}\n".encode())
+            member = tarfile.TarInfo(f"{target.name.split('.tar')[0]}/{name}")
+            member.size = len(content)
+            archive.addfile(member, io.BytesIO(content))
+    if checksum.hexdigest() != entry["sha256"]:
+        raise ValueError(
+            f"checksum {entry['sha256']} expected, {checksum.hexdigest()} received"
+        )
+
+
+def sha256(path: Path) -> str:
+    """Return the checksum of a file."""
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def source_entries(root: Path) -> list[tuple[str, str, Any, dict[str, Any]]]:
+    """List every source to hand over: file name, origin, how to fetch it, entry."""
+    result = []
     for item in read_json(root / "components.json"):
         if not item["share_source"]:
             continue
-        if item.get("source_incomplete"):
-            incomplete.append(f"{item['name']}: {item.get('note', '')}")
-        for url in item.get("archives", []):
-            target = output / f"{item['id']}-{url.rsplit('/', 1)[-1]}"
-            if not target.exists():
-                part = target.with_name(target.name + ".part")
-                with urllib.request.urlopen(url, timeout=60) as reply:
-                    with part.open("wb") as file:
-                        shutil.copyfileobj(reply, file)
-                part.replace(target)
-            digest = hashlib.sha256(target.read_bytes()).hexdigest()
-            checksums.append(f"{digest}  {target.name}  {url}")
+        entries = list(item.get("archives", []))
+        if item.get("source_list"):
+            # not read_json: a list that is not there must not count as empty
+            path = root / "source-lists" / item["source_list"]
+            entries += json.loads(path.read_text("utf-8"))
 
+        for entry in entries:
+            if "git" in entry:
+                origin = f"{entry['git']} {entry['commit']}"
+                name = f"{entry['name']}-{entry['commit'][:12]}.tar.gz"
+                fetch: Any = fetch_commit
+            elif "svn" in entry:
+                origin = entry["svn"]
+                name = f"{entry['name']}-r{entry['revision']}.tar.gz"
+                fetch = fetch_revision
+            else:
+                origin = entry["url"]
+                name = entry.get("name") or origin.rsplit("/", 1)[-1]
+                fetch = fetch_archive
+            folder = f"{item['id']}/" if item.get("source_list") else f"{item['id']}-"
+            result.append((folder + name, origin, fetch, entry))
+            for path, part in entry.get("submodules", {}).items():
+                label = f"{entry['name']}-{path.replace('/', '-')}"
+                result.append(
+                    (
+                        f"{folder}{label}-{part['commit'][:12]}.tar.gz",
+                        f"{part['git']} {part['commit']}, goes to {path} "
+                        f"in {entry['name']}",
+                        fetch_commit,
+                        part,
+                    )
+                )
+    return result
+
+
+def missing_sources(root: Path) -> list[str]:
+    """Name the parts whose source we cannot hand over in full."""
+    return [
+        f"{item['name']}: {item.get('note', '')}"
+        for item in read_json(root / "components.json")
+        if item["share_source"] and item.get("source_incomplete")
+    ]
+
+
+def missing_texts(root: Path) -> list[str]:
+    """Name the packages of this image that have no license text."""
+    return [
+        item["id"]
+        for kind in ("python", "npm", "debian")
+        for item in read_json(root / kind / "index.json")
+        if not item["texts"]
+    ]
+
+
+def check(root: Path) -> list[str]:
+    """Return why no kit may be built from this image, or an empty list."""
+    problems = []
+    if image_variant() != KIT_VARIANT:
+        problems.append(f"the image is '{image_variant()}', not '{KIT_VARIANT}'")
+    for kind in ("python", "npm", "debian"):
+        # an empty list means that the image build did not collect anything
+        if not read_json(root / kind / "index.json"):
+            problems.append(f"the list of the {kind} packages is missing")
+    problems += [f"no license text: {name}" for name in missing_texts(root)]
+    for item in read_json(root / "components.json"):
+        for text in item["texts"]:
+            if not (root / "texts" / text).is_file():
+                problems.append(f"no license text: {item['name']}, {text}")
+    problems += [f"source is missing: {name}" for name in missing_sources(root)]
+    problems += [
+        f"the source list is for another version: {text}"
+        for text in changed_versions(
+            read_json(root / "components.json"),
+            read_json(root / "python" / "index.json"),
+        )
+    ]
+    return problems
+
+
+def download_sources(root: Path, output: Path) -> list[str]:
+    """Download the listed sources and return what is still missing."""
+    output.mkdir(parents=True, exist_ok=True)
+
+    def download(source: tuple[str, str, Any, dict[str, Any]]) -> tuple[str, str]:
+        name, origin, fetch, entry = source
+        target = output / name
+        target.parent.mkdir(exist_ok=True)
+        # its own folder, so that nothing half finished looks like a source
+        with tempfile.TemporaryDirectory(dir=output) as folder:
+            part = Path(folder) / target.name
+            try:
+                fetch(entry, part)
+            except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+                return "", f"{name} from {origin}: {error}"
+            part.replace(target)
+        print(f"{name}", file=sys.stderr)
+        return f"{sha256(target)}  {name}  {origin}", ""
+
+    with ThreadPoolExecutor(6) as pool:
+        results = list(pool.map(download, source_entries(root)))
+
+    missing = missing_sources(root) + [error for _, error in results if error]
     patch = root / "nginx-vod-module" / "palantirtmk.patch"
     shutil.copyfile(patch, output / "nginx-vod-module-palantirtmk.patch")
-    (output / "SOURCES.txt").write_text("\n".join(checksums) + "\n", "utf-8")
-    (output / "MISSING.txt").write_text("\n".join(incomplete) + "\n", "utf-8")
-    return incomplete
+    for name, lines in (
+        ("SOURCES.txt", [line for line, _ in results if line]),
+        ("MISSING.txt", missing),
+    ):
+        (output / name).write_text("".join(f"{line}\n" for line in lines), "utf-8")
+    return missing
 
 
 def main() -> None:
@@ -334,6 +543,7 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("installed")
     commands.add_parser("export")
+    commands.add_parser("check")
     commands.add_parser("sources").add_argument("directory", type=Path)
     arguments = parser.parse_args()
 
@@ -344,8 +554,14 @@ def main() -> None:
     elif arguments.command == "export":
         export(HERE, sys.stdout.buffer)
     else:
-        for line in download_sources(HERE, arguments.directory):
-            print(f"not complete: {line}", file=sys.stderr)
+        if arguments.command == "check":
+            problems = check(HERE)
+        else:
+            problems = download_sources(HERE, arguments.directory)
+        for line in problems:
+            print(f"missing: {line}", file=sys.stderr)
+        if problems:
+            raise SystemExit(MISSING_EXIT)
 
 
 if __name__ == "__main__":

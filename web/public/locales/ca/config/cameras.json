@@ -164,7 +164,7 @@
         "description": "Les entrades de flux de càmera i les opcions del FFmpeg, incloent-hi el camí binari, els arguments, l'hwaccel i els arguments de sortida per rol.",
         "path": {
             "label": "Ruta FFmpeg",
-            "description": "Ruta al binari FFmpeg a usar o un àlies de versió («7.0» o «8.0»)."
+            "description": "Ruta al binari FFmpeg a usar o un àlies de versió («8.0»)."
         },
         "global_args": {
             "label": "Arguments globals del FFmpeg",

@@ -51,6 +51,17 @@ class TestFfmpegPresets(unittest.TestCase):
             " ".join(frigate_config.cameras["back"].ffmpeg_cmds[0]["cmd"])
         )
 
+    def test_ffmpeg_hwaccel_amf_scales_with_a_filter_that_exists(self):
+        ffmpeg = self.default_ffmpeg["cameras"]["back"]["ffmpeg"]
+        ffmpeg["hwaccel_args"] = "preset-amd-amf"
+        frigate_config = FrigateConfig(**self.default_ffmpeg)
+        cmd = frigate_config.cameras["back"].ffmpeg_cmds[0]["cmd"]
+        # hwdownload only gives the format that the surface has on the card
+        self.assertEqual(
+            cmd[cmd.index("-vf") + 1],
+            "fps=5,hwupload,vpp_amf=w=1920:h=1080:format=nv12,hwdownload,format=nv12",
+        )
+
     def test_ffmpeg_hwaccel_apple_preset_decodes_every_stream(self):
         self.default_ffmpeg["cameras"]["back"]["ffmpeg"]["hwaccel_args"] = (
             "preset-apple-silicon-h265"
