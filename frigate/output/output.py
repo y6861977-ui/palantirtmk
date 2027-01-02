@@ -34,7 +34,11 @@ from frigate.const import (
 from frigate.output.birdseye import Birdseye
 from frigate.output.camera import JsmpegCamera
 from frigate.output.preview import PreviewRecorder
-from frigate.output.stream_relay import _go2rtc_api_base, serve_relay
+from frigate.output.stream_relay import (
+    _go2rtc_api_base,
+    go2rtc_media_port,
+    serve_relay,
+)
 from frigate.output.ws_auth import ws_has_camera_access
 from frigate.stream_control import CLOSE_STREAMS_TOPIC, StreamRegistry
 from frigate.util.image import SharedMemoryFrameManager, get_blank_yuv_frame
@@ -155,6 +159,7 @@ class OutputProcess(FrigateProcess):
             _go2rtc_api_base(self.config),
             stream_registry,
             8083,
+            go2rtc_media_port(self.config),
             on_fatal=lambda: os._exit(1),
         )
         stream_close_subscriber = ConfigSubscriber(CLOSE_STREAMS_TOPIC, exact=True)

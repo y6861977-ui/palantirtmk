@@ -74,6 +74,40 @@ class TestAnalyticsReporter(unittest.TestCase):
     def advance(self, seconds: float) -> None:
         self.now += seconds
 
+    def reporter_without_url(self) -> AnalyticsReporter:
+        reporter = self.reporter()
+        reporter.url = None
+        return reporter
+
+    def test_no_address_means_no_report_is_sent(self):
+        self.holder = ConfigHolder(make_config({"telemetry": {"analytics": True}}))
+        self.seed_state()
+        reporter = self.reporter_without_url()
+
+        reporter.tick()
+
+        self.send.assert_not_called()
+        self.assertEqual(self.send.call_count, 0)
+
+    def test_report_goes_to_the_configured_address(self):
+        self.holder = ConfigHolder(
+            make_config(
+                {
+                    "telemetry": {
+                        "analytics": True,
+                        "analytics_url": "https://own.example/collect",
+                    }
+                }
+            )
+        )
+        self.seed_state()
+        reporter = self.reporter_without_url()
+        self.advance(FIRST_DELAY_S[0])
+
+        reporter.tick()
+
+        self.assertEqual(self.send.call_args.args[0], "https://own.example/collect")
+
     def test_waits_for_the_startup_delay_then_sends(self):
         self.seed_state()
         reporter = self.reporter()

@@ -52,6 +52,7 @@ from frigate.const import (
     EXPORT_DIR,
     FACE_DIR,
     MODEL_CACHE_DIR,
+    PRODUCT_NAME,
     RECORD_DIR,
     THUMB_DIR,
     TRIGGER_DIR,
@@ -256,7 +257,7 @@ class FrigateApp:
                 return
 
             logger.error(
-                "Frigate is running as uid %s, gid %s and can't write to %s. Make "
+                f"{PRODUCT_NAME} is running as uid %s, gid %s and can't write to %s. Make "
                 "sure it exists and is owned by that user, see "
                 "https://docs.frigate.video/configuration/non_root#custom-database-location",
                 os.getuid(),
@@ -776,7 +777,7 @@ class FrigateApp:
                 ).execute()
 
     def start(self) -> None:
-        logger.info(f"Starting Frigate ({VERSION})")
+        logger.info(f"Starting {PRODUCT_NAME} ({VERSION})")
 
         # Ensure global state.
         self.ensure_dirs()
