@@ -1,19 +1,8 @@
-import type ApexCharts from "apexcharts";
-
-// apexcharts declares this type but does not export it
-export type ApexAxisChartSeries = NonNullable<
-  ApexCharts.ApexDrilldownSeries["series"]
->;
-
-export type GraphDataPoint = {
-  x: Date;
-  y: number;
-};
-
-export type GraphData = {
+/** Values over time. Each x is the number of the update, values may be text. */
+export type GraphSeries = {
   name?: string;
-  data: GraphDataPoint[];
-};
+  data: { x: number; y: number | string }[];
+}[];
 
 export type Threshold = {
   warning: number;

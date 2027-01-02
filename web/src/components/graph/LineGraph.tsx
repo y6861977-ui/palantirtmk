@@ -1,160 +1,91 @@
-import { useTheme } from "@/context/theme-provider";
-import { useDateLocale } from "@/hooks/use-date-locale";
+import { useGraphTime } from "@/hooks/use-graph-time";
 import { FrigateConfig } from "@/types/frigateConfig";
-import { ApexAxisChartSeries } from "@/types/graph";
-import { formatUnixTimestampToDateTime } from "@/utils/dateUtil";
-import { useCallback, useEffect, useMemo, useRef } from "react";
-import ApexCharts from "apexcharts";
-import Chart from "react-apexcharts";
+import { GraphSeries } from "@/types/graph";
+import { alignSeries } from "@/utils/graphUtil";
+import { useCallback, useMemo } from "react";
 import { isMobileOnly } from "react-device-detect";
 import { useTranslation } from "react-i18next";
 import { MdCircle } from "react-icons/md";
 import useSWR from "swr";
-import { useTimeFormat } from "@/hooks/use-date-utils";
+import { TimeChart } from "./TimeChart";
 
 const GRAPH_COLORS = ["#5C7CFA", "#ED5CFA", "#FAD75C"];
 
+type StatsLineChartProps = {
+  label: string;
+  unit: string;
+  updateTimes: number[];
+  /** The number of the first update in the data. */
+  firstUpdate: number;
+  data: GraphSeries;
+};
+function StatsLineChart({
+  label,
+  unit,
+  updateTimes,
+  firstUpdate,
+  data,
+}: StatsLineChartProps) {
+  const { data: config } = useSWR<FrigateConfig>("config", {
+    revalidateOnFocus: false,
+  });
+  const formatTime = useGraphTime(config, "HourMinute");
+  const formatPosition = useCallback(
+    (position: number) => formatTime(updateTimes[position - firstUpdate]),
+    [formatTime, updateTimes, firstUpdate],
+  );
+  const formatValue = useCallback((value: number) => `${value}${unit}`, [unit]);
+
+  const { positions, series } = useMemo(() => {
+    const { positions, values } = alignSeries(data);
+    return {
+      positions,
+      series: data.map(({ name }, index) => ({
+        name: name ?? "",
+        color: GRAPH_COLORS[index],
+        values: values[index],
+      })),
+    };
+  }, [data]);
+
+  return (
+    <TimeChart
+      kind="line"
+      label={label}
+      positions={positions}
+      series={series}
+      ticks={isMobileOnly ? 2 : 3}
+      height={130}
+      formatPosition={formatPosition}
+      formatValue={formatValue}
+    />
+  );
+}
+
 type CameraLineGraphProps = {
-  graphId: string;
   unit: string;
   dataLabels: string[];
   updateTimes: number[];
-  data: ApexAxisChartSeries;
-  isActive?: boolean;
+  data: GraphSeries;
 };
 export function CameraLineGraph({
-  graphId,
   unit,
   dataLabels,
   updateTimes,
   data,
-  isActive = true,
 }: CameraLineGraphProps) {
   const { t } = useTranslation(["views/system", "common"]);
-  const { data: config } = useSWR<FrigateConfig>("config", {
-    revalidateOnFocus: false,
-  });
 
-  const lastValues = useMemo<number[] | undefined>(() => {
+  const lastValues = useMemo(() => {
     if (!dataLabels || !data || data.length == 0) {
       return undefined;
     }
 
     return dataLabels.map(
       (_, labelIdx) =>
-        // @ts-expect-error y is valid
         data[labelIdx].data[data[labelIdx].data.length - 1]?.y ?? 0,
-    ) as number[];
+    );
   }, [data, dataLabels]);
-
-  const { theme, systemTheme } = useTheme();
-
-  const locale = useDateLocale();
-
-  const timeFormat = useTimeFormat(config);
-  const format = useMemo(() => {
-    return t(`time.formattedTimestampHourMinute.${timeFormat}`, {
-      ns: "common",
-    });
-  }, [t, timeFormat]);
-
-  const updateTimesRef = useRef(updateTimes);
-  useEffect(() => {
-    updateTimesRef.current = updateTimes;
-  }, [updateTimes]);
-
-  const formatTime = useCallback(
-    (val: unknown) => {
-      const times = updateTimesRef.current;
-      const ts = times[Math.round(val as number)];
-      if (isNaN(ts)) {
-        return "";
-      }
-      return formatUnixTimestampToDateTime(ts, {
-        timezone: config?.ui.timezone,
-        date_format: format,
-        locale,
-      });
-    },
-    [config?.ui.timezone, format, locale],
-  );
-
-  const options = useMemo(() => {
-    return {
-      chart: {
-        id: graphId,
-        selection: {
-          enabled: false,
-        },
-        toolbar: {
-          show: false,
-        },
-        zoom: {
-          enabled: false,
-        },
-      },
-      colors: GRAPH_COLORS,
-      grid: {
-        show: false,
-      },
-      legend: {
-        show: false,
-      },
-      dataLabels: {
-        enabled: false,
-      },
-      stroke: {
-        width: 1,
-      },
-      tooltip: {
-        theme: systemTheme || theme,
-      },
-      markers: {
-        size: 0,
-      },
-      xaxis: {
-        tickAmount: isMobileOnly ? 2 : 3,
-        tickPlacement: "on",
-        labels: {
-          rotate: 0,
-          formatter: formatTime,
-          style: {
-            colors: "#6B6B6B",
-          },
-        },
-        axisBorder: {
-          show: false,
-        },
-        axisTicks: {
-          show: false,
-        },
-      },
-      yaxis: {
-        show: true,
-        labels: {
-          formatter: (val: number) => Math.ceil(val).toString(),
-          style: {
-            colors: "#6B6B6B",
-          },
-        },
-        min: 0,
-      },
-    } as ApexCharts.ApexOptions;
-  }, [graphId, systemTheme, theme, formatTime]);
-
-  useEffect(() => {
-    ApexCharts.exec(graphId, "updateOptions", options, true, true);
-  }, [graphId, options]);
-
-  const hasBeenActive = useRef(isActive);
-  useEffect(() => {
-    if (isActive && hasBeenActive.current === false) {
-      ApexCharts.exec(graphId, "updateSeries", data, true);
-    }
-    hasBeenActive.current = isActive;
-    // only replay animation on visibility change, not data updates
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isActive, graphId]);
 
   return (
     <div className="flex w-full flex-col">
@@ -177,146 +108,33 @@ export function CameraLineGraph({
           ))}
         </div>
       )}
-      <Chart type="line" options={options} series={data} height="120" />
+      <StatsLineChart
+        label={data.map(({ name }) => name).join(", ")}
+        unit={unit}
+        updateTimes={updateTimes}
+        firstUpdate={0}
+        data={data}
+      />
     </div>
   );
 }
 
 type EventsPerSecondLineGraphProps = {
-  graphId: string;
   unit: string;
   name: string;
   updateTimes: number[];
-  data: ApexAxisChartSeries;
-  isActive?: boolean;
+  data: GraphSeries;
 };
 export function EventsPerSecondsLineGraph({
-  graphId,
   unit,
   name,
   updateTimes,
   data,
-  isActive = true,
 }: EventsPerSecondLineGraphProps) {
-  const { data: config } = useSWR<FrigateConfig>("config", {
-    revalidateOnFocus: false,
-  });
-
-  const { theme, systemTheme } = useTheme();
-
-  const lastValue = useMemo<number>(
-    // @ts-expect-error y is valid
+  const lastValue = useMemo(
     () => data[0].data[data[0].data.length - 1]?.y ?? 0,
     [data],
   );
-
-  const locale = useDateLocale();
-  const { t } = useTranslation(["common"]);
-
-  const timeFormat = useTimeFormat(config);
-  const format = useMemo(() => {
-    return t(`time.formattedTimestampHourMinute.${timeFormat}`, {
-      ns: "common",
-    });
-  }, [t, timeFormat]);
-
-  const updateTimesRef = useRef(updateTimes);
-  useEffect(() => {
-    updateTimesRef.current = updateTimes;
-  }, [updateTimes]);
-
-  const formatTime = useCallback(
-    (val: unknown) => {
-      const times = updateTimesRef.current;
-      const ts = times[Math.round(val as number) - 1];
-      if (isNaN(ts)) {
-        return "";
-      }
-      return formatUnixTimestampToDateTime(ts, {
-        timezone: config?.ui.timezone,
-        date_format: format,
-        locale,
-      });
-    },
-    [config?.ui.timezone, format, locale],
-  );
-
-  const options = useMemo(() => {
-    return {
-      chart: {
-        id: graphId,
-        selection: {
-          enabled: false,
-        },
-        toolbar: {
-          show: false,
-        },
-        zoom: {
-          enabled: false,
-        },
-      },
-      colors: GRAPH_COLORS,
-      grid: {
-        show: false,
-      },
-      legend: {
-        show: false,
-      },
-      dataLabels: {
-        enabled: false,
-      },
-      stroke: {
-        width: 1,
-      },
-      tooltip: {
-        theme: systemTheme || theme,
-      },
-      markers: {
-        size: 0,
-      },
-      xaxis: {
-        tickAmount: isMobileOnly ? 2 : 3,
-        tickPlacement: "on",
-        labels: {
-          rotate: 0,
-          formatter: formatTime,
-          style: {
-            colors: "#6B6B6B",
-          },
-        },
-        axisBorder: {
-          show: false,
-        },
-        axisTicks: {
-          show: false,
-        },
-      },
-      yaxis: {
-        show: true,
-        labels: {
-          formatter: (val: number) => Math.ceil(val).toString(),
-          style: {
-            colors: "#6B6B6B",
-          },
-        },
-        min: 0,
-      },
-    } as ApexCharts.ApexOptions;
-  }, [graphId, systemTheme, theme, formatTime]);
-
-  useEffect(() => {
-    ApexCharts.exec(graphId, "updateOptions", options, true, true);
-  }, [graphId, options]);
-
-  const hasBeenActive = useRef(isActive);
-  useEffect(() => {
-    if (isActive && hasBeenActive.current === false) {
-      ApexCharts.exec(graphId, "updateSeries", data, true);
-    }
-    hasBeenActive.current = isActive;
-    // only replay animation on visibility change, not data updates
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isActive, graphId]);
 
   return (
     <div className="flex w-full flex-col">
@@ -327,7 +145,13 @@ export function EventsPerSecondsLineGraph({
           {unit}
         </div>
       </div>
-      <Chart type="line" options={options} series={data} height="120" />
+      <StatsLineChart
+        label={name}
+        unit={unit}
+        updateTimes={updateTimes}
+        firstUpdate={1}
+        data={data}
+      />
     </div>
   );
 }

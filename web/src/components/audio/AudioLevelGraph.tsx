@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useState, useCallback } from "react";
 import { MdCircle } from "react-icons/md";
-import Chart from "react-apexcharts";
-import { useTheme } from "@/context/theme-provider";
 import { useWs } from "@/api/ws";
-import { useDateLocale } from "@/hooks/use-date-locale";
-import { formatUnixTimestampToDateTime } from "@/utils/dateUtil";
 import useSWR from "swr";
 import { FrigateConfig } from "@/types/frigateConfig";
-import { useTranslation } from "react-i18next";
-import { useTimeFormat } from "@/hooks/use-date-utils";
+import { useGraphTime } from "@/hooks/use-graph-time";
+import { TimeChart } from "@/components/graph/TimeChart";
+import { isMobileOnly } from "react-device-detect";
 
 const GRAPH_COLORS = ["#3b82f6", "#ef4444"]; // RMS, dBFS
+
+const formatValue = (value: number) => value.toFixed(1);
+const formatAxis = (value: number) => Math.round(value).toString();
 
 interface AudioLevelGraphProps {
   cameraName: string;
@@ -26,8 +26,6 @@ export function AudioLevelGraph({ cameraName }: AudioLevelGraphProps) {
   const { data: config } = useSWR<FrigateConfig>("config", {
     revalidateOnFocus: false,
   });
-  const locale = useDateLocale();
-  const { t } = useTranslation(["common"]);
 
   const {
     value: { payload: audioRms },
@@ -53,15 +51,21 @@ export function AudioLevelGraph({ cameraName }: AudioLevelGraphProps) {
     }
   }, [audioRms, audioDBFS, maxDataPoints]);
 
+  const positions = useMemo(
+    () => audioData.map((point) => point.timestamp),
+    [audioData],
+  );
   const series = useMemo(
     () => [
       {
         name: "RMS",
-        data: audioData.map((p) => ({ x: p.timestamp, y: p.rms })),
+        color: GRAPH_COLORS[0],
+        values: audioData.map((point) => point.rms),
       },
       {
         name: "dBFS",
-        data: audioData.map((p) => ({ x: p.timestamp, y: p.dBFS })),
+        color: GRAPH_COLORS[1],
+        values: audioData.map((point) => point.dBFS),
       },
     ],
     [audioData],
@@ -73,74 +77,11 @@ export function AudioLevelGraph({ cameraName }: AudioLevelGraphProps) {
     return [last.rms, last.dBFS];
   }, [audioData]);
 
-  const timeFormat = useTimeFormat(config);
-  const formatString = useMemo(
-    () =>
-      t(`time.formattedTimestampHourMinuteSecond.${timeFormat}`, {
-        ns: "common",
-      }),
-    [t, timeFormat],
+  const formatTime = useGraphTime(config, "HourMinuteSecond");
+  const formatPosition = useCallback(
+    (timestamp: number) => formatTime(Math.round(timestamp / 1000)),
+    [formatTime],
   );
-
-  const formatTime = useCallback(
-    (val: unknown) => {
-      const seconds = Math.round(Number(val) / 1000);
-      return formatUnixTimestampToDateTime(seconds, {
-        timezone: config?.ui.timezone,
-        date_format: formatString,
-        locale,
-      });
-    },
-    [config?.ui.timezone, formatString, locale],
-  );
-
-  const { theme, systemTheme } = useTheme();
-
-  const options = useMemo(() => {
-    return {
-      chart: {
-        id: `${cameraName}-audio`,
-        selection: { enabled: false },
-        toolbar: { show: false },
-        zoom: { enabled: false },
-        animations: { enabled: false },
-      },
-      colors: GRAPH_COLORS,
-      grid: {
-        show: true,
-        borderColor: "#374151",
-        strokeDashArray: 3,
-        xaxis: { lines: { show: true } },
-        yaxis: { lines: { show: true } },
-      },
-      legend: { show: false },
-      dataLabels: { enabled: false },
-      stroke: { width: 1 },
-      markers: { size: 0 },
-      tooltip: {
-        theme: systemTheme || theme,
-        x: { formatter: (val: number) => formatTime(val) },
-        y: { formatter: (v: number) => v.toFixed(1) },
-      },
-      xaxis: {
-        type: "datetime",
-        labels: {
-          rotate: 0,
-          formatter: formatTime,
-          style: { colors: "#6B6B6B", fontSize: "10px" },
-        },
-        axisBorder: { show: false },
-        axisTicks: { show: false },
-      },
-      yaxis: {
-        show: true,
-        labels: {
-          formatter: (val: number) => Math.round(val).toString(),
-          style: { colors: "#6B6B6B", fontSize: "10px" },
-        },
-      },
-    } as ApexCharts.ApexOptions;
-  }, [cameraName, theme, systemTheme, formatTime]);
 
   return (
     <div className="my-4 flex flex-col">
@@ -160,7 +101,18 @@ export function AudioLevelGraph({ cameraName }: AudioLevelGraphProps) {
           ))}
         </div>
       )}
-      <Chart type="line" options={options} series={series} />
+      <TimeChart
+        kind="line"
+        label="RMS, dBFS"
+        positions={positions}
+        series={series}
+        ticks={isMobileOnly ? 2 : 4}
+        height={{ ratio: 1.618 }}
+        grid
+        formatPosition={formatPosition}
+        formatValue={formatValue}
+        formatAxis={formatAxis}
+      />
     </div>
   );
 }

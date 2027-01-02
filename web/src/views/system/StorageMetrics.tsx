@@ -158,11 +158,7 @@ export default function StorageMetrics({
               </PopoverContent>
             </Popover>
           </div>
-          <StorageGraph
-            graphId="general-recordings"
-            used={totalStorage.camera}
-            total={totalStorage.total}
-          />
+          <StorageGraph used={totalStorage.camera} total={totalStorage.total} />
           {earliestDate && (
             <div className="mt-2 text-xs text-primary-variant">
               <span className="font-medium">
@@ -175,7 +171,6 @@ export default function StorageMetrics({
         <div className="flex-col rounded-lg bg-background_alt p-2.5 md:rounded-2xl">
           <div className="mb-5">/tmp/cache</div>
           <StorageGraph
-            graphId="general-cache"
             used={stats.service.storage["/tmp/cache"]["used"]}
             total={stats.service.storage["/tmp/cache"]["total"]}
           />
@@ -247,7 +242,6 @@ export default function StorageMetrics({
             </div>
           </div>
           <StorageGraph
-            graphId="general-shared-memory"
             used={stats.service.storage["/dev/shm"]["used"]}
             total={stats.service.storage["/dev/shm"]["total"]}
           />
@@ -258,7 +252,6 @@ export default function StorageMetrics({
       </div>
       <div className="mt-4 bg-background_alt p-2.5 md:rounded-2xl">
         <CombinedStorageGraph
-          graphId={`single-storage`}
           cameraStorage={cameraStorage}
           totalStorage={totalStorage}
         />

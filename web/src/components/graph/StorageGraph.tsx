@@ -1,89 +1,11 @@
-import { useTheme } from "@/context/theme-provider";
-import { useEffect, useMemo } from "react";
-import ApexCharts from "apexcharts";
-import Chart from "react-apexcharts";
 import { getUnitSize } from "@/utils/storageUtil";
 
 type StorageGraphProps = {
-  graphId: string;
   used: number;
   total: number;
 };
-export function StorageGraph({ graphId, used, total }: StorageGraphProps) {
-  const { theme, systemTheme } = useTheme();
-
-  const options = useMemo(() => {
-    return {
-      chart: {
-        id: graphId,
-        background: (systemTheme || theme) == "dark" ? "#404040" : "#E5E5E5",
-        selection: {
-          enabled: false,
-        },
-        toolbar: {
-          show: false,
-        },
-        zoom: {
-          enabled: false,
-        },
-      },
-      grid: {
-        show: false,
-        padding: {
-          bottom: -40,
-          top: -60,
-          left: -20,
-          right: 0,
-        },
-      },
-      legend: {
-        show: false,
-      },
-      dataLabels: {
-        enabled: false,
-      },
-      plotOptions: {
-        bar: {
-          horizontal: true,
-        },
-      },
-      states: {
-        active: {
-          filter: {
-            type: "none",
-          },
-        },
-        hover: {
-          filter: {
-            type: "none",
-          },
-        },
-      },
-      tooltip: {
-        enabled: false,
-      },
-      xaxis: {
-        axisBorder: {
-          show: false,
-        },
-        axisTicks: {
-          show: false,
-        },
-        labels: {
-          show: false,
-        },
-      },
-      yaxis: {
-        show: false,
-        min: 0,
-        max: 100,
-      },
-    } as ApexCharts.ApexOptions;
-  }, [graphId, systemTheme, theme]);
-
-  useEffect(() => {
-    ApexCharts.exec(graphId, "updateOptions", options, true, true);
-  }, [graphId, options]);
+export function StorageGraph({ used, total }: StorageGraphProps) {
+  const percent = Math.round((used / total) * 100);
 
   return (
     <div className="flex w-full flex-col gap-2.5">
@@ -95,18 +17,13 @@ export function StorageGraph({ graphId, used, total }: StorageGraphProps) {
             {getUnitSize(total)}
           </div>
         </div>
-        <div className="text-xs text-primary">
-          {Math.round((used / total) * 100)}%
-        </div>
+        <div className="text-xs text-primary">{percent}%</div>
       </div>
-      <div className="h-5 overflow-hidden rounded-md">
-        <Chart
-          type="bar"
-          options={options}
-          series={[
-            { data: [{ x: "storage", y: Math.round((used / total) * 100) }] },
-          ]}
-          height="100%"
+      <div className="h-5 overflow-hidden rounded-md bg-[#E5E5E5] dark:bg-[#404040]">
+        <div
+          data-testid="storage-used"
+          className="h-full bg-[#008FFB] opacity-85 transition-[width]"
+          style={{ width: `${Math.min(percent || 0, 100)}%` }}
         />
       </div>
     </div>

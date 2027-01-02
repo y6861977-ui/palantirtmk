@@ -1,33 +1,22 @@
-# COPYRIGHT AND TRADEMARK NOTICE
+# NOTICE ABOUT THE IMAGES IN THIS DIRECTORY
 
-The images, logos, and icons contained in this directory (the "Brand Assets") are
-proprietary to Frigate, Inc. and are NOT covered by the MIT License governing the
-rest of this repository.
+The images in this directory and in `web/public/images` show the mark of
+Palantirmk. They are drawn from `web/src/branding.ts` by
+`web/scripts/make-icons.mjs`. The former logo of Frigate is not part of them.
 
-1. TRADEMARK STATUS
-   The "Frigate" name and the accompanying logo are common law trademarks™ of
-   Frigate, Inc. Frigate, Inc. reserves all rights to these marks.
+1. THE MARK OF PALANTIRMK
+   The name "Palantirmk" and its mark identify this product. They are NOT
+   covered by the MIT License governing the source code of this repository.
+   All rights reserved.
 
-2. LIMITED PERMISSION FOR USE
-   Permission is hereby granted to display these Brand Assets strictly for the
-   following purposes:
-   a. To execute the software interface on a local machine.
-   b. To identify the software in documentation or reviews (nominative use).
+2. ORIGIN OF THE SOFTWARE
+   Palantirmk is based on Frigate (https://github.com/blakeblackshear/frigate),
+   which is distributed under the MIT License,
+   Copyright (c) 2026 Frigate, Inc. (Frigate™).
+   The license and its copyright notice are in the LICENSE file in the
+   repository root and must accompany every copy of the software.
 
-3. RESTRICTIONS
-   You may NOT:
-   a. Use these Brand Assets to represent a derivative work (fork) as an official
-   product of Frigate, Inc.
-   b. Use these Brand Assets in a way that implies endorsement, sponsorship, or
-   commercial affiliation with Frigate, Inc.
-   c. Modify or alter the Brand Assets.
-
-If you fork this repository with the intent to distribute a modified or competing
-version of the software, you must replace these Brand Assets with your own
-original content.
-
-For full usage guidelines, strictly see the TRADEMARK.md file in the
-repository root.
-
-ALL RIGHTS RESERVED.
-Copyright (c) 2026 Frigate, Inc.
+3. TRADEMARKS OF FRIGATE
+   "Frigate" and the Frigate logo are trademarks of Frigate, Inc. Palantirmk is
+   not affiliated with, endorsed by or sponsored by Frigate, Inc.
+   See the TRADEMARK.md file in the repository root.

@@ -674,13 +674,11 @@ export default function GeneralMetrics({
               {detInferenceTimeSeries.map((series) => (
                 <ThresholdBarGraph
                   key={series.name}
-                  graphId={`${series.name}-inference`}
                   name={series.name}
                   unit="ms"
                   threshold={InferenceThreshold}
                   updateTimes={updateTimes}
                   data={[series]}
-                  isActive={isActive}
                 />
               ))}
             </div>
@@ -697,13 +695,11 @@ export default function GeneralMetrics({
                   {detTempSeries.map((series) => (
                     <ThresholdBarGraph
                       key={series.name}
-                      graphId={`${series.name}-temp`}
                       name={series.name}
                       unit="°C"
                       threshold={DetectorTempThreshold}
                       updateTimes={updateTimes}
                       data={[series]}
-                      isActive={isActive}
                     />
                   ))}
                 </div>
@@ -736,13 +732,11 @@ export default function GeneralMetrics({
               {detCpuSeries.map((series) => (
                 <ThresholdBarGraph
                   key={series.name}
-                  graphId={`${series.name}-cpu`}
                   unit="%"
                   name={series.name}
                   threshold={DetectorCpuThreshold}
                   updateTimes={updateTimes}
                   data={[series]}
-                  isActive={isActive}
                 />
               ))}
             </div>
@@ -755,13 +749,11 @@ export default function GeneralMetrics({
               {detMemSeries.map((series) => (
                 <ThresholdBarGraph
                   key={series.name}
-                  graphId={`${series.name}-mem`}
                   unit="%"
                   name={series.name}
                   threshold={DetectorMemThreshold}
                   updateTimes={updateTimes}
                   data={[series]}
-                  isActive={isActive}
                 />
               ))}
             </div>
@@ -807,13 +799,11 @@ export default function GeneralMetrics({
                       {gpuSeries.map((series) => (
                         <ThresholdBarGraph
                           key={series.name}
-                          graphId={`${series.name}-gpu`}
                           name={series.name}
                           unit="%"
                           threshold={GPUUsageThreshold}
                           updateTimes={updateTimes}
                           data={[series]}
-                          isActive={isActive}
                         />
                       ))}
                     </div>
@@ -830,13 +820,11 @@ export default function GeneralMetrics({
                           {gpuMemSeries.map((series) => (
                             <ThresholdBarGraph
                               key={series.name}
-                              graphId={`${series.name}-mem`}
                               unit="%"
                               name={series.name}
                               threshold={GPUMemThreshold}
                               updateTimes={updateTimes}
                               data={[series]}
-                              isActive={isActive}
                             />
                           ))}
                         </div>
@@ -855,13 +843,11 @@ export default function GeneralMetrics({
                           {gpuEncSeries.map((series) => (
                             <ThresholdBarGraph
                               key={series.name}
-                              graphId={`${series.name}-enc`}
                               unit="%"
                               name={series.name}
                               threshold={GPUMemThreshold}
                               updateTimes={updateTimes}
                               data={[series]}
-                              isActive={isActive}
                             />
                           ))}
                         </div>
@@ -880,13 +866,11 @@ export default function GeneralMetrics({
                           {gpuComputeSeries.map((series) => (
                             <ThresholdBarGraph
                               key={series.name}
-                              graphId={`${series.name}-compute`}
                               unit="%"
                               name={series.name}
                               threshold={GPUMemThreshold}
                               updateTimes={updateTimes}
                               data={[series]}
-                              isActive={isActive}
                             />
                           ))}
                         </div>
@@ -905,13 +889,11 @@ export default function GeneralMetrics({
                           {gpuDecSeries.map((series) => (
                             <ThresholdBarGraph
                               key={series.name}
-                              graphId={`${series.name}-dec`}
                               unit="%"
                               name={series.name}
                               threshold={GPUMemThreshold}
                               updateTimes={updateTimes}
                               data={[series]}
-                              isActive={isActive}
                             />
                           ))}
                         </div>
@@ -930,13 +912,11 @@ export default function GeneralMetrics({
                           {gpuTempSeries.map((series) => (
                             <ThresholdBarGraph
                               key={series.name}
-                              graphId={`${series.name}-temp`}
                               name={series.name}
                               unit="°C"
                               threshold={DetectorTempThreshold}
                               updateTimes={updateTimes}
                               data={[series]}
-                              isActive={isActive}
                             />
                           ))}
                         </div>
@@ -956,13 +936,11 @@ export default function GeneralMetrics({
                           {npuSeries.map((series) => (
                             <ThresholdBarGraph
                               key={series.name}
-                              graphId={`${series.name}-npu`}
                               name={series.name}
                               unit="%"
                               threshold={GPUUsageThreshold}
                               updateTimes={updateTimes}
                               data={[series]}
-                              isActive={isActive}
                             />
                           ))}
                         </div>
@@ -979,13 +957,11 @@ export default function GeneralMetrics({
                               {npuTempSeries.map((series) => (
                                 <ThresholdBarGraph
                                   key={series.name}
-                                  graphId={`${series.name}-temp`}
                                   name={series.name}
                                   unit="°C"
                                   threshold={DetectorTempThreshold}
                                   updateTimes={updateTimes}
                                   data={[series]}
-                                  isActive={isActive}
                                 />
                               ))}
                             </div>
@@ -1014,12 +990,10 @@ export default function GeneralMetrics({
               {otherProcessCpuSeries.map((series, index) => (
                 <ThresholdBarGraph
                   key={`other-process-cpu-${index}`}
-                  graphId={`other-process-cpu-${index}`}
                   unit="%"
                   threshold={DetectorCpuThreshold}
                   updateTimes={updateTimes}
                   data={[series]}
-                  isActive={isActive}
                 />
               ))}
             </div>
@@ -1034,12 +1008,10 @@ export default function GeneralMetrics({
               {otherProcessMemSeries.map((series, index) => (
                 <ThresholdBarGraph
                   key={`other-process-mem-${index}`}
-                  graphId={`other-process-mem-${index}`}
                   unit="%"
                   threshold={DetectorMemThreshold}
                   updateTimes={updateTimes}
                   data={[series]}
-                  isActive={isActive}
                 />
               ))}
             </div>
