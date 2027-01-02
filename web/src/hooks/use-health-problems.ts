@@ -5,7 +5,7 @@ import useSWR from "swr";
 import { useDateLocale } from "@/hooks/use-date-locale";
 import { useTimezone } from "@/hooks/use-date-utils";
 import { useHealthChecks } from "@/hooks/use-health-checks";
-import { useIsAdmin } from "@/hooks/use-is-admin";
+import { useIsConfirmedAdmin } from "@/hooks/use-is-admin";
 import { hiddenAt, useNotices } from "@/hooks/use-notices";
 import { evaluateConfigHealth } from "@/utils/configHealth";
 import { formatUnixTimestampToDateTime } from "@/utils/dateUtil";
@@ -50,7 +50,7 @@ export function useHealthProblems(
     unhide,
     mutateHidden,
   } = useNotices(showHidden);
-  const isAdmin = useIsAdmin();
+  const isAdmin = useIsConfirmedAdmin();
   const { data: mutedChecks, mutate: mutateMutedChecks } = useSWR<MutedCheck[]>(
     isAdmin ? "notices/muted_checks" : null,
   );

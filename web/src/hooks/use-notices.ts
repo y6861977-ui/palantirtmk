@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo } from "react";
 import axios from "axios";
 import useSWR from "swr";
 import { useWs } from "@/api/ws";
-import { useIsAdmin } from "@/hooks/use-is-admin";
+import { useIsConfirmedAdmin } from "@/hooks/use-is-admin";
 import type { Notice } from "@/types/notice";
 
 /** When a hidden notice was acknowledged or muted. */
@@ -19,7 +19,7 @@ export function hiddenAt(notice: Notice): number {
  * the refusal would stand in the action log as if they had tried something.
  */
 export function useNotices(showHidden: boolean) {
-  const isAdmin = useIsAdmin();
+  const isAdmin = useIsConfirmedAdmin();
   const { data: initial, mutate } = useSWR<Notice[]>(
     isAdmin ? "notices" : null,
     { revalidateOnFocus: false },
