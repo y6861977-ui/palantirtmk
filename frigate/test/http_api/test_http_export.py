@@ -1,3 +1,4 @@
+import datetime
 import io
 import os
 import tempfile
@@ -161,6 +162,31 @@ class TestHttpExport(BaseTestHttp):
             assert "name-" not in response.text
         assert visible.status_code == 200
         assert visible.json()["name"] == "name-case_front"
+
+    def test_an_export_of_a_case_can_be_read(self):
+        ExportCase.create(
+            id="case1",
+            name="Case",
+            description="",
+            created_at=datetime.datetime.now(),
+            updated_at=datetime.datetime.now(),
+        )
+        for export_id, case in (("in_case", "case1"), ("alone", None)):
+            Export.create(
+                id=export_id,
+                camera="front_door",
+                name="export",
+                date=100,
+                video_path="/media/frigate/exports/a.mp4",
+                thumb_path="",
+                in_progress=False,
+                export_case=case,
+            )
+        with AuthTestClient(self.app) as client:
+            for export_id, case in (("in_case", "case1"), ("alone", None)):
+                response = client.get(f"/exports/{export_id}")
+                assert response.status_code == 200
+                assert response.json()["export_case"] == case
 
     def test_get_export_cases_full_access_roles_see_all_cases(self):
         self._create_cases_for_camera_scope()

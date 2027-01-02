@@ -783,6 +783,23 @@ class TestEntryContents(BaseTestHttp):
             {"function": "detect", "unknown_value": True},
         )
 
+    def test_the_wizard_probes_and_does_not_change(self) -> None:
+        for method in ("PUT", "DELETE"):
+            for name, action in (
+                ("wizard_1_2", "camera.probe"),
+                ("cam", "config.change"),
+            ):
+                before = len(self.entries())
+                with patch("frigate.api.camera.requests"):
+                    self.client.request(
+                        method, f"/go2rtc/streams/{name}", json={"src": "rtsp://h/1"}
+                    )
+                start, finish = self.entries()[before:]
+                for entry in (start, finish):
+                    self.assertEqual(
+                        (entry["action"], entry["object_id"]), (action, name)
+                    )
+
     def test_other_changes_name_the_route(self) -> None:
         self.assertEqual(
             self.details_of("PUT", "/faces/bob/rename", {"new_name": "rob"}),

@@ -224,7 +224,11 @@ def group_key(entry: NewActionLogEntry, resource: str | None = None) -> tuple:
     person = entry.actor if entry.actor_kind == "user" else None
     # one denial per person whatever the address, one view per address
     address = None if person and entry.result == "denied" else entry.ip
-    kind = (entry.details or {}).get("kind") if entry.action == "view.live" else None
+    kind = None
+    if entry.action == "view.live":
+        # a camera that comes back gets a new entry
+        details = entry.details or {}
+        kind = (details.get("kind"), details.get("no_signal", False))
     return (
         entry.actor_kind,
         person,

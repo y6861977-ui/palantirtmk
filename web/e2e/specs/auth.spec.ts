@@ -50,6 +50,39 @@ test.describe("Auth — viewer restrictions @high", () => {
     });
   }
 
+  // a refused request would stand in the action log as a denied attempt
+  for (const [who, profile, asked] of [
+    ["viewer", viewerProfile(), false],
+    ["admin", adminProfile(), true],
+  ] as const) {
+    test(`${who} pages ${asked ? "ask" : "never ask"} for notices`, async ({
+      frigateApp,
+    }) => {
+      test.skip(frigateApp.isMobile, "the status bar is desktop only");
+      const requests: string[] = [];
+      frigateApp.page.on("request", (request) => {
+        if (new URL(request.url()).pathname.startsWith("/api/notices")) {
+          requests.push(request.url());
+        }
+      });
+      await frigateApp.installDefaults({ profile });
+      await frigateApp.page.goto("/");
+      await expect(
+        frigateApp.page.locator("[data-camera='front_door']"),
+      ).toBeVisible({ timeout: 10_000 });
+      if (asked) {
+        await expect.poll(() => requests.length).toBeGreaterThan(0);
+        return;
+      }
+      // by the time a second page stands, the first has asked what it asks
+      await frigateApp.page.goto("/review");
+      await expect(frigateApp.page.getByLabel("Alerts")).toBeVisible({
+        timeout: 10_000,
+      });
+      expect(requests).toEqual([]);
+    });
+  }
+
   test("viewer sees cameras on /", async ({ frigateApp }) => {
     await frigateApp.installDefaults({ profile: viewerProfile() });
     await frigateApp.page.goto("/");

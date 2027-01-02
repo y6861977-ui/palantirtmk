@@ -737,11 +737,23 @@ CATALOGUE: dict[tuple[str, str], ActionSpec] = _specs(
     ),
     (
         "/go2rtc/streams/{stream_name}",
-        ActionSpec("other.change", STRICT, methods=PUT, object_param="stream_name"),
+        ActionSpec(
+            "config.change",
+            STRICT,
+            methods=PUT,
+            object_param="stream_name",
+            fixed_details=(("operation", "stream_set"),),
+        ),
     ),
     (
         "/go2rtc/streams/{stream_name}",
-        ActionSpec("other.change", STRICT, methods=DELETE, object_param="stream_name"),
+        ActionSpec(
+            "config.change",
+            STRICT,
+            methods=DELETE,
+            object_param="stream_name",
+            fixed_details=(("operation", "stream_delete"),),
+        ),
     ),
     (
         "/lpr/reprocess",

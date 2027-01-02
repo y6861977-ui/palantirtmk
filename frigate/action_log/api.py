@@ -55,6 +55,7 @@ from frigate.action_log.catalogue import (
 from frigate.action_log.command_values import command_value
 from frigate.action_log.config_changes import (
     camera_changes,
+    camera_name_in,
     changed_paths,
     field_details,
 )
@@ -64,7 +65,12 @@ from frigate.action_log.grouping import (
     ViewGrouping,
 )
 from frigate.action_log.own_reads import is_own_read
-from frigate.action_log.storage import INT64_MAX, INT64_MIN
+from frigate.action_log.storage import (
+    INT64_MAX,
+    INT64_MIN,
+    add_to_details,
+    clean_camera_name,
+)
 from frigate.action_log.views import ViewRecorder, group_key
 from frigate.models import Event, Export, ReviewSegment
 
@@ -79,9 +85,15 @@ CAMERA_STATE_KEY = "action_log_camera"
 RANGE_STATE_KEY = "action_log_range"
 PICTURES_STATE_KEY = "action_log_pictures"
 DENIED_STATE_KEY = "action_log_denied"
+NO_PICTURE_STATE_KEY = "action_log_no_picture"
 FINISH_DETAILS_STATE_KEY = "action_log_finish_details"
 CAMERA_CHANGES_STATE_KEY = "action_log_camera_changes"
 RESTART_LOGGED_STATE_KEY = "action_log_restart_logged"
+
+# the camera wizard tries out an address with a stream of this name
+WIZARD_STREAM_PREFIX = "wizard_"
+# without a new frame for this long a camera counts as silent
+SILENT_SECONDS = 10.0
 SKIP = "skip"
 
 # at most this many ids are stored, with the total always included
@@ -251,6 +263,39 @@ def _as_download(request: Request, spec: ActionSpec) -> ActionSpec:
     return replace(spec, action=action, type=STRICT, kind=None)
 
 
+def _as_probe(request: Request, spec: ActionSpec) -> ActionSpec:
+    """The spec of a stream, or of a probe for a trial stream of the wizard."""
+    name = request.path_params.get("stream_name")
+    if (
+        spec.action != "config.change"
+        or not isinstance(name, str)
+        or not name.startswith(WIZARD_STREAM_PREFIX)
+    ):
+        return spec
+    return replace(spec, action="camera.probe")
+
+
+def camera_is_silent(app: Any, camera: str | None) -> bool:
+    """Whether the program gets no new frames from a camera right now.
+
+    False when that is not known, for example for birdseye.
+    """
+    config = app.frigate_config.cameras.get(camera)
+    processor = getattr(app, "detected_frames_processor", None)
+    if config is None or processor is None:
+        return False
+    last = processor.get_current_frame_time(camera)
+    if not isinstance(last, (int, float)):
+        return False
+    allowed = max(SILENT_SECONDS, float(config.ffmpeg.retry_interval or 0))
+    return time.time() > last + allowed
+
+
+def mark_no_picture(request: Request) -> None:
+    """Record a view as failed: a notice was shown instead of a picture."""
+    setattr(request.state, NO_PICTURE_STATE_KEY, True)
+
+
 def camera_details(cameras: Any) -> list[str]:
     """Camera names for entry details: sorted, once each, a limited number."""
     return sorted({str(camera) for camera in cameras})[:VALUES_IN_DETAILS_LIMIT]
@@ -289,8 +334,18 @@ def record_config_change(
         request.state,
         CAMERA_CHANGES_STATE_KEY,
         [
-            (action, camera, field_details(camera_paths))
-            for action, camera, camera_paths in camera_changes(before, after, paths)
+            (
+                action,
+                camera,
+                # a removed camera is known only to the settings before
+                add_to_details(
+                    field_details(paths_), {"camera_name": clean_camera_name(name)}
+                )
+                if action == "camera.delete"
+                and (name := camera_name_in(before, camera))
+                else field_details(paths_),
+            )
+            for action, camera, paths_ in camera_changes(before, after, paths)
         ],
     )
 
@@ -613,7 +668,7 @@ async def action_log_dependency(request: Request) -> None:
     if spec is None:
         return
 
-    spec = _as_download(request, spec)
+    spec = _as_probe(request, _as_download(request, spec))
     if spec.action.startswith("download.") and is_head_request(request):
         # nginx sends only the headers, so nothing leaves the system
         return
@@ -704,7 +759,12 @@ async def _finish_strict(
 
 def _record_view(request: Request, spec: ActionSpec, status_code: int) -> None:
     """Record a view or its refusal, without waiting for the log."""
+    if spec.action == "view.images" and status_code == 404:
+        # the page asks for pictures that may not exist, and nothing was shown
+        return
     result = _result_for_status(spec.action, status_code)
+    if getattr(request.state, NO_PICTURE_STATE_KEY, False):
+        result = "error"
     action = "access.denied" if result == "denied" else spec.action
     # only the archive has an end that the server knows
     has_finish = action == "view.archive" and result == "ok"
@@ -719,6 +779,8 @@ def _record_view(request: Request, spec: ActionSpec, status_code: int) -> None:
     )
     if is_own_read(entry):
         return
+    if action == "view.live" and camera_is_silent(request.app, entry.camera):
+        entry = replace(entry, details={**(entry.details or {}), "no_signal": True})
     if action == "view.images":
         # the entry stands for all pictures of the group, not for the first
         entry = replace(entry, object_id=None)
