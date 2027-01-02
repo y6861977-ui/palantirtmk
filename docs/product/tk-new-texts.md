@@ -1,5 +1,18 @@
 # Туркменский: новые тексты для следующей проверки
 
+## Уточнения PR 65 от 2 января, требуют проверки носителем
+
+Язык остаётся скрытым. Во всех формах сохраняется `{{count}}`; после числа используется единственное число.
+
+| Ключи | Русский смысл | Туркменский черновик |
+| --- | --- | --- |
+| `views/explore:searchUnavailable.description` | Поиск по камере, дате и объекту работает; недоступен только текст и похожие события | Kamera, sene we obýekt boýunça gözleg işleýär. Diňe tekst boýunça we meňzeş wakalary gözlemek elýeterli däl. |
+| `views/explore:searchUnavailable.useFilters` | Показать события | Wakalary görkezmek |
+| `views/live:recording.offCount_one/other` | Запись выключена у указанного числа камер | Ýazgy öçürilen: {{count}} kamera |
+| `views/live:motion.offCount_one/other` | Определение движения выключено у указанного числа камер | Hereketi anyklamak öçürilen: {{count}} kamera |
+| `views/settings:menu.globalReview`, `menu.cameraConfigReview` | Правила событий, не архив записей | Waka düzgünleri |
+| `components/dialog:export.multi.title_one/other`, `exportButton_one/other` | Экспорт указанного числа событий | {{count}} wakany eksport etmek |
+
 ## Вопросы владельца от сверки 30.12.2026 (сначала самое заметное)
 
 Проверка всей папки `web/public/locales/tk` по словарю. Помимо этой таблицы

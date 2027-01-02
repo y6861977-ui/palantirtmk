@@ -21,6 +21,8 @@ test.describe("Simple product interface @high @mobile", () => {
       const box = await link.boundingBox();
       const container = await nav.boundingBox();
       expect(box!.x).toBeGreaterThanOrEqual(container!.x);
+      expect(box!.width).toBeGreaterThanOrEqual(44);
+      expect(box!.height).toBeGreaterThanOrEqual(44);
       expect(box!.x + box!.width).toBeLessThanOrEqual(
         container!.x + container!.width,
       );
@@ -79,6 +81,10 @@ test.describe("Simple product interface @high @mobile", () => {
     ).toBeVisible();
     frigateApp.ws.send("front_door/recordings/state", "OFF");
     frigateApp.ws.send("front_door/motion/state", "OFF");
+    await frigateApp.page
+      .getByTestId("camera-disabled-summary")
+      .locator("summary")
+      .click();
     const notice = frigateApp.page.getByTestId("camera-disabled-front_door");
     await expect(notice).toContainText("Recording is off");
     await expect(notice).toContainText("Motion detection is off");
@@ -95,6 +101,10 @@ test.describe("Simple product interface @high @mobile", () => {
     ).toBeVisible();
     frigateApp.ws.send("front_door/recordings/state", "OFF");
     frigateApp.ws.send("front_door/motion/state", "OFF");
+    await frigateApp.page
+      .getByTestId("camera-disabled-summary")
+      .locator("summary")
+      .click();
     const notice = frigateApp.page.getByTestId("camera-disabled-front_door");
     await expect(notice).toContainText("It will stay off after a restart");
     await notice

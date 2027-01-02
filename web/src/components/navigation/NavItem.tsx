@@ -1,3 +1,4 @@
+import { ComponentPropsWithoutRef, forwardRef } from "react";
 import { NavLink } from "react-router-dom";
 import {
   Tooltip,
@@ -25,6 +26,28 @@ const variants = {
   },
 };
 
+type ItemLinkProps = Omit<
+  ComponentPropsWithoutRef<typeof NavLink>,
+  "className"
+> & {
+  classNames: (isActive: boolean) => string;
+};
+
+/**
+ * A tooltip trigger joins the className of its child into a string, so a
+ * className function on NavLink itself would lose every style.
+ */
+const ItemLink = forwardRef<HTMLAnchorElement, ItemLinkProps>(
+  ({ classNames, ...props }, ref) => (
+    <NavLink
+      ref={ref}
+      className={({ isActive }) => classNames(isActive)}
+      {...props}
+    />
+  ),
+);
+ItemLink.displayName = "ItemLink";
+
 type NavItemProps = {
   className?: string;
   item: NavData;
@@ -49,10 +72,10 @@ export default function NavItem({
   const variant = variants[item.variant ?? "primary"];
 
   const link = (
-    <NavLink
+    <ItemLink
       to={item.url}
       onClick={onClick}
-      className={({ isActive }) =>
+      classNames={(isActive) =>
         cn(
           "flex items-center justify-center whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           variant.base,
@@ -63,7 +86,7 @@ export default function NavItem({
     >
       <Icon className="size-5 shrink-0" aria-hidden />
       <span className={cn(!labelled && "sr-only")}>{t(item.title)}</span>
-    </NavLink>
+    </ItemLink>
   );
 
   if (labelled) {

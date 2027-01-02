@@ -1329,6 +1329,20 @@ test.describe("System — Health notices sources @medium", () => {
     });
   }
 
+  test("status bar keeps a camera name as its owner typed it", async ({
+    frigateApp,
+  }) => {
+    test.skip(frigateApp.isMobile, "Status bar is desktop-only");
+    await frigateApp.installDefaults({
+      config: { cameras: { front_door: { friendly_name: "Shop: cold room" } } },
+      stats: { cameras: { front_door: { camera_fps: 0 } } },
+    });
+    await frigateApp.goto("/system#general");
+    await expect(
+      frigateApp.page.getByText("Shop: cold room is offline", { exact: true }),
+    ).toBeVisible({ timeout: 15_000 });
+  });
+
   test("mobile status drawer stacks every problem", async ({ frigateApp }) => {
     test.skip(!frigateApp.isMobile, "Mobile-only");
     await frigateApp.installDefaults({ stats: TWO_PROBLEM_STATS });

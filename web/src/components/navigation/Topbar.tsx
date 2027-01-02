@@ -55,6 +55,7 @@ function Topbar() {
             item={item}
             Icon={item.icon}
             labelled={!compact}
+            className={compact ? "size-11 min-h-11 min-w-11 p-0" : undefined}
           />
         ))}
         {!compact &&

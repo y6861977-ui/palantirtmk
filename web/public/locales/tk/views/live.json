@@ -79,7 +79,9 @@
     "disabledInConfig": "Ilki sazlamalarda bu kamera üçin ýazgyny açyň.",
     "offWarning": "Ýazgy öçürilen. Wideo ýatda saklanmaýar.",
     "configure": "Sazlamalarda ýazgyny açmak",
-    "enableFailed": "Ýazgyny açyp bolmady. Kameranyň sazlamalaryny barlaň we gaýtadan synanyşyň."
+    "enableFailed": "Ýazgyny açyp bolmady. Kameranyň sazlamalaryny barlaň we gaýtadan synanyşyň.",
+    "offCount_one": "Ýazgy öçürilen: {{count}} kamera",
+    "offCount_other": "Ýazgy öçürilen: {{count}} kamera"
   },
   "snapshots": {
     "enable": "Suratlary açmak",
@@ -292,6 +294,8 @@
   },
   "motion": {
     "offWarning": "Hereketi anyklamak öçürilen. Täzeden başladylandan soň hem öçük galar.",
-    "enable": "Hereketi anyklamagy açmak"
+    "enable": "Hereketi anyklamagy açmak",
+    "offCount_one": "Hereketi anyklamak öçürilen: {{count}} kamera",
+    "offCount_other": "Hereketi anyklamak öçürilen: {{count}} kamera"
   }
 }

@@ -88,6 +88,10 @@ test.describe("Simple notices and recovery @high @mobile", () => {
       frigateApp.page.getByTestId("camera-caption-front_door"),
     ).toBeVisible();
     frigateApp.ws.send("front_door/recordings/state", "OFF");
+    await frigateApp.page
+      .getByTestId("camera-disabled-summary")
+      .locator("summary")
+      .click();
     const notice = frigateApp.page.getByTestId("camera-disabled-front_door");
     const update = frigateApp.page.waitForRequest(
       (request) =>
@@ -124,6 +128,10 @@ test.describe("Simple notices and recovery @high @mobile", () => {
       frigateApp.page.getByTestId("camera-caption-front_door"),
     ).toBeVisible();
     frigateApp.ws.send("front_door/recordings/state", "OFF");
+    await frigateApp.page
+      .getByTestId("camera-disabled-summary")
+      .locator("summary")
+      .click();
     const notice = frigateApp.page.getByTestId("camera-disabled-front_door");
     await expect(notice.getByRole("link")).toHaveAttribute(
       "href",

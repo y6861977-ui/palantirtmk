@@ -264,8 +264,9 @@
   },
   "searchUnavailable": {
     "title": "Akylly gözleg elýeterli däl",
-    "description": "Serwer akylly gözlegi başladyp bilmedi. Kameralary görmek we arhiw elýeterli. Administratordan ulgamyň ýagdaýy baradaky bildirişleri barlamagy haýyş ediň.",
+    "description": "Kamera, sene we obýekt boýunça gözleg işleýär. Diňe tekst boýunça we meňzeş wakalary gözlemek elýeterli däl.",
     "retry": "Gaýtadan barlamak",
-    "requestFailed": "Serwer haýyşy ýerine ýetirip bilmedi."
+    "requestFailed": "Serwer haýyşy ýerine ýetirip bilmedi.",
+    "useFilters": "Wakalary görkezmek"
   }
 }

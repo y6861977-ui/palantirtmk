@@ -264,8 +264,9 @@
   },
   "searchUnavailable": {
     "title": "Smart search is unavailable",
-    "description": "The server could not start smart search. Camera viewing and the archive remain available. Ask the administrator to check the system notices.",
+    "description": "Search by camera, date and object still works. Only text and similar-event search are unavailable.",
     "retry": "Check again",
-    "requestFailed": "The server could not complete the request."
+    "requestFailed": "The server could not complete the request.",
+    "useFilters": "Show events"
   }
 }

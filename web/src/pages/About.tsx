@@ -1,6 +1,6 @@
 import Brand from "@/components/Brand";
 import { useTranslation } from "react-i18next";
-import license from "../../../LICENSE?raw";
+import license from "../../LICENSE?raw";
 
 export default function About() {
   const { t } = useTranslation("common");
