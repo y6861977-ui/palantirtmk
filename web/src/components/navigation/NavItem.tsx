@@ -1,3 +1,4 @@
+import { ComponentPropsWithoutRef, forwardRef } from "react";
 import { NavLink } from "react-router-dom";
 import {
   Tooltip,
@@ -13,7 +14,7 @@ import { useTranslation } from "react-i18next";
 const variants = {
   // top bar
   primary: {
-    base: "h-11 shrink-0 gap-2 rounded-lg px-3 text-base font-medium focus-visible:ring-inset",
+    base: "h-11 shrink-0 gap-1 rounded-lg px-2 text-sm lg:gap-2 lg:px-3 lg:text-base font-medium focus-visible:ring-inset",
     active: "bg-accent font-semibold text-foreground",
     inactive: "text-foreground hover:bg-muted",
   },
@@ -24,6 +25,28 @@ const variants = {
     inactive: "border-transparent text-foreground",
   },
 };
+
+type ItemLinkProps = Omit<
+  ComponentPropsWithoutRef<typeof NavLink>,
+  "className"
+> & {
+  classNames: (isActive: boolean) => string;
+};
+
+/**
+ * A tooltip trigger joins the className of its child into a string, so a
+ * className function on NavLink itself would lose every style.
+ */
+const ItemLink = forwardRef<HTMLAnchorElement, ItemLinkProps>(
+  ({ classNames, ...props }, ref) => (
+    <NavLink
+      ref={ref}
+      className={({ isActive }) => classNames(isActive)}
+      {...props}
+    />
+  ),
+);
+ItemLink.displayName = "ItemLink";
 
 type NavItemProps = {
   className?: string;
@@ -49,10 +72,10 @@ export default function NavItem({
   const variant = variants[item.variant ?? "primary"];
 
   const link = (
-    <NavLink
+    <ItemLink
       to={item.url}
       onClick={onClick}
-      className={({ isActive }) =>
+      classNames={(isActive) =>
         cn(
           "flex items-center justify-center whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           variant.base,
@@ -63,7 +86,7 @@ export default function NavItem({
     >
       <Icon className="size-5 shrink-0" aria-hidden />
       <span className={cn(!labelled && "sr-only")}>{t(item.title)}</span>
-    </NavLink>
+    </ItemLink>
   );
 
   if (labelled) {

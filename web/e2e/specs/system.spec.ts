@@ -260,7 +260,7 @@ test.describe("System — mobile @medium @mobile", () => {
     );
     await frigateApp.page.setViewportSize({ width: 320, height: 740 });
 
-    const logo = frigateApp.page.locator("svg.fill-current").first();
+    const logo = frigateApp.page.locator("svg[data-product-mark]").first();
     const kebab = frigateApp.page.getByLabel("Show all tabs");
     await expect(kebab).toBeVisible();
     const tabs = kebab.locator("..");

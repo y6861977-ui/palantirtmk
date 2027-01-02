@@ -610,7 +610,7 @@ def delete_reviews(request: Request, body: ReviewModifyMultipleBody):
         recording_ids.update((recording["id"], None) for recording in recordings)
 
     # delete recordings and review segments
-    deletion = RecordingDeletion()
+    deletion = RecordingDeletion(request.app.frigate_config.cameras)
     reviews_deleted = 0
 
     try:

@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import { Button } from "@/components/ui/button";
 import {
   Form,
@@ -339,7 +340,7 @@ export default function Step1NameAndDefine({
                               {t("wizard.step1.classificationTypeDesc")}
                             </div>
                             <div className="mt-3 flex items-center text-primary">
-                              <a
+                              <ExternalLink
                                 href={getLocaleDocUrl(
                                   "configuration/custom_classification/object_classification#classification-type",
                                 )}
@@ -349,7 +350,7 @@ export default function Step1NameAndDefine({
                               >
                                 {t("readTheDocumentation", { ns: "common" })}
                                 <LuExternalLink className="ml-2 inline-flex size-3" />
-                              </a>
+                              </ExternalLink>
                             </div>
                           </div>
                         </PopoverContent>
@@ -420,7 +421,7 @@ export default function Step1NameAndDefine({
                           : t("wizard.step1.classesObjectDesc")}
                       </div>
                       <div className="mt-3 flex items-center text-primary">
-                        <a
+                        <ExternalLink
                           href={getLocaleDocUrl(
                             watchedModelType === "state"
                               ? "configuration/custom_classification/state_classification"
@@ -432,7 +433,7 @@ export default function Step1NameAndDefine({
                         >
                           {t("readTheDocumentation", { ns: "common" })}
                           <LuExternalLink className="ml-2 inline-flex size-3" />
-                        </a>
+                        </ExternalLink>
                       </div>
                     </div>
                   </PopoverContent>

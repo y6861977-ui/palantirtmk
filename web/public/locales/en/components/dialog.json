@@ -102,13 +102,13 @@
       "exportButton_other": "Export {{count}} Cameras"
     },
     "multi": {
-      "title_one": "Export 1 review",
-      "title_other": "Export {{count}} reviews",
-      "description": "Export each selected review. All exports will be grouped under a single case.",
-      "descriptionNoCase": "Export each selected review.",
-      "caseNamePlaceholder": "Review export - {{date}}",
-      "exportButton_one": "Export 1 review",
-      "exportButton_other": "Export {{count}} reviews",
+      "title_one": "Export {{count}} event",
+      "title_other": "Export {{count}} events",
+      "description": "Export each selected event. All exports will be grouped under a single case.",
+      "descriptionNoCase": "Export each selected event.",
+      "caseNamePlaceholder": "Event export - {{date}}",
+      "exportButton_one": "Export {{count}} event",
+      "exportButton_other": "Export {{count}} events",
       "exportingButton": "Exporting...",
       "toast": {
         "started_one": "Started 1 export.",

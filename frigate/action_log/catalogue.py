@@ -916,6 +916,7 @@ _NO_LOG_REASONS = {
         "/notices/muted_checks",
         "/notices/stats",
         "/notifications/pubkey",
+        "/recordings/deleted",
         "/recordings/storage",
         "/recordings/summary",
         "/recordings/unavailable",

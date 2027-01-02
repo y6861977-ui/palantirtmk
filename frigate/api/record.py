@@ -20,11 +20,13 @@ from frigate.api.auth import (
     require_role,
 )
 from frigate.api.defs.query.recordings_query_parameters import (
+    MediaDeletedPeriodsQueryParams,
     MediaRecordingsAvailabilityQueryParams,
     MediaRecordingsSummaryQueryParams,
     RecordingsDeleteQueryParams,
 )
 from frigate.api.defs.response.generic_response import GenericResponse
+from frigate.api.defs.response.recordings_response import DeletedPeriodResponse
 from frigate.api.defs.tags import Tags
 from frigate.api.deletion import RecordingDeletion, store_waiting_entries
 from frigate.const import (
@@ -33,7 +35,7 @@ from frigate.const import (
     STREAM_TYPE_MAIN,
     STREAM_TYPE_SUB,
 )
-from frigate.models import Event, Recordings
+from frigate.models import DeletedPeriod, Event, Recordings
 from frigate.util.recording_coverage import (
     coverage_spans,
     known_video_codecs,
@@ -481,6 +483,48 @@ async def no_recordings(
     return JSONResponse(content=no_recording_segments)
 
 
+@router.get(
+    "/recordings/deleted",
+    response_model=list[DeletedPeriodResponse],
+    dependencies=[Depends(allow_any_authenticated())],
+    summary="Get periods of video deleted early",
+    description="""Returns periods whose video was deleted before its retention
+    ended, and why, oldest first. Without a range all known periods are returned.
+    A period can contain moments that were never recorded. Periods with different
+    reasons can overlap; the shortest one fits a moment best. Video that reached
+    the end of its retention is not listed.""",
+)
+def deleted_periods(
+    params: MediaDeletedPeriodsQueryParams = Depends(),
+    allowed_cameras: list[str] = Depends(get_allowed_cameras_for_filter),
+):
+    """Get periods of video that was deleted before its retention ended."""
+    cameras = set(allowed_cameras)
+    if params.cameras != "all":
+        cameras &= set(unquote(params.cameras).split(","))
+
+    clauses = [DeletedPeriod.camera << list(cameras)]
+    if params.after is not None:
+        clauses.append(DeletedPeriod.end_time > params.after)
+    if params.before is not None:
+        clauses.append(DeletedPeriod.start_time < params.before)
+
+    periods = (
+        DeletedPeriod.select(
+            DeletedPeriod.camera,
+            DeletedPeriod.stream_type,
+            DeletedPeriod.reason,
+            DeletedPeriod.start_time,
+            DeletedPeriod.end_time,
+            DeletedPeriod.deleted_at,
+        )
+        .where(*clauses)
+        .order_by(DeletedPeriod.start_time)
+        .dicts()
+    )
+    return JSONResponse(content=list(periods))
+
+
 @router.delete(
     "/recordings/start/{start}/end/{end}",
     response_model=GenericResponse,
@@ -563,7 +607,7 @@ def delete_recordings(
         .tuples()
         .iterator()
     ]
-    deletion = RecordingDeletion()
+    deletion = RecordingDeletion(request.app.frigate_config.cameras)
 
     try:
         deletion.run(recording_ids)

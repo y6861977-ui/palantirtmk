@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import Heading from "@/components/ui/heading";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -14,7 +15,6 @@ import { cn } from "@/lib/utils";
 import { formatUnixTimestampToDateTime } from "@/utils/dateUtil";
 import { MediaSyncResults, MediaSyncStats } from "@/types/ws";
 import { useDocDomain } from "@/hooks/use-doc-domain";
-import { Link } from "react-router-dom";
 import { getUnitSizeFromBytes } from "@/utils/storageUtil";
 
 export default function MediaSyncSettingsView() {
@@ -120,8 +120,8 @@ export default function MediaSyncSettingsView() {
                   <p>{t("maintenance.sync.desc")}</p>
 
                   <div className="flex items-center text-primary-variant">
-                    <Link
-                      to={getLocaleDocUrl(
+                    <ExternalLink
+                      href={getLocaleDocUrl(
                         "configuration/record#syncing-media-files-with-disk",
                       )}
                       target="_blank"
@@ -130,7 +130,7 @@ export default function MediaSyncSettingsView() {
                     >
                       {t("readTheDocumentation", { ns: "common" })}
                       <LuExternalLink className="ml-2 inline-flex size-3" />
-                    </Link>
+                    </ExternalLink>
                   </div>
                 </div>
               </div>

@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import ActivityIndicator from "@/components/indicators/activity-indicator";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,7 +26,6 @@ import {
 import { useForm } from "react-hook-form";
 import { LuCheck, LuChevronDown, LuExternalLink, LuX } from "react-icons/lu";
 import { ConfigFieldMessage } from "../ConfigFieldMessage";
-import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import useSWR from "swr";
 import { z } from "zod";
@@ -467,15 +467,15 @@ export default function NotificationsSettingsExtras({
               <div className="flex flex-col gap-2 text-sm text-primary-variant">
                 <p>{t("notification.notificationSettings.desc")}</p>
                 <div className="flex items-center text-primary">
-                  <Link
-                    to={getLocaleDocUrl("configuration/notifications")}
+                  <ExternalLink
+                    href={getLocaleDocUrl("configuration/notifications")}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline"
                   >
                     {t("readTheDocumentation", { ns: "common" })}
                     <LuExternalLink className="ml-2 inline-flex size-3" />
-                  </Link>
+                  </ExternalLink>
                 </div>
               </div>
 

@@ -157,7 +157,9 @@ class TestPendingEntries(PendingTestCase):
             "recordings", [self.row(n, size=10.0) for n in ("a", "b", "c")]
         )
 
-        self.assertEqual(self.pending.delete_oldest(15), 20.0)
+        deleted = []
+        self.assertEqual(self.pending.delete_oldest(15, deleted), 20.0)
+        self.assertEqual([row["id"] for row in deleted], ["a", "b"])
         self.assertEqual(self.pending.paths(), {os.path.join(self.folder, "c.mp4")})
         self.assertFalse(os.path.exists(os.path.join(self.folder, "a.mp4")))
 

@@ -68,7 +68,7 @@
     "globalFfmpeg": "FFmpeg",
     "globalMotion": "Motion detection",
     "globalObjects": "Objects",
-    "globalReview": "Review",
+    "globalReview": "Event rules",
     "globalAudioEvents": "Audio detection",
     "globalLivePlayback": "Live playback",
     "globalTimestampStyle": "Timestamp style",
@@ -98,7 +98,7 @@
     "cameraSnapshots": "Snapshots",
     "cameraMotion": "Motion detection",
     "cameraObjects": "Objects",
-    "cameraConfigReview": "Review",
+    "cameraConfigReview": "Event rules",
     "cameraAudioEvents": "Audio detection",
     "cameraAudioTranscription": "Audio transcription",
     "cameraNotifications": "Notifications",
@@ -327,8 +327,9 @@
       "validationAndTesting": "Validation & Testing"
     },
     "save": {
-      "success": "Successfully saved new camera {{cameraName}}.",
-      "failure": "Error saving {{cameraName}}."
+      "success": "Camera {{cameraName}} is saved and enabled in the configuration. Restart the server to apply all changes.",
+      "failure": "Error saving {{cameraName}}.",
+      "invalid": "Check the camera name and streams."
     },
     "testResultLabels": {
       "resolution": "Resolution",
@@ -521,7 +522,16 @@
           "substreamWarning": "Substream 1 is locked to a low resolution. Many Hikvision cameras support additional substreams that need to be enabled in the camera's settings. It is recommended to check and utilize those streams if available."
         }
       }
-    }
+    },
+    "recordingOff": "This camera will not record video.",
+    "roleLabels": {
+      "detect": "detect",
+      "record": "record",
+      "record_sub": "record_sub",
+      "audio": "audio"
+    },
+    "autoRecordStream": "The detection stream will also be used for recording. You can select another recording stream in the previous step.",
+    "recordingStreamRequired": "Select a main recording stream in the previous step, or switch recording off."
   },
   "cameraManagement": {
     "title": "Manage Cameras",
@@ -1153,7 +1163,7 @@
           "admin": "Admin",
           "adminDesc": "Full access to all features.",
           "viewer": "Viewer",
-          "viewerDesc": "Limited to Live dashboards, Review, Explore, and Exports only.",
+          "viewerDesc": "Cameras, archive, search and video downloads are available. System and user settings are administrator only.",
           "customDesc": "Custom role with specific camera access."
         }
       }

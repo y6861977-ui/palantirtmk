@@ -132,6 +132,7 @@ export interface CameraConfig {
     enhancement: number;
   };
   motion: {
+    enabled?: boolean;
     contour_area: number;
     delta_alpha: number;
     frame_alpha: number;

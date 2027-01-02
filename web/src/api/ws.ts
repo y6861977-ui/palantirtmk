@@ -1,3 +1,4 @@
+import { recordStatsReceipt, resetStatsReceipts } from "./stats-receipt";
 import {
   useCallback,
   useContext,
@@ -45,6 +46,7 @@ const wsTopicListeners = new Map<string, Set<Listener>>();
 // Reset all module-level state. Called on WsProvider unmount to prevent
 // stale data from leaking across mount/unmount cycles (e.g. HMR, logout)
 export function resetWsStore() {
+  resetStatsReceipts();
   for (const key of Object.keys(wsState)) {
     delete wsState[key];
   }
@@ -57,10 +59,37 @@ export function resetWsStore() {
 // Parse and apply a raw WS message synchronously.
 // Called directly from WsProvider's onmessage handler.
 export function processWsMessage(raw: string) {
-  const data: Update = JSON.parse(raw);
-  if (!data) return;
+  let data: Update;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  if (!data || typeof data.topic !== "string") return;
 
   const { topic, payload } = data;
+  if (topic === "stats") {
+    if (typeof payload !== "string") return;
+    try {
+      const sample = JSON.parse(payload);
+      if (
+        !sample ||
+        typeof sample.service !== "object" ||
+        !sample.service ||
+        typeof sample.service.uptime !== "number" ||
+        typeof sample.detectors !== "object" ||
+        !sample.detectors ||
+        typeof sample.cameras !== "object" ||
+        !sample.cameras
+      )
+        return;
+      recordStatsReceipt(sample);
+    } catch {
+      // Ignore this damaged sample; retain the last known state and continue
+      // processing subsequent camera and system messages.
+      return;
+    }
+  }
 
   if (topic === "camera_activity") {
     applyCameraActivity(payload as string);

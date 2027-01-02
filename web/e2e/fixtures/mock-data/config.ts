@@ -78,5 +78,7 @@ export const BASE_CONFIG = {
 export function configFactory(
   overrides?: DeepPartial<typeof BASE_CONFIG>,
 ): typeof BASE_CONFIG {
-  return deepMerge(BASE_CONFIG, overrides);
+  // a copy, so a test that edits its config cannot break later tests that run
+  // in the same worker
+  return structuredClone(deepMerge(BASE_CONFIG, overrides));
 }

@@ -144,8 +144,12 @@ class PendingEntries:
 
         return {row["path"] for _, row in filter(None, entries)}
 
-    def delete_oldest(self, size_mb: float) -> float:
+    def delete_oldest(
+        self, size_mb: float, deleted: list[dict[str, Any]] | None = None
+    ) -> float:
         """Delete the oldest waiting recordings to free space. Returns the MB freed.
+
+        The entries of the deleted recordings are added to `deleted`.
 
         Needed when the archive disk fills up while the settings disk is still
         full: the recordings the database knows are gone by then.
@@ -168,6 +172,9 @@ class PendingEntries:
                     try:
                         clear_and_unlink(Path(entry[1]["path"]), missing_ok=False)
                         freed += entry[1].get("segment_size") or 0
+
+                        if deleted is not None and entry[0] == "recordings":
+                            deleted.append(entry[1])
                     except FileNotFoundError:
                         pass
                     except OSError as e:

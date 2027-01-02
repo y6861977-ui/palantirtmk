@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import { useState, useCallback, useEffect, useMemo } from "react";
 import { IoIosWarning } from "react-icons/io";
 import { Button } from "@/components/ui/button";
@@ -29,7 +30,6 @@ import {
 import ActivityIndicator from "../indicators/activity-indicator";
 import useSWR from "swr";
 import { LuCheck, LuExternalLink, LuInfo, LuX } from "react-icons/lu";
-import { Link } from "react-router-dom";
 import { LivePlayerMode, LiveStreamMetadata } from "@/types/live";
 import { Trans, useTranslation } from "react-i18next";
 import { useDocDomain } from "@/hooks/use-doc-domain";
@@ -260,15 +260,15 @@ export function CameraStreamingDialog({
                     ns: "components/dialog",
                   })}
                   <div className="mt-2 flex items-center text-primary">
-                    <Link
-                      to={getLocaleDocUrl("configuration/live")}
+                    <ExternalLink
+                      href={getLocaleDocUrl("configuration/live")}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline"
                     >
                       {t("readTheDocumentation", { ns: "common" })}
                       <LuExternalLink className="ml-2 inline-flex size-3" />
-                    </Link>
+                    </ExternalLink>
                   </div>
                 </PopoverContent>
               </Popover>
@@ -326,15 +326,15 @@ export function CameraStreamingDialog({
                           <PopoverContent className="w-80 text-xs">
                             {t("group.camera.setting.audio.tips.title")}
                             <div className="mt-2 flex items-center text-primary">
-                              <Link
-                                to={getLocaleDocUrl("configuration/live")}
+                              <ExternalLink
+                                href={getLocaleDocUrl("configuration/live")}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="inline"
                               >
                                 {t("readTheDocumentation", { ns: "common" })}
                                 <LuExternalLink className="ml-2 inline-flex size-3" />
-                              </Link>
+                              </ExternalLink>
                             </div>
                           </PopoverContent>
                         </Popover>

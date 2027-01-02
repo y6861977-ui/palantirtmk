@@ -96,13 +96,16 @@ export default function useStats(stats: FrigateStats | undefined) {
         return;
       }
 
-      const cameraName = config.cameras?.[name]?.friendly_name ?? name;
+      // a name the owner chose is shown as typed, only a raw id is tidied up
+      const cameraName =
+        config.cameras?.[name]?.friendly_name ??
+        capitalizeFirstLetter(capitalizeAll(name));
       if (config.cameras?.[name]?.enabled && cam["camera_fps"] == 0) {
         problems.push(
           problem(
             "error",
             t("stats.cameraIsOffline", {
-              camera: capitalizeFirstLetter(capitalizeAll(cameraName)),
+              camera: cameraName,
             }),
             "logs",
           ),
@@ -117,7 +120,9 @@ export default function useStats(stats: FrigateStats | undefined) {
         return;
       }
 
-      const cameraName = config?.cameras?.[name]?.friendly_name ?? name;
+      const cameraName =
+        config?.cameras?.[name]?.friendly_name ??
+        capitalizeFirstLetter(capitalizeAll(name));
 
       if (
         config?.cameras?.[name]?.enabled &&
@@ -127,7 +132,7 @@ export default function useStats(stats: FrigateStats | undefined) {
           problem(
             "warning",
             t("stats.cameraSkippedDetections", {
-              camera: capitalizeFirstLetter(capitalizeAll(cameraName)),
+              camera: cameraName,
               pct: cam["skipped_pct"],
             }),
             "/system#cameras",

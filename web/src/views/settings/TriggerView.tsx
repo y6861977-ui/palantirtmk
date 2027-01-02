@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -481,15 +482,15 @@ export default function TriggerView({
                   })}
                 </p>
                 <div className="mt-1 flex items-center text-sm text-primary-variant">
-                  <Link
-                    to={getLocaleDocUrl("configuration/semantic_search")}
+                  <ExternalLink
+                    href={getLocaleDocUrl("configuration/semantic_search")}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline"
                   >
                     {t("readTheDocumentation", { ns: "common" })}{" "}
                     <LuExternalLink className="ml-2 inline-flex size-3" />
-                  </Link>
+                  </ExternalLink>
                 </div>
               </div>
               <Button

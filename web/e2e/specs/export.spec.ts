@@ -854,7 +854,7 @@ test.describe("Multi-Review Export @high", () => {
 
     const dialog = frigateApp.page
       .getByRole("dialog")
-      .filter({ hasText: /Export 2 reviews/i });
+      .filter({ hasText: /Export 2 events/i });
     await expect(dialog).toBeVisible({ timeout: 5_000 });
     // The dialog uses a Select trigger for case selection (admins). The
     // default "None" value is shown on the trigger.
@@ -906,7 +906,7 @@ test.describe("Multi-Review Export @high", () => {
 
     const dialog = frigateApp.page
       .getByRole("dialog")
-      .filter({ hasText: /Export 2 reviews/i });
+      .filter({ hasText: /Export 2 events/i });
     await expect(dialog).toBeVisible({ timeout: 5_000 });
 
     // Select "Create new case" from the case dropdown (default is "None")
@@ -918,7 +918,7 @@ test.describe("Multi-Review Export @high", () => {
     const nameInput = dialog.locator("input").first();
     await nameInput.fill("E2E Incident");
 
-    await dialog.getByRole("button", { name: /export 2 reviews/i }).click();
+    await dialog.getByRole("button", { name: /export 2 events/i }).click();
 
     // Wait for the POST to fire
     await expect.poll(() => capturedPayload, { timeout: 5_000 }).not.toBeNull();
@@ -987,16 +987,16 @@ test.describe("Multi-Review Export @high", () => {
     // On mobile the component renders a shadcn Drawer, which uses
     // role="dialog" but sets data-vaul-drawer. Desktop renders a
     // shadcn Dialog with role="dialog" but no data-vaul-drawer.
-    // The title and submit button both contain "Export 2 reviews", so
+    // The title and submit button both contain "Export 2 events", so
     // assert each element distinctly: the title is a heading and the
     // submit button has role="button".
     const drawer = frigateApp.page.locator("[data-vaul-drawer]");
     await expect(drawer).toBeVisible({ timeout: 5_000 });
     await expect(
-      drawer.getByRole("heading", { name: /Export 2 reviews/i }),
+      drawer.getByRole("heading", { name: /Export 2 events/i }),
     ).toBeVisible();
     await expect(
-      drawer.getByRole("button", { name: /export 2 reviews/i }),
+      drawer.getByRole("button", { name: /export 2 events/i }),
     ).toBeVisible();
   });
 
@@ -1099,7 +1099,7 @@ test.describe("Multi-Review Export @high", () => {
 
     const dialog = frigateApp.page
       .getByRole("dialog")
-      .filter({ hasText: /Export 2 reviews/i });
+      .filter({ hasText: /Export 2 events/i });
     await expect(dialog).toBeVisible({ timeout: 5_000 });
 
     // Open the Case Select dropdown and pick the seeded case directly.
@@ -1112,7 +1112,7 @@ test.describe("Multi-Review Export @high", () => {
     // The dropdown portal renders outside the dialog
     await frigateApp.page.getByRole("option", { name: /Incident #42/ }).click();
 
-    await dialog.getByRole("button", { name: /export 2 reviews/i }).click();
+    await dialog.getByRole("button", { name: /export 2 events/i }).click();
 
     await expect.poll(() => capturedPayload, { timeout: 5_000 }).not.toBeNull();
 

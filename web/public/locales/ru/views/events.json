@@ -25,7 +25,7 @@
     "aria": "Выбор событий",
     "noFoundForTimePeriod": "Для этого периода времени не найдено ни одного события."
   },
-  "documentTitle": "Обзор событий - Frigate",
+  "documentTitle": "Архив - Frigate",
   "recordings": {
     "documentTitle": "Записи - Frigate",
     "invalidSharedLink": "Не удалось открыть ссылку на момент записи: в ссылке ошибка.",

@@ -102,12 +102,12 @@
       "exportButton_other": "{{count}} kamerany eksport etmek"
     },
     "multi": {
-      "title_one": "1 wakany eksport etmek",
+      "title_one": "{{count}} wakany eksport etmek",
       "title_other": "{{count}} wakany eksport etmek",
       "description": "Saýlanan her waka aýratyn eksport edilýär. Eksportlaryň hemmesi bir bukja ýygnalýar.",
       "descriptionNoCase": "Saýlanan her waka aýratyn eksport edilýär.",
       "caseNamePlaceholder": "Wakalaryň eksporty - {{date}}",
-      "exportButton_one": "1 wakany eksport etmek",
+      "exportButton_one": "{{count}} wakany eksport etmek",
       "exportButton_other": "{{count}} wakany eksport etmek",
       "exportingButton": "Eksport edilýär…",
       "toast": {

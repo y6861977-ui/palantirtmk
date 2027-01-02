@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import useSWR from "swr";
@@ -20,7 +21,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { Link } from "react-router-dom";
 import Heading from "@/components/ui/heading";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -381,15 +381,15 @@ export default function Go2RtcStreamsSettingsView({
             {t("go2rtcStreams.description")}
           </div>
           <div className="flex items-center text-sm text-primary-variant">
-            <Link
-              to={getLocaleDocUrl("troubleshooting/go2rtc")}
+            <ExternalLink
+              href={getLocaleDocUrl("troubleshooting/go2rtc")}
               target="_blank"
               rel="noopener noreferrer"
               className="inline"
             >
               {t("readTheDocumentation", { ns: "common" })}
               <LuExternalLink className="ml-2 inline-flex size-3" />
-            </Link>
+            </ExternalLink>
           </div>
         </div>
 

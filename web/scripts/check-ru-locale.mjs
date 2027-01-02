@@ -20,47 +20,7 @@ const LOCALES = resolve(
 const FORMS = ["one", "few", "many", "other"];
 const PLURAL = /_(zero|one|two|few|many|other)$/;
 
-const PENDING = {
-  "common.json": ["menu.language.srLatn", "menu.live.cameras.count_other"],
-  "components/player.json": ["videoUnavailable"],
-  "views/live.json": [
-    "twoWayTalk.requiresWebRTC",
-    "twoWayTalk.error.microphone",
-    "twoWayTalk.error.refused",
-    "camera.turnOn",
-    "camera.turnOff",
-    "recording.disabledInConfig",
-    "stream.auto.label",
-    "stream.auto.tips",
-    "stream.auto.selected",
-    "stream.auto.floorLabel",
-    "stream.auto.retry",
-    "stream.auto.reason.bandwidth",
-    "stream.auto.reason.codec",
-    "stream.auto.reason.saveData",
-    "stream.auto.reason.floor",
-    "stream.debug.technology",
-    "stream.lowBandwidth.force.label",
-    "stream.lowBandwidth.force.desc",
-    "stream.metadata.loading",
-    "stream.mode",
-    "stream.technology.description",
-    "stream.technology.name.mse",
-    "stream.technology.name.webrtc",
-    "stream.technology.name.jsmpeg",
-    "stream.technology.name.debug",
-    "stream.technology.tips.mse",
-    "stream.technology.tips.webrtc",
-    "stream.technology.unavailable.browser",
-    "stream.technology.unavailable.not-configured",
-    "stream.technology.unavailable.notConfiguredOptional",
-    "stream.technology.unavailable.unreachable",
-    "stream.technology.unavailable.video-codec",
-    "stream.technology.unavailable.audio-codec",
-    "stream.technology.unavailable.checking",
-    "cameraSettings.camera",
-  ],
-};
+const PENDING = {};
 
 // Russian uses "_one" for 21, 31 and 101 too, so it needs {{count}} like the
 // other forms. These texts are only ever shown for exactly 1.
