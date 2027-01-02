@@ -36,7 +36,7 @@ def check_settings_copies(path: str | None = None) -> None:
     except FileNotFoundError:
         copies = {}
     except (OSError, ValueError) as e:
-        logger.warning(f"Unable to read when the settings were copied: {e}")
+        logger.warning("Unable to read when the settings were copied: %s", e)
         return
 
     if not isinstance(copies, dict):

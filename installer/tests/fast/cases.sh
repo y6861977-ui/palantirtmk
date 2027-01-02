@@ -351,6 +351,18 @@ ptmk "" status; says "status shows both" "вторая копия:  меньше
 check "state for the program" grep -qE '^\{"archive": [0-9]+, "second": [0-9]+\}$' $R/config/.settings-copies.json
 night; says "nothing to do in the same night" "уже есть"
 
+echo "--- notice: there has never been a copy on the archive disk"
+told() { sed -n 's/^{"archive": \([0-9]*\),.*/\1/p' $R/config/.settings-copies.json; }
+days() { echo $(( ($(date +%s) - $(told)) / 86400 )); }
+fresh; run "yes\n1\nERASE\n4\n"; rm -rf ${SETTINGS:?}/* $R/config/.settings-copies.json; sed -i '/^ARCHIVE_LAST=/d' $R/state.env
+sed -i "s/^INSTALLED_AT=.*/INSTALLED_AT=$(TZ=UTC date -d '10 days ago' +%Y-%m-%dT%H:%M:%SZ)/" $R/state.env
+echo 1500 > /fake/free; ptmk "" backup; check "the copy fails" grep -q "мало места" /tmp/log
+check "the program counts from the installation, not from now" test "$(days)" = 10
+# an older settings folder comes back (rollback), the time must not begin again
+rm $R/config/.settings-copies.json; sed -i "s/^INSTALLED_AT=.*/INSTALLED_AT=$(TZ=UTC date +%Y-%m-%dT%H:%M:%SZ)/" $R/state.env
+ptmk "" backup; check "and does not forget it" test "$(days)" = 10
+rm /fake/free; ptmk "" backup; check "a good copy ends it" test "$(days)" = 0
+
 echo "--- second copy: the stick is away, strange or full"
 pull; older 30 $SETTINGS/*/info.env $R/second-last
 n=$(names nightly | wc -l); code "no stick: the night fails" 1 night; says "and says why" "накопитель не вставлен"
@@ -426,7 +438,7 @@ check "in the same folder" test "$(ls -d $S/ptmk-copy-* | wc -l)" = 1
 new_computer; echo x >> "$(newest)/config.tgz.enc"; run "yes\n1\nERASE\nyes\n$PHRASE\n4\n0\n"; check "the newest is damaged: an older one" test "$(users)" = 1; check "log too" intact
 new_computer; run "yes\n1\nERASE\nno\n4\n1\nno\n"; check "answer no: a new beginning" test "$(actions)" = start.1
 check "the old copies are left alone, in their own folder" test "$(ls -d $S/ptmk-copy-* | wc -l)" = 2
-older 1 $(grep -l . $S/ptmk-copy-*/*/info.env | head -n 1); new_computer; run "yes\n1\nERASE\n1\nno\n4\n0\n"; says "two computers on one stick: a question" "Есть несколько копий"
+older 1 "$(grep -l . $S/ptmk-copy-*/*/info.env | head -n 1)"; new_computer; run "yes\n1\nERASE\n1\nno\n4\n0\n"; says "two computers on one stick: a question" "Есть несколько копий"
 
 echo "--- second copy: only the archive disk is lost"
 fresh; stick; run "yes\n1\nERASE\n4\n1\nno\n"; act one; umount $A; ptmk "" backup; act two
@@ -441,11 +453,11 @@ ptmk "1\nyes\n\n" second-copy; says "a phrase is thought out" "фраза:  "; c
 ptmk "1\nno\n" second-copy; check "choose it later" test "$(second | wc -l)" = 1
 ptmk "0\nno\n" second-copy; check "no: it stays" grep -q SECOND_ID $R/state.env
 ptmk "0\nyes\n" second-copy; says "it says what stays on the stick" "пароли камер"; refuse "it is off" grep -q SECOND_ID $R/state.env
-mkdir -p /srv/nas; echo "//nas/copy /srv/nas" >> /fake/mounts
-ptmk "2\nno\n" second-copy; check "a network folder" bash -c 'ls /srv/nas/ptmk-copy-*/*-nightly/config.tgz'
-sed -i '/nas/d' /fake/mounts; n=$(ls /srv/nas/ptmk-copy-*/ | wc -l); code "it is not connected" 1 ptmk "" backup; says "refused" "сетевая папка не подключена"; check "nothing lands in the empty folder" test "$(ls /srv/nas/ptmk-copy-*/ | wc -l)" = "$n"
+mkdir -p "/srv/наш nas"; echo '//nas/Общая\x20папка /srv/наш\x20nas' >> /fake/mounts
+ptmk "2\nno\n" second-copy; check "a network folder" bash -c 'ls "/srv/наш nas"/ptmk-copy-*/*-nightly/config.tgz'; says "with spaces in its name" "сетевая папка //nas/Общая папка"; check "kept as it is written" grep -qxF "SECOND_WHERE=/srv/наш nas" $R/state.env; code "and read again" 0 ptmk "" copies; says "both are good" "прочитана и цела"
+sed -i '/nas/d' /fake/mounts; n=$(ls "/srv/наш nas"/ptmk-copy-*/ | wc -l); code "it is not connected" 1 ptmk "" backup; says "refused" "сетевая папка не подключена"; check "nothing lands in the empty folder" test "$(ls "/srv/наш nas"/ptmk-copy-*/ | wc -l)" = "$n"
 ptmk "DELETE\n\n" uninstall; says "uninstall names the second place" "Вторая копия осталась на своём месте"
-rm -rf /srv/nas
+rm -rf "/srv/наш nas"
 stick ntfs; fresh; stick ntfs; run "yes\n1\nERASE\n4\n"; says "NTFS is refused with advice" "НЕ ПОДХОДИТ: ntfs"
 
 echo "--- uninstall"

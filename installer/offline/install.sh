@@ -938,27 +938,31 @@ fs_type() { # the file system of a device; empty: none or several
 }
 
 attach_second() { # attach_second <device> <ro|rw>
-  local type opts="$2,nosuid,nodev,noexec,noatime"
+  local type flags="$2,nosuid,nodev,noexec,noatime"
   detach_second || return 1
   mkdir -p "$PTMK_SECOND"
   type=$(fs_type "$1")
   case "$type:$2" in
-    vfat:*|exfat:*) opts+=",umask=077" ;;
-    ext3:ro|ext4:ro) opts+=",noload" ;;
-    xfs:ro) opts+=",norecovery" ;;
-    btrfs:ro) opts+=",rescue=nologreplay" ;;
+    vfat:*|exfat:*) flags+=",umask=077" ;;
+    ext3:ro|ext4:ro) flags+=",noload" ;;
+    xfs:ro) flags+=",norecovery" ;;
+    btrfs:ro) flags+=",rescue=nologreplay" ;;
     ext2:*|ext3:*|ext4:*|xfs:*|btrfs:*) ;;
     *) return 1 ;;
   esac
   SECOND_ATTACHED=yes
-  timeout -k 10 120 mount -t "$type" -o "$opts" "$1" "$PTMK_SECOND" 2>/dev/null || return 1
+  timeout -k 10 120 mount -t "$type" -o "$flags" "$1" "$PTMK_SECOND" 2>/dev/null || return 1
   [ "$(findmnt -nvo SOURCE --mountpoint "$PTMK_SECOND" | tail -n 1)" = "$1" ]
 }
 
-# network folders that are mounted now: <address><tab><folder>
+# network folders that are mounted now: <address><tab><folder>, as a person writes
+# them. findmnt -r writes a space or a letter that is not English as \x20, so its
+# columns are safe to split, and only here are they turned back.
 network_folders() {
-  findmnt -nro FSTYPE,SOURCE,TARGET 2>/dev/null \
-    | awk '$1 ~ /^(cifs|smb3|nfs|nfs4|fuse\.sshfs)$/ { print $2 "\t" $3 }' || true
+  local type net folder
+  while IFS=' ' read -r type net folder; do
+    case "$type" in cifs|smb3|nfs|nfs4|fuse.sshfs) printf '%b\t%b\n' "$net" "$folder" ;; esac
+  done < <(findmnt -nro FSTYPE,SOURCE,TARGET 2>/dev/null || true)
 }
 network_ready() { grep -qxF "$2"$'\t'"$1" <<<"$(network_folders)"; } # <folder> <address>
 
@@ -997,7 +1001,7 @@ find_places() {
   while IFS=$'\t' read -r net kind; do
     [ -n "$net" ] || continue
     PLACES+=("net|$kind|$net")
-    PLACE_TEXT+=("сетевая папка $(printf %b "$net")")
+    PLACE_TEXT+=("сетевая папка $net")
   done < <(network_folders)
 }
 
@@ -1084,7 +1088,7 @@ set_second() { # do what ask_second has found out; the old place stays until the
     cd "$PTMK_SECOND"
   else
     network_ready "$where" "$what" || die "сетевая папка отключилась"
-    cd "$(printf %b "$where")"
+    cd "$where"
   fi
   # go on in our own folder; a folder of another computer is left alone
   for id in "$(state SECOND_ID)" "$(state OLD_SECOND_ID)" ""; do
@@ -1127,10 +1131,10 @@ open_second() {
       if [ "$(value "$PTMK_SECOND/$FOLDER-$id/.ptmk-second" ID)" = "$id" ] && cd "$PTMK_SECOND/$FOLDER-$id"; then break; fi
     done < <(blkid -c /dev/null -t "UUID=$what" -o device 2>/dev/null || true)
   else
-    where=$(printf %b "$(state SECOND_WHERE)")
+    where=$(state SECOND_WHERE)
     SECOND_WHY="сетевая папка не подключена"
-    network_ready "$(state SECOND_WHERE)" "$what" || timeout -k 10 90 mount "$where" >/dev/null 2>&1 || true
-    network_ready "$(state SECOND_WHERE)" "$what" || return 1
+    network_ready "$where" "$what" || timeout -k 10 90 mount "$where" >/dev/null 2>&1 || true
+    network_ready "$where" "$what" || return 1
     SECOND_WHY="в сетевой папке нет папки $FOLDER-$id. Настройте заново: sudo ptmk second-copy"
     cd "$where/$FOLDER-$id" 2>/dev/null || return 1
   fi
@@ -1268,13 +1272,19 @@ run_copies() {
 # For the program: when the last good copy was made at each place (if there is
 # none: since when the place is waiting for one). It shows a notice from this.
 write_copy_state() {
-  local last archive="" second=null
+  local last archive="" since second=null
   [ -d "$CONFIG_DIR" ] || return 0
   last=$(copies "$SETTINGS_ON_ARCHIVE" | grep -v -e '-kept' | tail -n 1 || true)
-  # the disk is away: what was known before stays true
   if [ -n "$last" ]; then archive=$(value "$SETTINGS_ON_ARCHIVE/$last/info.env" CREATED); fi
-  [[ "$archive" =~ ^[0-9]+$ ]] || archive=$(sed -n 's/.*"archive": \([0-9]*\).*/\1/p' "$CONFIG_DIR/.settings-copies.json" 2>/dev/null) || true
-  [ -n "$archive" ] || archive=$(date +%s)
+  # the disk is away or has no copy: what was known before stays true. It is kept
+  # outside the settings folder, a rollback puts an older one in its place. Without
+  # any copy so far the time counts from the installation, never from now.
+  [[ "$archive" =~ ^[0-9]+$ ]] || archive=$(state ARCHIVE_LAST)
+  if [ -z "$archive" ]; then
+    since=$(state INSTALLED_AT)
+    archive=$(date -d "${since:-now}" +%s)
+  fi
+  save_state "ARCHIVE_LAST=$archive"
   if [ -n "$(state SECOND_ID)" ]; then
     second=$(value "$PTMK_ROOT/second-last" CREATED)
     [ -n "$second" ] || second=$(state SECOND_SINCE)
@@ -1411,7 +1421,7 @@ find_second_copies() {
       attach_second "$where" ro || continue
       base="$PTMK_SECOND"
     else
-      base=$(printf %b "$where")
+      base="$where"
     fi
     while read -r folder; do
       [ -f "$base/$folder/.ptmk-second" ] || continue
@@ -1432,7 +1442,7 @@ take_second_copy() {
     attach_second "$where" ro || die "накопитель не открывается: $text"
     base="$PTMK_SECOND"
   else
-    base=$(printf %b "$where")
+    base="$where"
   fi
   rm -rf "$to"
   mkdir -p "$to"

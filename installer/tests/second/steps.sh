@@ -127,6 +127,20 @@ log = ActionLog.open('$R/config/action_log/action_log.db'); raise SystemExit(log
   ptmk "" copies; check "$fs: both places are good" test $? -eq 0
 done
 
+echo "--- a network folder with spaces in its name, as the real findmnt shows it"
+# a folder in memory takes the place of the network folder; only its type is changed
+mkdir -p "/srv/наш nas"; mount -t tmpfs '//nas/Общая папка' "/srv/наш nas"
+mv /usr/local/sbin/findmnt /usr/local/sbin/findmnt-lab
+printf '#!/bin/bash\n/usr/local/sbin/findmnt-lab "$@" | sed "s#^tmpfs //nas#cifs //nas#"\nexit "${PIPESTATUS[0]}"\n' > /usr/local/sbin/findmnt; chmod 755 /usr/local/sbin/findmnt
+new_computer; disks remove stick
+run "yes\n1\nERASE\n4\n1\nno\n"; check "network: installation" test $? -eq 0; says "network: its name is readable" "сетевая папка //nas/Общая папка"
+check "network: copy" bash -c 'ls "/srv/наш nas"/ptmk-copy-*/*-nightly/config.tgz'
+ptmk "" copies; check "network: read again" test $? -eq 0
+act last-entry; ptmk "" backup; new_computer
+run "yes\n1\nERASE\nyes\n4\n0\n"; check "network: restore on a new computer" test $? -eq 0
+check "network: action log" test "$(actions)" = "start.1 last-entry start.1"; check "network: its chain" intact
+umount "/srv/наш nas"
+
 echo
 [ $FAILED -eq 0 ] && echo "all tests of the second copy passed" || echo "TESTS FAILED"
 exit $FAILED
