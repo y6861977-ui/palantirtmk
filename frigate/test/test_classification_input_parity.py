@@ -138,6 +138,8 @@ def _training_batch(dataset_crop_bgr: np.ndarray) -> np.ndarray:
             patch.object(classification, "CLIPS_DIR", clips_dir),
             patch.object(classification, "MODEL_CACHE_DIR", model_cache),
             patch.object(tf.keras.applications, "MobileNetV2"),
+            # random weights: the test must not need a download
+            patch.object(process, "_get_base_weights", return_value=None),
             patch.object(tf.keras.models, "Sequential", return_value=model),
         ):
             process._ClassificationTrainingProcess__train_classification_model()

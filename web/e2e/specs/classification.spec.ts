@@ -40,6 +40,53 @@ async function installTrainRoute(
   );
 }
 
+test.describe("Classification — training @medium", () => {
+  test("without internet the reason is shown and training stays possible", async ({
+    frigateApp,
+  }) => {
+    test.skip(frigateApp.isMobile, "The button has no name on a phone");
+    await frigateApp.installDefaults({
+      config: { classification: { custom: CUSTOM_MODELS } },
+    });
+    await installDatasetRoute(frigateApp, "object_classifier", {
+      categories: { cat: ["a.png"], dog: ["b.png"] },
+      training_metadata: {
+        has_trained: true,
+        last_training_date: null,
+        last_training_image_count: 1,
+        current_image_count: 2,
+        new_images_count: 1,
+        dataset_changed: true,
+      },
+    });
+    await installDatasetRoute(frigateApp, "state_classifier");
+    await installTrainRoute(frigateApp, "object_classifier");
+    await frigateApp.goto("/classification");
+    await frigateApp.page.getByText("object_classifier").click();
+
+    const train = frigateApp.page.getByRole("button", { name: /Train Model/ });
+    await train.click();
+    // the states below only mean something once the training has started
+    await frigateApp.page.waitForResponse(
+      "**/api/classification/object_classifier/train",
+    );
+
+    const state = (value: string) =>
+      frigateApp.ws.send(
+        "model_state",
+        JSON.stringify({ object_classifier: value }),
+      );
+    state("training");
+    await expect(train).toBeDisabled();
+    state("no_base_weights");
+
+    await expect(
+      frigateApp.page.getByText(/Connect the server to the internet/).first(),
+    ).toBeVisible();
+    await expect(train).toBeEnabled();
+  });
+});
+
 test.describe("Classification — model list @medium", () => {
   test("custom models render by name", async ({ frigateApp }) => {
     await frigateApp.installDefaults({

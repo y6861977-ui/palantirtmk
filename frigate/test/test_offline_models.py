@@ -113,6 +113,8 @@ class OfflineTest(unittest.TestCase):
         return FrigateConfig(
             **{
                 "mqtt": {"enabled": False},
+                # the licence policy has tests of its own
+                "allow_restricted_models": True,
                 "cameras": {
                     "gate": {
                         "ffmpeg": {

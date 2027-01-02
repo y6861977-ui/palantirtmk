@@ -95,6 +95,9 @@ export default function ModelTrainingView({ model }: ModelTrainingViewProps) {
   // model state
 
   const [wasTraining, setWasTraining] = useState(false);
+  // a user who starts training and then navigates away and back must still
+  // learn the outcome; the component state does not survive that, this does
+  const trainingFlag = `classification-training-${model.name}`;
   const { payload: lastModelState } = useModelState(model.name, true);
   const modelState = useMemo<ModelState>(() => {
     if (!lastModelState || lastModelState == "downloaded") {
@@ -103,13 +106,19 @@ export default function ModelTrainingView({ model }: ModelTrainingViewProps) {
 
     return lastModelState;
   }, [lastModelState]);
+  const trainingFailed =
+    modelState == "failed" || modelState == "no_base_weights";
+  const canTrain = modelState == "complete" || trainingFailed;
 
   useEffect(() => {
-    if (!wasTraining) {
+    const followed =
+      wasTraining || sessionStorage.getItem(trainingFlag) === "1";
+    if (!followed) {
       return;
     }
 
     if (modelState == "complete") {
+      sessionStorage.removeItem(trainingFlag);
       toast.success(t("toast.success.trainedModel"), {
         position: "top-center",
         closeButton: true,
@@ -117,9 +126,18 @@ export default function ModelTrainingView({ model }: ModelTrainingViewProps) {
       setWasTraining(false);
       refreshDataset();
     } else if (modelState == "failed") {
+      sessionStorage.removeItem(trainingFlag);
       toast.error(t("toast.error.trainingFailed"), {
         position: "top-center",
         closeButton: true,
+      });
+      setWasTraining(false);
+    } else if (modelState == "no_base_weights") {
+      sessionStorage.removeItem(trainingFlag);
+      toast.error(t("toast.error.noBaseWeights"), {
+        position: "top-center",
+        closeButton: true,
+        duration: 15000,
       });
       setWasTraining(false);
     }
@@ -190,6 +208,7 @@ export default function ModelTrainingView({ model }: ModelTrainingViewProps) {
       .then((resp) => {
         if (resp.status == 200) {
           setWasTraining(true);
+          sessionStorage.setItem(trainingFlag, "1");
           toast.success(t("toast.success.trainingModel"), {
             position: "top-center",
             closeButton: true,
@@ -207,7 +226,7 @@ export default function ModelTrainingView({ model }: ModelTrainingViewProps) {
           closeButton: true,
         });
       });
-  }, [model, t]);
+  }, [model, t, trainingFlag]);
 
   const [deleteDialogOpen, setDeleteDialogOpen] = useState<string[] | null>(
     null,
@@ -509,11 +528,8 @@ export default function ModelTrainingView({ model }: ModelTrainingViewProps) {
                 <Button
                   className="flex justify-center gap-2"
                   onClick={trainModel}
-                  variant={modelState == "failed" ? "destructive" : "select"}
-                  disabled={
-                    (modelState != "complete" && modelState != "failed") ||
-                    !trainingMetadata?.dataset_changed
-                  }
+                  variant={trainingFailed ? "destructive" : "select"}
+                  disabled={!canTrain || !trainingMetadata?.dataset_changed}
                 >
                   {modelState == "training" ? (
                     <ActivityIndicator size={20} />
@@ -534,14 +550,17 @@ export default function ModelTrainingView({ model }: ModelTrainingViewProps) {
                 </Button>
               </TooltipTrigger>
               {(!trainingMetadata?.dataset_changed ||
-                (modelState != "complete" && modelState != "failed")) && (
+                !canTrain ||
+                modelState == "no_base_weights") && (
                 <TooltipPortal>
-                  <TooltipContent>
+                  <TooltipContent className="max-w-80">
                     {modelState == "training"
                       ? t("tooltip.trainingInProgress")
                       : !trainingMetadata?.dataset_changed
                         ? t("tooltip.noChanges")
-                        : t("tooltip.modelNotReady")}
+                        : modelState == "no_base_weights"
+                          ? t("toast.error.noBaseWeights")
+                          : t("tooltip.modelNotReady")}
                   </TooltipContent>
                 </TooltipPortal>
               )}

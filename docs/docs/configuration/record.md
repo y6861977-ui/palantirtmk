@@ -580,6 +580,7 @@ The Health tab of the System page lists these problems, and each notice goes awa
 - **The disk is almost full and deleting old recordings does not help.** The normal replacement of the oldest video on a full disk raises no notice.
 - **Something other than recordings fills the disk.**
 - **A camera's recordings can't be saved**, with the reason: the disk is full, write-protected, does not respond, or is not connected.
+- **The disk with the settings and the database is full** (less than 50 MB free), when it is not the recordings disk. Frigate keeps recording: the entries of new recordings and previews wait in a hidden file on the recordings disk and appear in the interface as soon as there is room again. Alerts, detections and tracked objects wait in memory only and are lost if Frigate restarts before that. Free some space on the disk that holds `/config`.
 
 A disk that is missing when Frigate starts is recognized if recordings were on a separate disk before: Frigate then finds none of the files of its oldest recordings, and `/media/frigate/recordings` is on the same filesystem as `/` or `/config`. Recording continues on that system disk until 5 GB or 5% of it are left, whichever is larger. A missing disk is **not** recognized in these cases:
 

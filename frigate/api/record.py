@@ -5,7 +5,6 @@ import logging
 import math
 from datetime import datetime, timedelta
 from functools import reduce
-from pathlib import Path
 from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, Request
@@ -27,6 +26,7 @@ from frigate.api.defs.query.recordings_query_parameters import (
 )
 from frigate.api.defs.response.generic_response import GenericResponse
 from frigate.api.defs.tags import Tags
+from frigate.api.deletion import RecordingDeletion, store_waiting_entries
 from frigate.const import (
     MAX_SEGMENT_DURATION,
     RECORD_DIR,
@@ -555,49 +555,33 @@ def delete_recordings(
         keep_condition = reduce(operator.or_, keep_clauses)
         clauses.append(~keep_condition)
 
-    recordings_to_delete = (
-        Recordings.select(Recordings.id, Recordings.path)
+    store_waiting_entries()
+    recording_ids = [
+        row[0]
+        for row in Recordings.select(Recordings.id)
         .where(reduce(operator.and_, clauses))
-        .dicts()
+        .tuples()
         .iterator()
-    )
+    ]
+    deletion = RecordingDeletion()
 
-    recording_ids = []
-    deleted_count = 0
-    error_count = 0
+    try:
+        deletion.run(recording_ids)
+    finally:
+        # also when it is refused halfway: the earlier recordings are gone
+        set_finish_details(
+            request,
+            {
+                "deleted": deletion.deleted,
+                "failed": deletion.failed,
+                "cameras": camera_details(camera_list),
+            },
+        )
 
-    for recording in recordings_to_delete:
-        recording_ids.append(recording["id"])
+    message = f"Successfully deleted {deletion.deleted} recording(s)."
 
-        try:
-            Path(recording["path"]).unlink(missing_ok=True)
-            deleted_count += 1
-        except Exception as e:
-            logger.error(f"Failed to delete recording file {recording['path']}: {e}")
-            error_count += 1
-
-    if recording_ids:
-        max_deletes = 100000
-        recording_ids_list = list(recording_ids)
-
-        for i in range(0, len(recording_ids_list), max_deletes):
-            Recordings.delete().where(
-                Recordings.id << recording_ids_list[i : i + max_deletes]
-            ).execute()
-
-    set_finish_details(
-        request,
-        {
-            "deleted": deleted_count,
-            "failed": error_count,
-            "cameras": camera_details(camera_list),
-        },
-    )
-
-    message = f"Successfully deleted {deleted_count} recording(s)."
-
-    if error_count > 0:
-        message += f" {error_count} file deletion error(s) occurred."
+    if deletion.failed > 0:
+        message += f" {deletion.failed} file deletion error(s) occurred."
 
     return JSONResponse(
         content={"success": True, "message": message},

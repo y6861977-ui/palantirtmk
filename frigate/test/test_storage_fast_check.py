@@ -87,6 +87,8 @@ class TestStorageFastCheck(unittest.TestCase):
         }
         storage.calculate_camera_bandwidth = MagicMock()
         storage._update_retention_notice = MagicMock()
+        # the disk of the settings is a different matter, see test_storage
+        storage._check_settings_disk = MagicMock()
         return storage
 
     def _run(self, seconds: float, on_tick=None) -> StorageMaintainer:
