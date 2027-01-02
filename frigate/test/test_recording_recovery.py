@@ -18,8 +18,9 @@ from frigate.config import FrigateConfig
 from frigate.models import Previews, Recordings, ReviewSegment, UserReviewStatus
 from frigate.record import recover
 from frigate.record.cleanup import RecordingCleanup
-from frigate.record.pending import PendingEntries
+from frigate.record.pending import PendingEntries, archive_unsearched
 from frigate.record.recover import RecordingRecovery, has_whole_mp4_structure
+from frigate.util import media
 from frigate.util.media import REMUX_FFMPEG_PATH
 
 MODELS = [Previews, Recordings, ReviewSegment, UserReviewStatus]
@@ -84,6 +85,7 @@ class RecoveryTestCase(unittest.TestCase):
         self.enterContext(patch.object(recover, "MIN_REST", 0))
         self.enterContext(patch.object(recover, "REST_FACTOR", 0))
         self.stop_event = threading.Event()
+        self.addCleanup(archive_unsearched.clear)
         # whole hours keep a few segments in one folder
         self.now = datetime.datetime.now().timestamp() // HOUR * HOUR
 
@@ -668,6 +670,70 @@ class TestLimits(RecoveryTestCase):
             recovery.join(5)
 
         self.assertFalse(recovery.is_alive())
+
+
+class TestManualSync(RecoveryTestCase):
+    """The media sync deletes files without a row, see util/media.py."""
+
+    def sync(self, **options):
+        with patch.object(media, "RECORD_DIR", self.record_dir):
+            return media.sync_recordings(**options)
+
+    def start_and_stop(self, recovery: RecordingRecovery) -> None:
+        """Run the thread until its first search is over."""
+        recover_once = recovery.recover
+
+        def search():
+            try:
+                return recover_once()
+            finally:
+                self.stop_event.set()
+
+        recovery.recover = search
+        with patch.object(recover, "FIRST_DELAY", 0):
+            recovery.run()
+        self.stop_event.clear()
+
+    def test_sync_waits_for_the_search(self):
+        # most of the archive is listed again, so the threshold does not help
+        for i in range(3):
+            self.add_file(self.now - DAY + i * 5)
+            self.add_row(self.now - DAY + i * 5)
+
+        lost = self.add_file(self.now - 2 * DAY)
+        self.stop_event.set()
+        self.recovery().run()
+        self.stop_event.clear()
+
+        for options in ({}, {"dry_run": True}):
+            result = self.sync(**options)
+            self.assertTrue(result.aborted)
+            self.assertIn("has not finished", result.error)
+            self.assertEqual(result.orphan_paths, [lost])
+            self.assertTrue(os.path.exists(lost))
+
+        self.start_and_stop(self.recovery())
+        orphan = os.path.join(self.record_dir, "orphan.mp4")
+        open(orphan, "wb").close()
+        result = self.sync()
+
+        self.assertFalse(result.aborted)
+        self.assertTrue(os.path.exists(lost))
+        self.assertFalse(os.path.exists(orphan))
+
+    def test_sync_leaves_the_archive_of_another_installation(self):
+        for i in range(3):
+            self.add_file(self.now - DAY + i * 5)
+            self.add_row(self.now - DAY + i * 5)
+
+        foreign = self.add_file(self.now - DAY, "warehouse")
+        self.start_and_stop(self.recovery())
+
+        self.assertTrue(self.sync().aborted)
+        self.assertTrue(os.path.exists(foreign))
+
+        self.sync(force=True)
+        self.assertFalse(os.path.exists(foreign))
 
 
 class TestRetention(RecoveryTestCase):

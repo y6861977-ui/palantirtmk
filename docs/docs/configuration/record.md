@@ -507,7 +507,7 @@ Recordings can lie on the disk without being listed: after the system disk was l
 
 A large archive takes days. If the disk is almost full, the oldest recordings are listed first, so that the storage cleanup can delete them instead of newer ones.
 
-The media sync described below deletes unlisted recordings instead of listing them. After the database was lost or replaced, wait for the log message `Took ... recordings back into the list` before you run it.
+The media sync described below deletes unlisted recordings instead of listing them. It therefore deletes no recording files until Frigate has looked through the whole archive once after a start, or while the folder holds video of unknown cameras. `force: true` skips this protection.
 
 ## Syncing Media Files With Disk
 

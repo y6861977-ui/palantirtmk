@@ -44,7 +44,7 @@ from frigate.const import (
 )
 from frigate.models import Recordings
 from frigate.notices import raise_notice, resolve_notice
-from frigate.record.pending import pending_paths
+from frigate.record.pending import archive_unsearched, pending_paths
 from frigate.util.media import FFPROBE_PATH, get_playback_index
 from frigate.util.services import get_video_properties
 
@@ -205,6 +205,8 @@ class RecordingRecovery(threading.Thread):
             logger.info("Safe mode enabled, skipping the search for lost recordings")
             return
 
+        archive_unsearched.set()
+
         # on Linux this only concerns this thread and the programs it starts
         with contextlib.suppress(OSError, AttributeError):
             os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 19)
@@ -239,6 +241,7 @@ class RecordingRecovery(threading.Thread):
             return result
 
         if unknown:
+            archive_unsearched.set()
             result.unknown_cameras = sorted(unknown)
             names = ", ".join(result.unknown_cameras[:NAMED_CAMERAS])
 
@@ -275,6 +278,7 @@ class RecordingRecovery(threading.Thread):
 
         self._store_rows(result)
         result.finished = True
+        archive_unsearched.clear()
         self._log_result(result)
         return result
 
