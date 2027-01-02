@@ -8,8 +8,8 @@ reaching the log file. Settings changes are in test_action_log_config.py, the
 grouping rules in test_action_log_grouping.py.
 """
 
-import json
 import datetime
+import json
 import os
 import re
 import sqlite3

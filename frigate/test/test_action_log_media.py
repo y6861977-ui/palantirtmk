@@ -5,8 +5,8 @@ the headers nginx sets. testing-scripts/action_log_nginx_integration.py checks
 the same rules with the complete nginx.conf.
 """
 
-import json
 import datetime
+import json
 import os
 import shutil
 import tempfile
