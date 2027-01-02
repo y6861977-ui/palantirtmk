@@ -22,6 +22,9 @@ make_kit() { # make_kit <folder> <version> <built at>
   echo "docker-ce=1" | tee "$1"/docker/{debian-12,debian-13,ubuntu-24.04}/VERSIONS.txt >/dev/null
   printf 'IMAGE=palantirtmk:%s\nIMAGE_MB=10\nBUILT_AT=%s\n' "$2" "$3" > "$1/kit.env"
   echo "IMAGE=palantirtmk:$2" > "$1/image.tar"
+  # names as in the real licences folder
+  mkdir -p "$1/licenses/npm/@radix-ui+react-slot@1.2.3" "$1/licenses/debian"
+  echo mit | tee "$1/licenses/npm/@radix-ui+react-slot@1.2.3/LICENSE" > "$1/licenses/debian/libstdc++6.txt"
   sums "$1"
 }
 sql() { python3 -c "import sqlite3, sys; print(' '.join(str(r[0]) for r in sqlite3.connect('file:' + sys.argv[1] + '?mode=ro', uri=True).execute(sys.argv[2])))" "$@"; }
@@ -100,6 +103,7 @@ ln -s /etc/passwd $K/link; no "extra link" "лишние файлы"; rm $K/link
 cp -R $K /tmp/good; echo 'touch /tmp/pwned' >> $K/kit.env; no "changed file" "повреждены или изменены"
 rm $K/kit.env; no "missing file" "рядом нет файлов набора"
 rm -rf $K; cp -R /tmp/good $K; rm $K/docker/debian-13/VERSIONS.txt; no "lost package" "повреждены или изменены"
+rm -rf $K; cp -R /tmp/good $K; touch "$K/a\$b"; sums $K; no "strange file name" "список контрольных сумм испорчен"
 rm -rf $K; cp -R /tmp/good $K; echo "IMAGE=\$(touch /tmp/pwned)" > $K/kit.env; sums $K; no "strange image name" "неверное имя образа"
 refuse "nothing from kit.env is executed" test -e /tmp/pwned
 rm -rf $K; cp -R /tmp/good $K
@@ -539,6 +543,8 @@ if [ "$1" = run ]; then
     text*) echo "missing: no license text: somepackage-1.0" >&2; exit 3 ;;
     *check) exit 0 ;;
     *export) exec tar -c -C /tmp/img licenses ;;
+    # the Docker packages of one system
+    *-s) [ -e /tmp/online ] && exec tar -c -C /tmp/img Packages ;;
   esac
 fi
 exit 1
@@ -551,13 +557,14 @@ echo 'echo "missing: x264-0480cb05fa18.tar.gz from https://example.org: 404" >&2
 printf '#!/bin/bash\nexec bash "$@"\n' > /tmp/stubbin/python3
 chmod 755 /tmp/stubbin/git /tmp/stubbin/python3
 rm -rf /tmp/kits
-refused() { # what the collector does, the words expected, the name of the check
+# nothing may be left either, a folder "ptmk-kit-check1.building" looks almost like a kit
+refused() { # what the collector does, the words expected, the name of the check, options
   echo "$1" > /tmp/collector
   rm -f /tmp/img/saved
   out=$(PATH=/tmp/stubbin:$PATH bash /src/offline/build-kit.sh --image palantirtmk:check-1 --version check1 \
     --output /tmp/kits --docker-version 29.10.2 --containerd-version 2.4.3 --compose-version 5.8.1 \
-    --systems debian-13 2>&1); rc=$?
-  if [ $rc -ne 0 ] && grep -q "$2" <<<"$out" && [ ! -e /tmp/kits/ptmk-kit-check1 ]; then
+    --systems debian-13 "${@:4}" 2>&1); rc=$?
+  if [ $rc -ne 0 ] && grep -q "$2" <<<"$out" && [ -z "$(ls -A /tmp/kits)" ]; then
     ok "$3"
   else
     bad "$3: rc=$rc $out"
@@ -569,7 +576,29 @@ check "and the image is not even saved" test ! -e /tmp/img/saved
 refused source 'could not be fetched' "no kit when a source is missing"
 says_source() { grep -q 'x264-0480cb05fa18' <<<"$out"; }
 check "and the missing source is named" says_source
-rm -rf /tmp/stubbin /tmp/img /tmp/kits /tmp/collector
+# a second kit without internet, from the files of the first one
+cat > /tmp/img/licenses/collect.py <<'STUB'
+mkdir -p "$2"
+if [ "${3-}" = --from ]; then exec cp "$4/x264" "$2/"; fi
+if [ -e "$2/x264" ]; then exit 0; fi
+if [ -e /tmp/online ]; then echo source > "$2/x264"; exit 0; fi
+echo "missing: x264" >&2; exit 3
+STUB
+echo "Package: docker-ce" > /tmp/img/Packages
+echo good > /tmp/collector
+build() {
+  rm -rf /tmp/kits
+  PATH=/tmp/stubbin:$PATH bash /src/offline/build-kit.sh --image palantirtmk:check-1 --version check1 \
+    --output /tmp/kits --docker-version 29.10.2 --containerd-version 2.4.3 --compose-version 5.8.1 \
+    --systems debian-13 "$@" > /tmp/log 2>&1
+}
+complete() { [ "$(ls /tmp/kits)" = ptmk-kit-check1 ] && cd /tmp/kits/ptmk-kit-check1 && sha256sum -c --quiet SHA256SUMS && grep -q source licenses/source/x264 && grep -q docker-ce docker/debian-13/Packages; }
+touch /tmp/online; build --downloads /tmp/downloads; check "a kit that keeps its downloads" complete
+rm /tmp/online; build --downloads /tmp/downloads; check "the next kit needs no internet" complete
+build; refuse "without the kept files it does" complete
+rm -rf /tmp/kits; echo x >> /tmp/downloads/docker/*.tar
+refused good 'no Docker packages' "damaged Docker packages are not used" --downloads /tmp/downloads
+rm -rf /tmp/stubbin /tmp/img /tmp/kits /tmp/collector /tmp/downloads
 
 echo "--- docker objects of other programs survive every command"
 # customers run other things in Docker; the installer may only ever touch

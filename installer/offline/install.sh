@@ -179,7 +179,8 @@ verify_kit() {
   log "Проверка набора (несколько минут)"
   [ -f "$KIT_DIR/SHA256SUMS" ] && [ -f "$KIT_DIR/kit.env" ] \
     || die "рядом нет файлов набора. Установка и обновление запускаются с USB-накопителя: sudo bash install.sh"
-  if grep -qvE '^[0-9a-f]{64}  \./[A-Za-z0-9._/-]+$' "$KIT_DIR/SHA256SUMS" || grep -qF '..' "$KIT_DIR/SHA256SUMS"; then
+  # @ and + are in the names of licence texts and source archives
+  if grep -qvE '^[0-9a-f]{64}  \./[A-Za-z0-9@+._/-]+$' "$KIT_DIR/SHA256SUMS" || grep -qF '..' "$KIT_DIR/SHA256SUMS"; then
     die "список контрольных сумм испорчен. Скопируйте набор на накопитель заново"
   fi
   local extra
