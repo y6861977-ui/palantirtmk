@@ -17,6 +17,8 @@ import uvicorn
 from peewee import PeeweeException, SqliteDatabase
 from peewee_migrate import Router
 
+import frigate.comms.ws
+import frigate.stream_control as stream_control
 from frigate.action_log import ActionLogError, NewActionLogEntry
 from frigate.action_log.commands import CommandLog
 from frigate.action_log.exports import close_unfinished_exports
@@ -50,6 +52,7 @@ from frigate.const import (
     EXPORT_DIR,
     FACE_DIR,
     MODEL_CACHE_DIR,
+    PRODUCT_NAME,
     RECORD_DIR,
     THUMB_DIR,
     TRIGGER_DIR,
@@ -101,10 +104,12 @@ from frigate.record.cleanup import RecordingCleanup
 from frigate.record.export import migrate_exports
 from frigate.record.maintainer import RECORDING_STOP_LIMIT
 from frigate.record.record import RecordProcess
+from frigate.record.recover import RecordingRecovery
 from frigate.review.review import ReviewProcess
 from frigate.stats.emitter import StatsEmitter
 from frigate.stats.util import stats_init
 from frigate.storage import StorageMaintainer
+from frigate.stream_control import StreamRegistry
 from frigate.timeline import TimelineProcessor
 from frigate.track.object_processing import TrackedObjectProcessor
 from frigate.util.builtin import empty_and_close_queue
@@ -252,7 +257,7 @@ class FrigateApp:
                 return
 
             logger.error(
-                "Frigate is running as uid %s, gid %s and can't write to %s. Make "
+                f"{PRODUCT_NAME} is running as uid %s, gid %s and can't write to %s. Make "
                 "sure it exists and is owned by that user, see "
                 "https://docs.frigate.video/configuration/non_root#custom-database-location",
                 os.getuid(),
@@ -458,6 +463,13 @@ class FrigateApp:
         if notification_cameras:
             comms.append(WebPushClient(self.config, self.stop_event))
 
+        # the registry of this process: user requests close the matching
+        # program websockets directly, the relay and jsmpeg answer the
+        # config-publisher message
+        self.stream_registry = StreamRegistry()
+        stream_control.the_registry = self.stream_registry
+        frigate.comms.ws.WebSocket.stream_registry = self.stream_registry
+
         websocket_client = WebSocketClient(self.config)
         websocket_client.command_log = self.command_log
         comms.append(websocket_client)
@@ -607,6 +619,10 @@ class FrigateApp:
     def start_record_cleanup(self) -> None:
         self.record_cleanup = RecordingCleanup(self.config, self.stop_event)
         self.record_cleanup.start()
+
+    def start_recording_recovery(self) -> None:
+        self.recording_recovery = RecordingRecovery(self.config_holder, self.stop_event)
+        self.recording_recovery.start()
 
     def start_storage_maintainer(self) -> None:
         self.storage_maintainer = StorageMaintainer(self.config, self.stop_event)
@@ -761,7 +777,7 @@ class FrigateApp:
                 ).execute()
 
     def start(self) -> None:
-        logger.info(f"Starting Frigate ({VERSION})")
+        logger.info(f"Starting {PRODUCT_NAME} ({VERSION})")
 
         # Ensure global state.
         self.ensure_dirs()
@@ -822,6 +838,7 @@ class FrigateApp:
         self.start_event_processor()
         self.start_event_cleanup()
         self.start_record_cleanup()
+        self.start_recording_recovery()
         self.start_watchdog()
 
         # publish for the recording/review/embeddings processes, which start
@@ -937,6 +954,8 @@ class FrigateApp:
 
         self.event_cleanup.join()
         self.record_cleanup.join()
+        # a disk that hangs could hold the thread for ever
+        self.recording_recovery.join(timeout=10)
         self.stats_emitter.join()
         # a send in flight can hold the thread for the whole request timeout
         self.analytics_reporter.join(timeout=5)

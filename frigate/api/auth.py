@@ -56,6 +56,7 @@ from frigate.const import (
 )
 from frigate.models import RevokedToken, User
 from frigate.notices import raise_notice
+from frigate.stream_control import end_streams
 from frigate.util.live_streams import is_transcode_stream_name
 from frigate.util.origin import origin_allowed
 from frigate.util.passwords import MESSAGES, find_password_problem
@@ -807,11 +808,27 @@ def revoke_session(request: Request, claims: dict) -> None:
     except Exception as e:
         logger.warning("Could not persist revoked session: %s", e)
 
+    # this session's streams end too, not only its next requests
+    _end_user_streams(request, claims["sub"], sid)
+
 
 DISK_FULL_MESSAGE = (
     "The disk is full, nothing was changed. Free some space and try again"
 )
 NOT_SAVED_MESSAGE = "The database cannot be written, nothing was changed"
+
+
+def _end_user_streams(
+    request: Request, username: str, session: str | None = None
+) -> None:
+    """Close the streams a session or user still has open.
+
+    nginx authorizes a connection only at its start; this is the other end of
+    that. Only the four account events call it, so a network hiccup never
+    closes a stream.
+    """
+    holder = getattr(request.app, "config_publisher", None)
+    end_streams(holder.publisher if holder is not None else None, username, session)
 
 
 def _save_user(write: Callable[[], object]) -> None:
@@ -1303,6 +1320,8 @@ def _authenticate(request: Request) -> Response:
 
         success_response.headers["remote-user"] = user
         success_response.headers["remote-role"] = role
+        # lets the stream servers close exactly this session when it ends
+        success_response.headers["remote-session"] = sid or ""
 
         deny_status = _check_media_request(
             request, actor_kind="user", actor=user, role=role
@@ -1627,6 +1646,7 @@ def delete_user(request: Request, username: str):
         )
 
     _save_user(lambda: User.delete_by_id(username))
+    _end_user_streams(request, username)
     refresh_user_session(request, username)
     request.app.config_publisher.publisher.publish("config/auth", None)
     return JSONResponse(content={"success": True})
@@ -1725,6 +1745,7 @@ async def update_password(
         .where(User.username == username)
         .execute
     )
+    _end_user_streams(request, username)
     refresh_user_session(request, username)
 
     response = JSONResponse(content={"success": True})
@@ -1790,6 +1811,7 @@ async def update_role(
         set_finish_details(request, {"old_role": target.role, "role": body.role})
 
     _save_user(lambda: User.set_by_id(username, {User.role: body.role}))
+    _end_user_streams(request, username)
     refresh_user_session(request, username)
     request.app.config_publisher.publisher.publish("config/auth", None)
     return JSONResponse(content={"success": True})
