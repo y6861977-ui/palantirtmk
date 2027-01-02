@@ -7,15 +7,19 @@ import sys
 import time
 from functools import lru_cache
 
-import librosa
 import numpy as np
-import soundfile as sf
+
+from frigate.data_processing.common.audio_transcription.whisper import (
+    load_faster_whisper,
+)
 
 logger = logging.getLogger(__name__)
 
 
 @lru_cache(10**6)
 def load_audio(fname):
+    import librosa
+
     a, _ = librosa.load(fname, sr=16000, dtype=np.float32)
     return a
 
@@ -116,12 +120,12 @@ class FasterWhisperASR(ASRBase):
     sep = ""
 
     def load_model(self, modelsize=None, cache_dir=None, model_dir=None, device="cpu"):
-        from faster_whisper import WhisperModel
+        faster_whisper = load_faster_whisper()
 
         logging.getLogger("faster_whisper").setLevel(logging.WARNING)
 
         # this worked fast and reliably on NVIDIA L40
-        model = WhisperModel(
+        model = faster_whisper.WhisperModel(
             model_size_or_path="small" if device == "cuda" else "tiny",
             device=device,
             compute_type="float16" if device == "cuda" else "int8",
@@ -139,12 +143,12 @@ class FasterWhisperASR(ASRBase):
         return model
 
     def transcribe(self, audio, init_prompt=""):
-        from faster_whisper import BatchedInferencePipeline
+        faster_whisper = load_faster_whisper()
 
         logging.getLogger("faster_whisper").setLevel(logging.WARNING)
 
         # tested: beam_size=5 is faster and better than 1 (on one 200 second document from En ESIC, min chunk 0.01)
-        batched_model = BatchedInferencePipeline(model=self.model)
+        batched_model = faster_whisper.BatchedInferencePipeline(model=self.model)
         segments, info = batched_model.transcribe(
             audio,
             language=self.original_language,
@@ -353,6 +357,8 @@ class OpenaiApiASR(ASRBase):
         return [s.end for s in res.words]
 
     def transcribe(self, audio_data, prompt=None, *args, **kwargs):
+        import soundfile as sf
+
         # Write the audio data to a buffer
         buffer = io.BytesIO()
         buffer.name = "temp.wav"

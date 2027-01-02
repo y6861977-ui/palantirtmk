@@ -13,6 +13,8 @@ a USB stick. The plan behind it is in [docs/product/install.md](../docs/product/
 - `offline/settings.py`: copies and checks the SQLite files; `install.sh` runs it
   with the Python of the system image.
 - `offline/guard-and-start.sh`: starts the system only if the archive disk is mounted.
+- `client/`: build of the Windows client installer; on the operator computer it
+  shows the server web interface in a native window. See `client/README.md`.
 - `docs/installer-guide-ru.md`: the guide for the installer person, also in the
   kit as `GUIDE-RU.txt`.
 
@@ -21,7 +23,18 @@ a USB stick. The plan behind it is in [docs/product/install.md](../docs/product/
 ```sh
 installer/offline/build-kit.sh --image palantirtmk:0.19.0-28dbd76 --version 0.19.0-28dbd76 \
   --output /path/with/space --docker-version 29.10.2 --containerd-version 2.4.3 \
-  --compose-version 5.8.1
+  --compose-version 5.8.1 \
+  --client-exe installer/client/dist/PalantirmkClient-Setup-0.1.0.exe
+```
+
+`--client-exe` is optional: without it the kit has an empty `client/` folder.
+With it the Windows client installer is copied there and listed in `kit.env`
+(`CLIENT_INSTALLER`) and `SHA256SUMS`.
+
+Build the client installer first (needs .NET 10 SDK and Inno Setup 6):
+
+```sh
+installer/client/build-client.sh 0.1.0
 ```
 
 Needs docker and internet. One kit serves Debian 12, Debian 13 and Ubuntu 24.04,

@@ -69,7 +69,12 @@ tflite_runtime @ https://github.com/frigate-nvr/TFlite-builds/releases/download/
 tflite_runtime @ https://github.com/feranick/TFlite-builds/releases/download/v2.17.1/tflite_runtime-2.17.1-cp311-cp311-linux_aarch64.whl; platform_machine == 'aarch64'
 # audio transcription
 sherpa-onnx==2.0.*
-faster-whisper==1.2.*
+# faster-whisper itself is in requirements-wheels-nodeps.txt, without PyAV.
+# These are its other dependencies; keep them in step with its metadata.
+ctranslate2==4.9.*
+huggingface-hub==2.8.*
+tokenizers==0.23.*
+tqdm==4.*
 librosa==0.11.*
 soundfile==0.14.*
 # Memory profiling
