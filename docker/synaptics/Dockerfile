@@ -23,6 +23,7 @@ pip3 install --no-deps -U /deps/synap-wheels/*.whl
 WORKDIR /opt/frigate/
 COPY --from=rootfs / /
 ENV FRIGATE_IMAGE_VARIANT=synaptics
+RUN python3 /opt/frigate/licenses/collect.py installed
 
 COPY --from=synap1680-wheels /rootfs/usr/local/lib/*.so /usr/lib
 
