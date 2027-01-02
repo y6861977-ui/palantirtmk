@@ -207,6 +207,23 @@ _KINDS = (
         "system",
         reportable=False,
     ),
+    # the nightly copies of the installation kit, see settings_copies.py
+    NoticeKind(
+        "settings_copy_old",
+        NoticeSeverity.warning,
+        "system",
+        counts_repeats=False,
+        lasting=True,
+        reportable=False,
+    ),
+    NoticeKind(
+        "settings_second_copy_old",
+        NoticeSeverity.warning,
+        "system",
+        counts_repeats=False,
+        lasting=True,
+        reportable=False,
+    ),
     # settings in the file that the program does not follow
     NoticeKind(
         "settings_ignored",

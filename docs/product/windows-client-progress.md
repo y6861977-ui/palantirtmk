@@ -55,7 +55,7 @@
   установщик клиента кладётся в `client/` набора, имя пишется в `kit.env`
   (`CLIENT_INSTALLER`) и попадает в `SHA256SUMS`.
 - Обновлены `installer/README.md`, `installer/docs/installer-guide-ru.md`
-  (шаг 12 «Приложение на компьютере оператора»), `docs/product/install.md`
+  (шаг 13 «Приложение на компьютере оператора»), `docs/product/install.md`
   (раздел 9), `roadmap.md` (строка Windows-клиента и вопрос о подписи .exe),
   `ui.md` и `security.md`.
 - Добавлен `desktop/README.md` и `desktop/.gitignore`.

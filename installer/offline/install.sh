@@ -4,7 +4,9 @@
 # From the USB kit:   sudo bash install.sh        install, or update
 # On the server:      sudo ptmk status            is everything working?
 #                     sudo ptmk address           the server got a new address
-#                     sudo ptmk backup            copy the settings to the archive disk now
+#                     sudo ptmk backup            copy the settings now
+#                     sudo ptmk copies            when was the last good copy made, and where
+#                     sudo ptmk second-copy       choose or change the second place for the copy
 #                     sudo ptmk rollback          back to the version before the update
 #                     sudo ptmk support-info      report without passwords
 #                     sudo ptmk uninstall         remove, keep recordings and settings
@@ -20,6 +22,7 @@ umask 077
 # the paths are changed only by the tests
 PTMK_ROOT="${PTMK_ROOT:-/opt/palantirtmk}"
 PTMK_ARCHIVE="${PTMK_ARCHIVE:-/mnt/ptmk-archive}"
+PTMK_SECOND="${PTMK_SECOND:-/run/ptmk-second}"
 HEALTH_TIMEOUT="${PTMK_HEALTH_TIMEOUT:-1200}"
 
 CONTAINER=palantirtmk
@@ -33,13 +36,21 @@ KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVER_TZ=Asia/Ashgabat
 KEEP_NIGHTLY=7
+OLD_AFTER=50 # hours
+FOLDER=ptmk-copy # our folder on the second place is ptmk-copy-<number>
+SECOND_KEY="$PTMK_ROOT/second-copy.key"
+SECOND_WORK="$PTMK_ROOT/backups/second.part"
 
 TMP=""
+RUN_TMP=""
 HINT=""
 FAILED_AT=""
 REASON=""
 IN_BACKUP=""
+IN_SECOND=""
+SECOND_ATTACHED=""
 HALF_COPY=""
+SECOND_PID=""
 
 # ---------------------------------------------------------------------------
 # helpers
@@ -57,6 +68,16 @@ on_exit() {
     [ -z "$HALF_COPY" ] || rm -rf --one-file-system "$HALF_COPY"
     echo "${REASON:-неожиданная остановка, строка ${FAILED_AT:-?}}" > "$PTMK_ROOT/backup-error" 2>/dev/null || true
   fi
+  if [ -n "$IN_SECOND" ]; then
+    # still in the folder on the second place, HALF_COPY is a relative name
+    [ -z "$HALF_COPY" ] || rm -rf --one-file-system "$HALF_COPY" 2>/dev/null || true
+    [ "$rc" -eq 0 ] || echo "${REASON:-неожиданная остановка, строка ${FAILED_AT:-?}}" > "$PTMK_ROOT/second-error" 2>/dev/null || true
+    rm -rf --one-file-system "$SECOND_WORK"
+  fi
+  [ -z "$SECOND_PID" ] || kill "$SECOND_PID" 2>/dev/null || true
+  # the second place is mounted only while a command uses it
+  [ -z "$SECOND_ATTACHED" ] || detach_second || true
+  [ -z "$RUN_TMP" ] || rm -rf --one-file-system "$RUN_TMP"
   if [ -n "$TMP" ]; then
     umount "$TMP/peek" 2>/dev/null || true
     rm -rf --one-file-system "$TMP"
@@ -141,7 +162,8 @@ save_state() { # save_state KEY=value...; an empty value removes the key
 free_mb() { # free space on the file system that holds, or will hold, the path
   local path="$1"
   while [ ! -e "$path" ]; do path=$(dirname "$path"); done
-  df -Pm "$path" | awk 'NR==2 { print $4 }'
+  # only this column: the name of a network folder may contain spaces
+  df -m --output=avail "$path" | awk 'NR==2 { print $1 }'
 }
 
 compose() { docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"; }
@@ -348,7 +370,7 @@ is_blank() {
 is_free() { perl -e 'use Fcntl; sysopen(my $f, $ARGV[0], O_RDONLY | O_EXCL) or exit 1' "$1"; }
 
 # show what is on a file system, without changing a byte on it
-peek() { # peek <device> <type>; result in PEEK, OLD_ARCHIVE
+peek() { # peek <device> <type>; result in PEEK, OLD_ARCHIVE, HAS_SECOND
   local opts=ro names
   case "$2" in
     ext3|ext4) opts=ro,noload ;;
@@ -363,6 +385,7 @@ peek() { # peek <device> <type>; result in PEEK, OLD_ARCHIVE
   names=$(find "$TMP/peek" -mindepth 1 -maxdepth 1 ! -name lost+found -printf '%f\n' 2>/dev/null | LC_ALL=C sort | head -n 6 | paste -sd ',' | sed 's/,/, /g')
   PEEK+=", занято $(df -Ph "$TMP/peek" | awk 'NR==2 { print $3 }'), внутри: ${names:-ничего}"
   if [ "$2" = ext4 ] && [ -f "$TMP/peek/.ptmk-archive" ]; then OLD_ARCHIVE=yes; fi
+  if compgen -G "$TMP/peek/$FOLDER-*/.ptmk-second" >/dev/null; then HAS_SECOND=yes; fi
   umount "$TMP/peek" || die "не смог отключить $1 после просмотра"
 }
 
@@ -372,7 +395,7 @@ disk_id() { lsblk -bdnro SIZE,MODEL,SERIAL,WWN "$1"; }
 # CONTENT what is on it, OLD_ARCHIVE whether it is our own archive
 inspect_disk() {
   local dev="$1" node type sigs sig parttype blank types mounts size nodes
-  REFUSE="" CONTENT="" OLD_ARCHIVE=no
+  REFUSE="" CONTENT="" OLD_ARCHIVE=no HAS_SECOND=""
   # each answer is collected first: a check that fails must never look like "no"
   if ! types=$(lsblk -nro TYPE "$dev") || ! mounts=$(lsblk -nro MOUNTPOINTS "$dev") \
     || ! size=$(lsblk -bdnro SIZE "$dev") || ! nodes=$(lsblk -nrpo NAME "$dev") || [ -z "$nodes" ]; then
@@ -412,6 +435,8 @@ inspect_disk() {
     done <<<"$sigs"
     [ "$(wc -l <<<"$sigs")" -eq 1 ] || { REFUSE="на нём следы нескольких файловых систем"; return; }
     peek "$node" "$type"
+    # perhaps the only copy that is left; an old archive is never used for it
+    [ -z "$HAS_SECOND" ] || { REFUSE="на нём вторая копия настроек"; return; }
     CONTENT+="      $node: $PEEK"$'\n'
   done <<<"$nodes"
   # our archive is always a whole disk without partitions
@@ -712,7 +737,8 @@ finish_copy() {
   printf 'IMAGE=%s\nKIT_BUILT_AT=%s\nCREATED=%s\nLOG=%s\n' \
     "$image" "$(state RUNNING_BUILT_AT)" "$(date +%s)" "$COPY_LOG" > "$part/info.env" || return 1
   find "$part" -type f -exec chmod 600 {} + || return 1
-  sync
+  # only this file system: a dead network folder must not hold up the copy
+  sync -f "$part"
 }
 
 stop_system() {
@@ -731,7 +757,7 @@ copy_settings() {
   rm -rf "$part"
   mkdir -p "$part"
   # the reserve is random data that the program makes again
-  tar -czpf "$part/config.tgz" --exclude=config/action_log/reserve.bin -C "$PTMK_ROOT" config || return 1
+  tar -czpf "$part/config.tgz" --exclude=config/action_log/reserve.bin --exclude=config/.settings-copies.json -C "$PTMK_ROOT" config || return 1
   finish_copy "$part" || { warn "копия настроек не прошла проверку, база данных может быть повреждена"; return 1; }
   mv -T "$part" "$BACKUP"
 }
@@ -742,9 +768,18 @@ copy_settings() {
 archive_ready() { mountpoint -q "$PTMK_ARCHIVE" && [ -f "$PTMK_ARCHIVE/.ptmk-archive" ]; }
 
 # names of the copies, oldest first; the names begin with the time
-copies() { # copies [pattern]
-  [ -d "$SETTINGS_ON_ARCHIVE" ] || return 0
-  find "$SETTINGS_ON_ARCHIVE" -mindepth 1 -maxdepth 1 -type d ! -name '*.part' -name "${1:-*}" -printf '%f\n' | LC_ALL=C sort
+copies() { # copies <folder> [pattern]
+  [ -d "$1" ] || return 0
+  find "$1" -mindepth 1 -maxdepth 1 -type d ! -name '*.part' -name "${2:-*}" -printf '%f\n' | LC_ALL=C sort
+}
+
+intact() { ( cd "$1" && sha256sum -c --quiet --strict config.sha256 ) >/dev/null 2>&1; }
+
+newest_good() { # newest_good <folder>: name of the newest copy that is still whole
+  local name
+  while read -r name; do
+    if intact "$1/$name"; then printf '%s\n' "$name"; return 0; fi
+  done < <(copies "$1" | tac)
 }
 
 # The archive disk is meant to be nearly full of recordings. Two GB stay free,
@@ -760,29 +795,46 @@ copy_to_archive() {
   target=$(new_path "$SETTINGS_ON_ARCHIVE/$(basename "$BACKUP")")
   part="$target.part"
   rm -rf "$part"
-  cp -R "$BACKUP" "$part" && sync && cmp -s "$BACKUP/config.tgz" "$part/config.tgz" || return 1
+  cp -R "$BACKUP" "$part" && sync -f "$part" && cmp -s "$BACKUP/config.tgz" "$part/config.tgz" || return 1
   mv -T "$part" "$target"
 }
 
 # Drop old nightly copies, but never the only copy of entries of the action log:
 # a copy whose log is not continued by the present one is renamed and stays.
-# drop_nightly <how many to keep>
+# The newest copy that is whole stays too, even if newer ones are damaged.
+# drop_nightly <folder> <how many to keep>
 drop_nightly() {
-  local name log
+  local folder="$1" name log good
+  [ "$(copies "$folder" '*-nightly*' | wc -l)" -gt "$2" ] || return 0
+  good=$(newest_good "$folder")
   while read -r name; do
-    log=$(value "$SETTINGS_ON_ARCHIVE/$name/info.env" LOG)
+    [ "$name" != "$good" ] || continue
+    log=$(value "$folder/$name/info.env" LOG)
     if [ "$log" = none ] || { [ -n "$log" ] && [ "$log" != damaged ] \
       && log_knows "$CONFIG_DIR" "$(value "$ENV_FILE" PTMK_IMAGE)" "$log"; }; then
-      rm -rf --one-file-system "${SETTINGS_ON_ARCHIVE:?}/$name"
+      rm -rf --one-file-system "${folder:?}/$name"
     else
-      mv -T "$SETTINGS_ON_ARCHIVE/$name" "$(new_path "$SETTINGS_ON_ARCHIVE/${name%-nightly*}-kept")"
+      mv -T "$folder/$name" "$(new_path "$folder/${name%-nightly*}-kept")"
     fi
-  done < <(copies '*-nightly*' | head -n "-$1")
+  done < <(copies "$folder" '*-nightly*' | head -n "-$2")
 }
 
-# a copy while the system is recording
+# build_copy <new folder.part>: a checked copy while the system is recording
+build_copy() {
+  local part="$1" image
+  image=$(value "$ENV_FILE" PTMK_IMAGE)
+  mkdir -p "$part/snapshot" || die "диск не принимает файлы"
+  docker rm -f ptmk-copy >/dev/null 2>&1 || true
+  settings_tool "$image" --name ptmk-copy -v "$CONFIG_DIR:/from" -v "$part/snapshot:/to" -- snapshot /from /to/config >/dev/null \
+    || die "копия не получилась, база данных может быть повреждена"
+  tar -czpf "$part/config.tgz" -C "$part/snapshot" config || die "копия не записалась"
+  rm -rf "$part/snapshot"
+  finish_copy "$part" || die "копия не прошла проверку"
+}
+
 nightly_copy() {
-  local size part keep image name
+  local size part keep name
+  IN_BACKUP=yes
   archive_ready || die "диск записей не подключён"
   mkdir -p "$SETTINGS_ON_ARCHIVE"
   find "$SETTINGS_ON_ARCHIVE" -mindepth 1 -maxdepth 1 -name '*.part' -exec rm -rf --one-file-system {} +
@@ -791,66 +843,63 @@ nightly_copy() {
   keep=$((KEEP_NIGHTLY - 1))
   while ! archive_has_room "$size"; do
     [ "$keep" -ge 1 ] || die "на диске записей мало места для копии, нужно $((size + 2048)) МБ"
-    drop_nightly "$keep"
+    drop_nightly "$SETTINGS_ON_ARCHIVE" "$keep"
     keep=$((keep - 1))
   done
-  image=$(value "$ENV_FILE" PTMK_IMAGE)
   name=$(new_path "$SETTINGS_ON_ARCHIVE/$(date +%Y%m%d-%H%M%S)-nightly")
   part="$name.part"
   HALF_COPY="$part"
-  mkdir -p "$part/snapshot" || die "диск записей не принимает файлы"
-  docker rm -f ptmk-copy >/dev/null 2>&1 || true
-  settings_tool "$image" --name ptmk-copy -v "$CONFIG_DIR:/from" -v "$part/snapshot:/to" -- snapshot /from /to/config >/dev/null \
-    || die "копия не получилась, база данных может быть повреждена"
-  tar -czpf "$part/config.tgz" -C "$part/snapshot" config || die "копия не записалась"
-  rm -rf "$part/snapshot"
-  finish_copy "$part" || die "копия не прошла проверку"
+  build_copy "$part"
   mv -T "$part" "$name" || die "копия не записалась"
-  sync
-  drop_nightly "$KEEP_NIGHTLY"
+  sync -f "$SETTINGS_ON_ARCHIVE"
+  drop_nightly "$SETTINGS_ON_ARCHIVE" "$KEEP_NIGHTLY"
   rm -f "$PTMK_ROOT/backup-error"
   say "  Копия настроек, пользователей и журнала действий: $name"
 }
 
-cmd_backup() {
+cmd_backup() { # cmd_backup [archive: yes|no]
   need_root
   take_lock 7200
   [ -f "$CONFIG_DIR/config.yml" ] && [ -f "$ENV_FILE" ] || die "система не установлена"
-  IN_BACKUP=yes
-  nightly_copy
+  run_copies "${1:-yes}"
+  [ -z "$COPIES_FAILED" ] || die "копия не получилась: $COPIES_FAILED. Причина выше, на запись видео это не влияет"
 }
 
-# run by ptmk-backup.timer: only if there is no finished copy since the last 03:30
+# run by ptmk-backup.timer: only the places without a finished copy since the
+# last 03:30. After a failure the service tries again every 15 minutes, so a
+# stick that was put back gets its copy the same day.
 cmd_nightly() {
-  local due created last
+  local due created last archive=yes second=no
   need_root
   due=$(date -d "today 03:30" +%s)
   [ "$due" -le "$(date +%s)" ] || due=$(date -d "yesterday 03:30" +%s)
   if archive_ready; then
-    last=$(copies '*-nightly*' | tail -n 1)
+    last=$(copies "$SETTINGS_ON_ARCHIVE" '*-nightly*' | tail -n 1)
     [ -z "$last" ] || created=$(value "$SETTINGS_ON_ARCHIVE/$last/info.env" CREATED)
-    if [ "${created:-0}" -ge "$due" ]; then say "  Копия за эту ночь уже есть."; return 0; fi
+    [ "${created:-0}" -lt "$due" ] || archive=no
   fi
-  cmd_backup
+  if [ -n "$(state SECOND_ID)" ]; then
+    created=$(value "$PTMK_ROOT/second-last" CREATED)
+    [ "${created:-0}" -ge "$due" ] || second=yes
+  fi
+  if [ "$archive$second" = nono ]; then say "  Копия за эту ночь уже есть."; return 0; fi
+  cmd_backup "$archive"
 }
 
 show_last_copy() { # for "ptmk status"; 1: there is something to do
-  local last created hours text log
-  last=$(copies | grep -v -e '-kept' | tail -n 1 || true)
+  local last created text log
+  last=$(copies "$SETTINGS_ON_ARCHIVE" | grep -v -e '-kept' | tail -n 1 || true)
   if [ -z "$last" ]; then
     say "  копия настроек: НЕТ. Сделайте: sudo ptmk backup"
     return 1
   fi
   created=$(value "$SETTINGS_ON_ARCHIVE/$last/info.env" CREATED)
-  hours=$(( ($(date +%s) - ${created:-0}) / 3600 ))
-  text="$hours ч назад"
-  [ "$hours" -ge 1 ] || text="меньше часа назад"
-  [ "$hours" -lt 48 ] || text="$((hours / 24)) дн. назад"
+  text=$(age_text "$created")
   log=$(value "$SETTINGS_ON_ARCHIVE/$last/info.env" LOG)
   if [ "$log" = damaged ]; then
     say "  журнал действий: ПОВРЕЖДЁН. Позвоните в поддержку"
     return 1
-  elif [ "$hours" -ge 50 ]; then
+  elif ! is_fresh "$created"; then
     say "  копия настроек: СТАРАЯ, $text. $(cat "$PTMK_ROOT/backup-error" 2>/dev/null || true)"
     say "                 Сделайте новую: sudo ptmk backup"
     return 1
@@ -858,29 +907,623 @@ show_last_copy() { # for "ptmk status"; 1: there is something to do
   say "  копия настроек: $text, проверена, на диске записей"
 }
 
+# ---------------------------------------------------------------------------
+# the second copy: a USB stick, another disk or a mounted network folder, for
+# the day when the archive disk dies too
+# ---------------------------------------------------------------------------
+# The place is known by the UUID of its file system (or the address of the
+# network folder) and by our folder on it, ptmk-copy-<number>, with a marker
+# that holds the same number. Only "ptmk second-copy" and the installation make
+# this folder; the nightly job refuses a place without it. A stick is mounted
+# only while it is written or read.
+#
+# The step works inside the folder (cd) and with relative names: if the stick is
+# pulled out, writing fails instead of landing in the empty mount folder.
+run_tmp() { # a folder in memory for a passphrase
+  [ -n "$RUN_TMP" ] || RUN_TMP=$(mktemp -d /run/ptmk.XXXXXX)
+}
+
+detach_second() {
+  cd /
+  while findmnt -nro TARGET --mountpoint "$PTMK_SECOND" >/dev/null 2>&1; do
+    timeout -k 10 300 umount "$PTMK_SECOND" 2>/dev/null || return 1
+  done
+  SECOND_ATTACHED=""
+}
+
+fs_type() { # the file system of a device; empty: none or several
+  local sigs
+  sigs=$(wipefs --no-act --noheadings --output TYPE "$1" 2>/dev/null) || return 0
+  sigs=$(sort -u <<<"$sigs" | grep -vxE 'gpt|dos|PMBR|' || true)
+  [ "$(wc -l <<<"$sigs")" -ne 1 ] || printf '%s\n' "$sigs"
+}
+
+attach_second() { # attach_second <device> <ro|rw>
+  local type flags="$2,nosuid,nodev,noexec,noatime"
+  detach_second || return 1
+  mkdir -p "$PTMK_SECOND"
+  type=$(fs_type "$1")
+  case "$type:$2" in
+    vfat:*|exfat:*) flags+=",umask=077" ;;
+    ext3:ro|ext4:ro) flags+=",noload" ;;
+    xfs:ro) flags+=",norecovery" ;;
+    btrfs:ro) flags+=",rescue=nologreplay" ;;
+    ext2:*|ext3:*|ext4:*|xfs:*|btrfs:*) ;;
+    *) return 1 ;;
+  esac
+  SECOND_ATTACHED=yes
+  timeout -k 10 120 mount -t "$type" -o "$flags" "$1" "$PTMK_SECOND" 2>/dev/null || return 1
+  [ "$(findmnt -nvo SOURCE --mountpoint "$PTMK_SECOND" | tail -n 1)" = "$1" ]
+}
+
+# network folders that are mounted now: <address><tab><folder>, as a person writes
+# them. findmnt -r writes a space or a letter that is not English as \x20, so its
+# columns are safe to split, and only here are they turned back.
+network_folders() {
+  local type net folder
+  while IFS=' ' read -r type net folder; do
+    case "$type" in cifs|smb3|nfs|nfs4|fuse.sshfs) printf '%b\t%b\n' "$net" "$folder" ;; esac
+  done < <(findmnt -nro FSTYPE,SOURCE,TARGET 2>/dev/null || true)
+}
+network_ready() { grep -qxF "$2"$'\t'"$1" <<<"$(network_folders)"; } # <folder> <address>
+
+# find_places <write|read>: PLACES holds disk|<device>|<uuid> or net|<folder>|<address>,
+# PLACE_TEXT the line for the person. UNUSABLE says why the others are not offered.
+find_places() {
+  local node kind type parents taken archive uuid text label net
+  PLACES=() PLACE_TEXT=() UNUSABLE=""
+  find_protected_disks
+  archive=$(findmnt -nvo SOURCE --mountpoint "$PTMK_ARCHIVE" | head -n 1) || archive=""
+  taken="$PROTECTED"
+  [ -z "$archive" ] || taken+=$'\n'$(disks_under "$archive")
+  while IFS=' ' read -r node kind; do
+    case "$kind" in disk|part) ;; *) continue ;; esac
+    parents=$(disks_under "$node") || continue
+    # the same disk as the system or the recordings would be no second place
+    if [ -z "$parents" ] || grep -qxFf <(grep . <<<"$taken") <<<"$parents"; then continue; fi
+    # a disk with partitions is offered by its partitions
+    [ "$(lsblk -nrpo NAME "$node" | wc -l)" -eq 1 ] || continue
+    text=$(describe_disk "$(head -n 1 <<<"$parents")")
+    [ "$node" = "$parents" ] || text+=", раздел $node"
+    type=$(fs_type "$node")
+    case "$type" in
+      vfat|exfat|ext2|ext3|ext4|xfs|btrfs) ;;
+      *) UNUSABLE+="  --  $text"$'\n'"      НЕ ПОДХОДИТ: ${type:-не отформатирован}. Отформатируйте в Windows в exFAT"$'\n'; continue ;;
+    esac
+    if [ "$1" = write ] && [ "$(lsblk -dnro RO "$node")" != 0 ]; then
+      UNUSABLE+="  --  $text"$'\n'"      НЕ ПОДХОДИТ: защищён от записи"$'\n'; continue
+    fi
+    uuid=$(blkid -p -s UUID -o value "$node" 2>/dev/null) || uuid=""
+    [ -n "$uuid" ] || continue
+    label=$(blkid -p -s LABEL -o value "$node" 2>/dev/null) || label=""
+    PLACES+=("disk|$node|$uuid")
+    PLACE_TEXT+=("$text, $type${label:+, метка $label}")
+  done < <(lsblk -nrpo NAME,TYPE | sort -u)
+  while IFS=$'\t' read -r net kind; do
+    [ -n "$net" ] || continue
+    PLACES+=("net|$kind|$net")
+    PLACE_TEXT+=("сетевая папка $net")
+  done < <(network_folders)
+}
+
+random_phrase() { # 20 signs, about 99 bits, none that look alike
+  head -c 4096 /dev/urandom | LC_ALL=C tr -dc 'a-hjkmnp-z2-9' | cut -c1-20 | sed 's/....\B/&-/g'
+}
+
+ask_new_phrase() { # result in SECOND_PHRASE
+  local phrase
+  say ""
+  say "  ************************************************************"
+  say "  БЕЗ ФРАЗЫ ВТОРУЮ КОПИЮ НЕ ОТКРОЕТ НИКТО: ни вы, ни офис."
+  say "  Обойти или восстановить фразу нельзя. Запишите её на бумаге"
+  say "  и храните отдельно от накопителя и от этого компьютера."
+  say "  ************************************************************"
+  while true; do
+    say ""
+    ask "Нажмите Enter, и фраза будет придумана. Или введите свою: от 12 знаков, латинские буквы и цифры"
+    phrase="$REPLY"
+    if [ -z "$phrase" ]; then
+      phrase=$(random_phrase)
+      say ""
+      say "    фраза:  $phrase"
+      say ""
+      say "  Запишите её сейчас, вместе с чёрточками. Больше она не покажется."
+    elif ! LC_ALL=C grep -qE '^[ -~]{12,200}$' <<<"$phrase"; then
+      say "  Не подходит. Нужно от 12 знаков: латинские буквы, цифры, пробелы, обычные знаки."
+      continue
+    fi
+    while true; do
+      ask "Введите фразу ещё раз, с бумаги (пустая строка: придумать другую)"
+      [ -n "$REPLY" ] || break
+      if [ "$REPLY" = "$phrase" ]; then SECOND_PHRASE="$phrase"; return 0; fi
+      say "  Не совпадает, проверьте запись на бумаге."
+    done
+  done
+}
+
+# asked with the other questions, done by set_second when the program is loaded.
+# SECOND_CHOICE is empty for "none"
+ask_second() {
+  local i count
+  SECOND_CHOICE="" SECOND_PHRASE=""
+  log "Вторая копия настроек"
+  say "  Копия настроек, пользователей и журнала действий лежит на диске записей."
+  say "  Если он сломается, пропадут и записи, и копия. Поэтому вторую копию"
+  say "  держите на другом месте: USB-накопитель, второй диск или сетевая папка."
+  say "  На нём ничего не стирается, появится только папка $FOLDER-<номер>."
+  make_tmp
+  find_places write
+  count=${#PLACES[@]}
+  if [ -n "$UNUSABLE" ]; then say ""; printf '%s' "$UNUSABLE"; fi
+  if [ "$count" -eq 0 ]; then
+    say ""
+    say "  Подходящего места сейчас нет. Вставьте накопитель позже и выполните:"
+    say "  sudo ptmk second-copy"
+    return 0
+  fi
+  say ""
+  for ((i = 0; i < count; i++)); do say "  $((i + 1)))  ${PLACE_TEXT[$i]}"; done
+  say "  0)  без второй копии"
+  say ""
+  while true; do
+    ask "Номер места для второй копии"
+    if [[ "$REPLY" =~ ^[0-9]{1,2}$ ]] && [ "$((10#$REPLY))" -le "$count" ]; then break; fi
+    say "  Нужен номер от 0 до $count."
+  done
+  [ "$((10#$REPLY))" -gt 0 ] || return 0
+  SECOND_CHOICE="${PLACES[$((10#$REPLY - 1))]}"
+  # without the device names, they change
+  SECOND_TEXT=$(sed 's#^/dev/[^,]*, ##; s#, раздел /dev/[^,]*##' <<<"${PLACE_TEXT[$((10#$REPLY - 1))]}")
+  say ""
+  say "  В копии пароли камер и пользователей. Кто найдёт накопитель, прочтёт их."
+  say "  Копию можно закрыть фразой, тогда находка бесполезна. Советуем закрыть."
+  if ask_yes "Закрыть вторую копию фразой?"; then ask_new_phrase; fi
+}
+
+set_second() { # do what ask_second has found out; the old place stays until the new one works
+  local kind where what id closed=""
+  IFS='|' read -r kind where what <<<"$SECOND_CHOICE"
+  if [ "$kind" = disk ]; then
+    attach_second "$where" rw || die "накопитель не подключается: $SECOND_TEXT"
+    [ "$(blkid -p -s UUID -o value "$where")" = "$what" ] || die "накопитель сменился, пока вы отвечали. Повторите: sudo ptmk second-copy"
+    cd "$PTMK_SECOND"
+  else
+    network_ready "$where" "$what" || die "сетевая папка отключилась"
+    cd "$where"
+  fi
+  # go on in our own folder; a folder of another computer is left alone
+  for id in "$(state SECOND_ID)" "$(state OLD_SECOND_ID)" ""; do
+    [ -n "$id" ] && [ "$(value "./$FOLDER-$id/.ptmk-second" ID)" = "$id" ] || continue
+    break
+  done
+  if [ -z "$id" ]; then
+    id=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
+    mkdir "./$FOLDER-$id" 2>/dev/null || die "место не принимает файлы: защищено от записи, переполнено или неисправно"
+  fi
+  printf 'ID=%s\nNAME=%s\nADDRESS=%s\n' "$id" "$(uname -n)" "$(state ADDRESS)" > "./$FOLDER-$id/.ptmk-second" \
+    && sync -f "./$FOLDER-$id" && [ "$(value "./$FOLDER-$id/.ptmk-second" ID)" = "$id" ] \
+    || die "место не принимает файлы: защищено от записи, переполнено или неисправно"
+  if [ -n "$SECOND_PHRASE" ]; then
+    run_tmp
+    printf '%s\n' "$SECOND_PHRASE" > "$RUN_TMP/phrase"
+    # only a key made from the passphrase stays on this computer
+    settings_tool "$(value "$ENV_FILE" PTMK_IMAGE)" -v "$RUN_TMP:/key" -- key /key/phrase > "$RUN_TMP/new" \
+      && [ -s "$RUN_TMP/new" ] || die "не смог подготовить ключ из фразы"
+    write_file "$SECOND_KEY" < "$RUN_TMP/new"
+    closed=yes
+  fi
+  save_state "SECOND_KIND=$kind" "SECOND_WHERE=$([ "$kind" = disk ] || echo "$where")" "SECOND_WHAT=$what" \
+    "SECOND_ID=$id" "SECOND_CLOSED=$closed" "SECOND_TEXT=$SECOND_TEXT" "SECOND_SINCE=$(date +%s)" "OLD_SECOND_ID="
+  [ -n "$closed" ] || rm -f "$SECOND_KEY"
+  rm -f "$PTMK_ROOT/second-last" "$PTMK_ROOT/second-error"
+  detach_second || true
+}
+
+# open_second <ro|rw>: go into our folder on the second place, SECOND_WHY says why not
+open_second() {
+  local id what where dev
+  id=$(state SECOND_ID) what=$(state SECOND_WHAT)
+  if [ "$(state SECOND_KIND)" = disk ]; then
+    SECOND_WHY="накопитель не вставлен"
+    while read -r dev; do
+      SECOND_WHY="накопитель вставлен, но не открывается, возможно неисправен"
+      attach_second "$dev" "$1" || continue
+      SECOND_WHY="на накопителе нет папки $FOLDER-$id. Если его форматировали: sudo ptmk second-copy"
+      if [ "$(value "$PTMK_SECOND/$FOLDER-$id/.ptmk-second" ID)" = "$id" ] && cd "$PTMK_SECOND/$FOLDER-$id"; then break; fi
+    done < <(blkid -c /dev/null -t "UUID=$what" -o device 2>/dev/null || true)
+  else
+    where=$(state SECOND_WHERE)
+    SECOND_WHY="сетевая папка не подключена"
+    network_ready "$where" "$what" || timeout -k 10 90 mount "$where" >/dev/null 2>&1 || true
+    network_ready "$where" "$what" || return 1
+    SECOND_WHY="в сетевой папке нет папки $FOLDER-$id. Настройте заново: sudo ptmk second-copy"
+    cd "$where/$FOLDER-$id" 2>/dev/null || return 1
+  fi
+  # the marker is read from the folder we are in: it is the place, and not an empty folder
+  [ "$(value ./.ptmk-second ID)" = "$id" ]
+}
+
+folder_mb() { du -sm "$1" | cut -f1; }
+
+# "second-run <checked copy>", a process of its own: it may hang on a broken
+# stick or a dead network and is then stopped without harm to anything else
+cmd_second_run() {
+  need_root
+  local source="${1:-}" name part need keep spare image sum closed
+  IN_SECOND=yes
+  exec 8> "${PTMK_LOCK:-/run/ptmk-install.lock}.second"
+  flock -n 8 || die "прошлая копия ещё не отпустила накопитель. Выньте его и перезагрузите компьютер"
+  image=$(value "$ENV_FILE" PTMK_IMAGE)
+  closed=$(state SECOND_CLOSED)
+  [ -z "$closed" ] || [ -s "$SECOND_KEY" ] || die "нет ключа второй копии, без шифрования не пишу. Задайте фразу заново: sudo ptmk second-copy"
+  rm -rf "$SECOND_WORK"
+  open_second rw || die "$SECOND_WHY"
+  { : > ./write.part; } 2>/dev/null || die "место не принимает файлы: защищено от записи, переполнено или неисправно"
+  find . -mindepth 1 -maxdepth 1 -name '*.part' -exec rm -rf --one-file-system {} +
+
+  if [ -z "$source" ] || ! intact "$source"; then
+    # nothing good on the archive disk: straight from this computer
+    [ "$(free_mb "$PTMK_ROOT")" -ge $(( $(folder_mb "$CONFIG_DIR") * 3 + 1024 )) ] || die "мало места на системном диске"
+    build_copy "$SECOND_WORK/copy"
+    source="$SECOND_WORK/copy"
+  fi
+  if [ -n "$closed" ]; then
+    [ "$(free_mb "$PTMK_ROOT")" -ge $(( $(folder_mb "$source") + 1024 )) ] || die "мало места на системном диске"
+    mkdir -p "$SECOND_WORK/closed"
+    find "$source" -maxdepth 1 -type f ! -name 'config.tgz' ! -name config.sha256 -exec cp {} "$SECOND_WORK/closed/" \;
+    settings_tool "$image" -v "$SECOND_KEY:/key" -v "$source:/from" -v "$SECOND_WORK/closed:/to" \
+      -- encrypt /key /from/config.tgz /to/config.tgz.enc || die "копия не зашифровалась"
+    # what cannot be opened again is no copy
+    sum=$(settings_tool "$image" -v "$SECOND_KEY:/key" -v "$SECOND_WORK/closed:/to" \
+      -- decrypt /key /to/config.tgz.enc | sha256sum | cut -c1-64) || die "зашифрованная копия не открывается"
+    [ "$sum" = "$(cut -c1-64 "$source/config.sha256")" ] || die "зашифрованная копия не открывается"
+    ( cd "$SECOND_WORK/closed" && sha256sum config.tgz.enc > config.sha256 )
+    source="$SECOND_WORK/closed"
+  fi
+
+  # old copies make room, but only if that helps, and never the last good one
+  need=$(( $(folder_mb "$source") + 16 ))
+  if [ "$(free_mb .)" -lt "$need" ]; then
+    spare=$(copies . '*-nightly*' | head -n -1 | { while read -r name; do du -sk "./$name"; done; } | awk '{ s += $1 } END { print int(s / 1024) }')
+    [ $(( $(free_mb .) + spare )) -ge "$need" ] || die "мало места, нужно $need МБ. Освободите место или возьмите накопитель больше"
+    keep=$((KEEP_NIGHTLY - 1))
+    while [ "$(free_mb .)" -lt "$need" ]; do
+      [ "$keep" -ge 1 ] || die "мало места, нужно $need МБ. Освободите место или возьмите накопитель больше"
+      drop_nightly . "$keep"
+      keep=$((keep - 1))
+    done
+  fi
+
+  name=$(new_path "./$(date +%Y%m%d-%H%M%S)-nightly")
+  part="$name.part"
+  HALF_COPY="$part"
+  mkdir "$part" 2>/dev/null && cp -R "$source/." "$part/" 2>/dev/null && sync -f "$part" \
+    || die "место не приняло копию: переполнено, вынуто или неисправно"
+  # read it back from the stick, not from the memory of the computer
+  find "$part" -type f -exec dd "if={}" iflag=nocache count=0 status=none \; 2>/dev/null || true
+  diff -r "$source" "$part" >/dev/null 2>&1 || die "записанное не читается обратно, накопитель неисправен. Замените его"
+  mv -T "$part" "$name" && sync -f . || die "место не приняло копию: переполнено, вынуто или неисправно"
+  HALF_COPY=""
+  drop_nightly . "$KEEP_NIGHTLY"
+  printf 'NAME=%s\nCREATED=%s\nLOG=%s\n' "${name#./}" "$(value "$source/info.env" CREATED)" "$(value "$source/info.env" LOG)" \
+    | write_file "$PTMK_ROOT/second-last"
+  rm -f "$PTMK_ROOT/second-error"
+  detach_second || warn "накопитель занят. Не вынимайте его, пока компьютер включён"
+  say "  Вторая копия: $(state SECOND_TEXT), папка $FOLDER-$(state SECOND_ID)/${name#./}"
+}
+
+# "second-look [check]": what is really on the place now; also stopped if it hangs
+cmd_second_look() {
+  local name=""
+  exec 8> "${PTMK_LOCK:-/run/ptmk-install.lock}.second"
+  flock -n 8 || { echo "WHY=накопитель сейчас занят копированием"; return 0; }
+  open_second ro || { echo "WHY=$SECOND_WHY"; detach_second || true; return 0; }
+  if [ "${1:-}" = check ]; then name=$(newest_good .); else name=$(copies . | tail -n 1); fi
+  [ -z "$name" ] || printf 'NAME=%s\nCREATED=%s\nLOG=%s\n' "$name" "$(value "./$name/info.env" CREATED)" "$(value "./$name/info.env" LOG)"
+  echo "NEWEST=$(copies . | tail -n 1)"
+  detach_second || true
+}
+
+second_process() { # second_process <seconds> <command> [argument]
+  local limit="$1" rc=0
+  shift
+  # the lock of the installer is not handed on: a hanging process would keep it
+  timeout -k 30 "$limit" bash "$SCRIPT_DIR/install.sh" "$@" 9>&- &
+  SECOND_PID=$!
+  wait "$SECOND_PID" || rc=$?
+  SECOND_PID=""
+  return "$rc"
+}
+
+# attempt <function...>: run it with its own clean-up; ATTEMPT is the exit code.
+# Never call it in a condition: bash would then ignore errors inside.
+attempt() {
+  set +e
+  (
+    set -e
+    TMP="" RUN_TMP="" HINT="" SECOND_ATTACHED=""
+    trap on_exit EXIT
+    trap 'exit 130' INT TERM HUP
+    "$@"
+  )
+  ATTEMPT=$?
+  set -e
+  FAILED_AT=""
+}
+
+# run_copies <archive: yes|no>: each place on its own, COPIES_FAILED says which failed
+run_copies() {
+  local fresh="" rc=0
+  COPIES_FAILED=""
+  if [ "$1" = yes ]; then attempt nightly_copy; [ "$ATTEMPT" -eq 0 ] || COPIES_FAILED="первая"; fi
+  if [ -n "$(state SECOND_ID)" ]; then
+    if [ -z "$COPIES_FAILED" ]; then fresh="$SETTINGS_ON_ARCHIVE/$(copies "$SETTINGS_ON_ARCHIVE" '*-nightly*' | tail -n 1)"; fi
+    second_process "${PTMK_SECOND_LIMIT:-3600}" second-run "$fresh" || rc=$?
+    case "$rc" in
+      0) ;;
+      124|137)
+        echo "место не отвечает, копирование остановлено. Перезагрузите компьютер, если не поможет, замените накопитель" > "$PTMK_ROOT/second-error"
+        warn "вторая копия: $(cat "$PTMK_ROOT/second-error")" ;;
+    esac
+    [ "$rc" -eq 0 ] || COPIES_FAILED+="${COPIES_FAILED:+ и }вторая"
+  fi
+  write_copy_state
+}
+
+# For the program: when the last good copy was made at each place (if there is
+# none: since when the place is waiting for one). It shows a notice from this.
+write_copy_state() {
+  local last archive="" since second=null
+  [ -d "$CONFIG_DIR" ] || return 0
+  last=$(copies "$SETTINGS_ON_ARCHIVE" | grep -v -e '-kept' | tail -n 1 || true)
+  if [ -n "$last" ]; then archive=$(value "$SETTINGS_ON_ARCHIVE/$last/info.env" CREATED); fi
+  # the disk is away or has no copy: what was known before stays true. It is kept
+  # outside the settings folder, a rollback puts an older one in its place. Without
+  # any copy so far the time counts from the installation, never from now.
+  [[ "$archive" =~ ^[0-9]+$ ]] || archive=$(state ARCHIVE_LAST)
+  if [ -z "$archive" ]; then
+    since=$(state INSTALLED_AT)
+    archive=$(date -d "${since:-now}" +%s)
+  fi
+  save_state "ARCHIVE_LAST=$archive"
+  if [ -n "$(state SECOND_ID)" ]; then
+    second=$(value "$PTMK_ROOT/second-last" CREATED)
+    [ -n "$second" ] || second=$(state SECOND_SINCE)
+  fi
+  printf '{"archive": %s, "second": %s}\n' "$archive" "$second" | write_file "$CONFIG_DIR/.settings-copies.json" 644
+}
+
+age_text() { # age_text <CREATED>
+  local hours=$(( ($(date +%s) - ${1:-0}) / 3600 ))
+  if [ "$hours" -lt 1 ]; then echo "меньше часа назад"
+  elif [ "$hours" -lt 48 ]; then echo "$hours ч назад"
+  else echo "$((hours / 24)) дн. назад"; fi
+}
+is_fresh() { [ $(( $(date +%s) - ${1:-0} )) -lt $((OLD_AFTER * 3600)) ]; }
+
+# "ptmk status": the second place in one or two lines; 1: something is to do
+show_second() {
+  local why created
+  if [ -z "$(state SECOND_ID)" ]; then
+    say "  вторая копия:  не настроена. Настроить: sudo ptmk second-copy"
+    return 0
+  fi
+  created=$(value "$PTMK_ROOT/second-last" CREATED)
+  why=$(cat "$PTMK_ROOT/second-error" 2>/dev/null || true)
+  if [ -z "$created" ]; then
+    say "  вторая копия:  НЕТ. ${why:-ещё не сделана}. Повторить: sudo ptmk backup"
+    return 1
+  elif ! is_fresh "$created"; then
+    say "  вторая копия:  СТАРАЯ, $(age_text "$created"). ${why:-}"
+    say "                 Сделайте новую: sudo ptmk backup"
+    return 1
+  fi
+  say "  вторая копия:  $(age_text "$created"), проверена, $(state SECOND_TEXT)"
+  [ -z "$why" ] || say "                 последняя попытка не удалась: $why"
+}
+
+# "ptmk copies": look at both places and read the copies.
+# Exit code: 0 good and fresh everywhere, 2 not at one of the two places,
+# 3 at no place; 1 is kept for "the command itself failed"
+cmd_copies() {
+  need_root
+  [ -f "$ENV_FILE" ] || die "система не установлена"
+  local places=1 good=0 name="" newest="" created="" log="" look why=""
+  log "Последняя хорошая копия настроек, пользователей и журнала действий"
+
+  say "  1. Диск записей"
+  if archive_ready; then
+    name=$(newest_good "$SETTINGS_ON_ARCHIVE")
+    newest=$(copies "$SETTINGS_ON_ARCHIVE" | tail -n 1)
+    if [ -n "$name" ]; then
+      created=$(value "$SETTINGS_ON_ARCHIVE/$name/info.env" CREATED)
+      log=$(value "$SETTINGS_ON_ARCHIVE/$name/info.env" LOG)
+    fi
+  else
+    why="диск не подключён"
+  fi
+  show_place && good=$((good + 1))
+
+  say "  2. Второе место: $(state SECOND_TEXT)$([ -n "$(state SECOND_ID)" ] || echo "не настроено. Настроить: sudo ptmk second-copy")"
+  if [ -n "$(state SECOND_ID)" ]; then
+    places=2 name="" newest="" created="" log="" why=""
+    look=$(second_process 900 second-look check 2>/dev/null) || look="WHY=место не отвечает"
+    why=$(sed -n 's/^WHY=//p' <<<"$look")
+    name=$(sed -n 's/^NAME=//p' <<<"$look")
+    newest=$(sed -n 's/^NEWEST=//p' <<<"$look")
+    created=$(sed -n 's/^CREATED=//p' <<<"$look")
+    log=$(sed -n 's/^LOG=//p' <<<"$look")
+    # a stick that lies in a safe: what this computer remembers
+    if [ -n "$why" ]; then
+      created=$(value "$PTMK_ROOT/second-last" CREATED)
+      name=$(value "$PTMK_ROOT/second-last" NAME)
+    fi
+    show_place && good=$((good + 1))
+    if [ -n "$(state SECOND_CLOSED)" ]; then say "     закрыта фразой"; else say "     НЕ закрыта фразой: её прочтёт любой, кто найдёт накопитель"; fi
+  fi
+  [ "$good" -lt "$places" ] || return 0
+  say ""
+  say "  Сделать новую копию сейчас: sudo ptmk backup"
+  [ "$good" -eq 0 ] || exit 2
+  exit 3
+}
+
+show_place() { # the variables of cmd_copies; 1: no good and fresh copy here
+  if [ -n "$why" ]; then say "     сейчас проверить нельзя: $why"; fi
+  if [ -z "$name" ]; then
+    [ -n "$why" ] || say "     хорошей копии НЕТ"
+    return 1
+  fi
+  say "     $(local_time -d "@${created:-0}" '+%d.%m.%Y %H:%M'), $(age_text "$created")$([ -n "$why" ] && echo ", по памяти этого компьютера" || echo ", прочитана и цела")"
+  [ -z "$newest" ] || [ "$newest" = "$name" ] || say "     более новая копия повреждена: $newest"
+  [ "$log" != damaged ] || say "     журнал действий в этой копии ПОВРЕЖДЁН. Позвоните в поддержку"
+  is_fresh "$created" || { say "     копия СТАРАЯ"; return 1; }
+  # a disk for recordings that is gone cannot give the copy back
+  [ -z "$why" ] || [ "$places" -eq 2 ]
+}
+
+cmd_second_copy() {
+  need_root
+  take_lock
+  [ -f "$CONFIG_DIR/config.yml" ] && [ -f "$ENV_FILE" ] || die "система не установлена"
+  if [ -n "$(state SECOND_ID)" ]; then say "Сейчас вторая копия делается сюда: $(state SECOND_TEXT)"; fi
+  ask_second
+  if [ -z "$SECOND_CHOICE" ]; then
+    if [ -z "$(state SECOND_ID)" ]; then return 0; fi
+    ask_yes "Больше не делать вторую копию?" || { say "  Ничего не изменено."; return 0; }
+    say "  Вторая копия выключена. На старом месте осталась папка $FOLDER-$(state SECOND_ID),"
+    say "  в ней пароли камер и пользователей. Удалите её, если она не нужна."
+    save_state SECOND_KIND= SECOND_WHERE= SECOND_WHAT= SECOND_ID= SECOND_CLOSED= SECOND_TEXT= SECOND_SINCE=
+    rm -f "$SECOND_KEY" "$PTMK_ROOT/second-last" "$PTMK_ROOT/second-error"
+    write_copy_state
+    return 0
+  fi
+  if [ -n "$(state SECOND_ID)" ]; then
+    say "  Прежние копии остаются как были: старые без фразы читаются без неё,"
+    say "  закрытые открываются только своей прежней фразой."
+  fi
+  set_second
+  log "Копирую"
+  run_copies yes
+  [ -z "$COPIES_FAILED" ] || die "место выбрано, но копия не получилась ($COPIES_FAILED). Причина выше. Повторить: sudo ptmk backup"
+  log "Готово. Посмотреть копии: sudo ptmk copies"
+}
+
+# the copies on sticks and in network folders, when a computer is set up again:
+# OLD holds <CREATED>|<place>|<folder>/<name>|<text>
+find_second_copies() {
+  local i kind where what base folder name
+  OLD=()
+  make_tmp
+  find_places read
+  for ((i = 0; i < ${#PLACES[@]}; i++)); do
+    IFS='|' read -r kind where what <<<"${PLACES[$i]}"
+    if [ "$kind" = disk ]; then
+      attach_second "$where" ro || continue
+      base="$PTMK_SECOND"
+    else
+      base="$where"
+    fi
+    while read -r folder; do
+      [ -f "$base/$folder/.ptmk-second" ] || continue
+      name=$(newest_good "$base/$folder")
+      [ -n "$name" ] || { warn "в папке $folder нет ни одной целой копии"; continue; }
+      OLD+=("$(value "$base/$folder/$name/info.env" CREATED)|${PLACES[$i]}|$folder/$name|компьютер $(value "$base/$folder/.ptmk-second" NAME), адрес $(value "$base/$folder/.ptmk-second" ADDRESS), ${PLACE_TEXT[$i]}")
+    done < <(find "$base" -mindepth 1 -maxdepth 1 -type d -name "$FOLDER-*" -printf '%f\n' 2>/dev/null | LC_ALL=C sort)
+    detach_second || die "не смог отключить $where после просмотра"
+  done
+}
+
+# take_second_copy <entry of OLD>: bring it to this computer, so that the stick is
+# not needed any more. RESTORE is the folder.
+take_second_copy() {
+  local created kind where what path text to="$PTMK_ROOT/from-second" base
+  IFS='|' read -r created kind where what path text <<<"$1"
+  if [ "$kind" = disk ]; then
+    attach_second "$where" ro || die "накопитель не открывается: $text"
+    base="$PTMK_SECOND"
+  else
+    base="$where"
+  fi
+  rm -rf "$to"
+  mkdir -p "$to"
+  cp -R "$base/$path/." "$to/" || die "копия не прочиталась: $text"
+  detach_second || true
+  intact "$to" || die "копия не прочиталась: $text"
+  RESTORE="$to"
+  save_state "OLD_SECOND_ID=$(sed "s#^$FOLDER-##; s#/.*##" <<<"$path")"
+}
+
+open_closed_copy() { # RESTORE is closed with a passphrase: open it on this computer
+  local rc
+  [ -f "$RESTORE/config.tgz.enc" ] || return 0
+  run_tmp
+  while true; do
+    rc=0
+    printf '%s\n' "$RESTORE_PHRASE" > "$RUN_TMP/phrase"
+    settings_tool "$IMAGE" -v "$RUN_TMP:/key" -v "$RESTORE:/copy" \
+      -- open /key/phrase /copy/config.tgz.enc /copy/config.tgz 2>/dev/null || rc=$?
+    [ "$rc" -ne 0 ] || break
+    [ "$rc" -eq 3 ] || die "копия не открылась. Сфотографируйте экран и позвоните в поддержку"
+    say "  Фраза не подошла. Проверьте каждый знак, большие и маленькие буквы, чёрточки."
+    ask "Фраза второй копии"
+    RESTORE_PHRASE="$REPLY"
+  done
+  rm -f "$RUN_TMP/phrase" "$RESTORE/config.tgz.enc"
+  ( cd "$RESTORE" && sha256sum config.tgz > config.sha256 )
+}
+
 # asked with the other questions, done after the program is loaded
 ask_old_settings() {
   RESTORE=""
   # no settings yet, so no earlier attempt has shown or restored a password
   [ -e "$CONFIG_DIR/config.yml" ] || save_state "PASSWORD_SHOWN="
-  [ ! -e "$CONFIG_DIR/config.yml" ] && [ -d "$SETTINGS_ON_ARCHIVE" ] || return 0
-  local name last="" built log
+  [ ! -e "$CONFIG_DIR/config.yml" ] || return 0
+  local name last="" built log from created=0 entry newer=() i second=""
   # the newest copy that is complete
   while read -r name; do
-    if ( cd "$SETTINGS_ON_ARCHIVE/$name" && sha256sum -c --quiet --strict config.sha256 ) >/dev/null 2>&1; then
+    if intact "$SETTINGS_ON_ARCHIVE/$name"; then
       last="$SETTINGS_ON_ARCHIVE/$name"
+      created=$(value "$last/info.env" CREATED)
       break
     fi
     warn "копия $name повреждена, беру более старую"
-  done < <(copies | tac)
-  [ -n "$last" ] || return 0
+  done < <(copies "$SETTINGS_ON_ARCHIVE" | tac)
+  # a stick or network folder counts if the archive disk has nothing as new
+  find_second_copies
+  for entry in "${OLD[@]}"; do
+    if [ "${entry%%|*}" -gt "${created:-0}" ]; then newer+=("$entry"); fi
+  done
+  [ -n "$last" ] || [ "${#newer[@]}" -gt 0 ] || return 0
   log "Настройки прошлой установки"
+  if [ -z "$last" ] && [ "${#newer[@]}" -eq 1 ]; then
+    second="${newer[0]}"
+  elif [ "${#newer[@]}" -gt 0 ]; then
+    say "  Есть несколько копий. Возьмите копию этого компьютера, обычно самую новую:"
+    for ((i = 0; i < ${#newer[@]}; i++)); do
+      say "  $((i + 1)))  $(local_time -d "@${newer[$i]%%|*}" '+%d.%m.%Y %H:%M'), ${newer[$i]##*|}"
+    done
+    [ -z "$last" ] || say "  0)  $(local_time -d "@$created" '+%d.%m.%Y %H:%M'), на диске архива"
+    while true; do
+      ask "Номер копии"
+      if [[ "$REPLY" =~ ^[0-9]{1,2}$ ]] && [ "$((10#$REPLY))" -le "${#newer[@]}" ] \
+        && { [ "$((10#$REPLY))" -gt 0 ] || [ -n "$last" ]; }; then break; fi
+    done
+    [ "$((10#$REPLY))" -eq 0 ] || second="${newer[$((10#$REPLY - 1))]}"
+  fi
+  from="На диске архива"
+  if [ -n "$second" ]; then
+    take_second_copy "$second"
+    last="$RESTORE"
+    RESTORE=""
+    from="На втором месте (${second##*|})"
+  fi
   built=$(value "$last/info.env" KIT_BUILT_AT)
   if [[ "$built" > "$KIT_BUILT_AT" ]]; then
-    die "на диске настройки более новой версии ($(value "$last/info.env" IMAGE)). Попросите набор этой версии или новее"
+    die "в копии настройки более новой версии ($(value "$last/info.env" IMAGE)). Попросите набор этой версии или новее"
   fi
   log=$(value "$last/info.env" LOG)
-  say "  На диске архива есть копия от $(TZ='<+05>-5' date -d "@$(value "$last/info.env" CREATED)" '+%d.%m.%Y %H:%M')."
+  say "  $from есть копия от $(local_time -d "@$(value "$last/info.env" CREATED)" '+%d.%m.%Y %H:%M')."
   say "  В ней камеры, пользователи с паролями, список записей и журнал действий."
   if [ "$log" = none ]; then
     say "  Журнала действий в этой копии нет, он начнётся заново."
@@ -893,12 +1536,26 @@ ask_old_settings() {
   fi
   say "  Если ответить «нет», старые записи не будут видны в программе, а журнал"
   say "  начнётся заново, с отметкой о потере. Прежний останется в копии на диске архива."
-  if ask_yes "Вернуть настройки?"; then RESTORE="$last"; fi
+  if [ -n "$second" ]; then
+    say "  Записей видео в копии нет: они были только на старом диске."
+  fi
+  if ! ask_yes "Вернуть настройки?"; then
+    rm -rf "$PTMK_ROOT/from-second"
+    save_state "OLD_SECOND_ID="
+    return 0
+  fi
+  RESTORE="$last"
+  if [ -f "$last/config.tgz.enc" ]; then
+    say "  Копия закрыта фразой. Введите её точно как на бумаге, вместе с чёрточками."
+    ask "Фраза второй копии"
+    RESTORE_PHRASE="$REPLY"
+  fi
 }
 
 restore_old_settings() {
   [ -n "$RESTORE" ] || return 0
   local aside=""
+  open_closed_copy
   unpack_settings "$RESTORE" "$PTMK_ROOT/config.restore" "$IMAGE" || die "копия настроек повреждена: $RESTORE"
   rmdir "$CONFIG_DIR" 2>/dev/null || true
   if [ -e "$CONFIG_DIR" ]; then
@@ -910,7 +1567,7 @@ restore_old_settings() {
   fi
   save_state "PASSWORD_SHOWN=restored"
   mv -T "$PTMK_ROOT/config.restore/config" "$CONFIG_DIR"
-  rm -rf "$PTMK_ROOT/config.restore"
+  rm -rf "$PTMK_ROOT/config.restore" "$PTMK_ROOT/from-second"
 }
 
 # ---------------------------------------------------------------------------
@@ -971,7 +1628,7 @@ EOF
   # Restart: the archive disk or Docker may not be ready at that moment.
   write_file /etc/systemd/system/ptmk-backup.service 644 <<EOF
 [Unit]
-Description=palantirtmk copy of the settings on the archive disk
+Description=palantirtmk copy of the settings
 After=docker.service ptmk.service $unit
 
 [Service]
@@ -1078,6 +1735,7 @@ cmd_install() {
   choose_archive_disk
   ask_old_settings
   ask_cameras
+  ask_second
   say ""
   say "Вопросов больше нет. Дальше 10-20 минут установщик работает сам."
   install_docker
@@ -1108,7 +1766,12 @@ cmd_install() {
   save_state "INSTALLED_IMAGE=$IMAGE" "INSTALLED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   remove_stray_images
   HINT=""
-  ( nightly_copy ) || warn "первая копия настроек не получилась. Повторите позже: sudo ptmk backup"
+  if [ -n "$SECOND_CHOICE" ]; then
+    attempt set_second
+    [ "$ATTEMPT" -eq 0 ] || warn "второе место для копии не настроено. Повторите: sudo ptmk second-copy"
+  fi
+  run_copies yes
+  [ -z "$COPIES_FAILED" ] || warn "копия настроек не получилась: $COPIES_FAILED. Повторите позже: sudo ptmk backup"
   log "Готово"
   case "$(state PASSWORD_SHOWN)" in
     restored) say "  Входите с прежними именами и паролями." ;;
@@ -1118,6 +1781,10 @@ cmd_install() {
   say ""
   say "  После отключения света система включится сама, если это настроено в BIOS."
   say "  Проверить её состояние: sudo ptmk status"
+  if [ -z "$(state SECOND_ID)" ]; then
+    say ""
+    warn "второй копии настроек нет. Если сломается диск записей, пропадут и записи, и настройки. Настроить: sudo ptmk second-copy"
+  fi
 }
 
 update_system() {
@@ -1271,6 +1938,7 @@ cmd_rollback() {
     "KIT_BUILT_AT=$(state PREVIOUS_KIT_BUILT_AT)" "UPDATE_TO=" "OLD_IMAGE=" "ROLLBACK_ASIDE=" \
     "RUNNING_BUILT_AT=$(state PREVIOUS_KIT_BUILT_AT)" \
     "PREVIOUS_IMAGE=" "PREVIOUS_BACKUP=" "PREVIOUS_KIT_BUILT_AT="
+  write_copy_state
   remove_stray_images
   HINT=""
   log "Прошлая версия работает: ${image#*:}"
@@ -1314,6 +1982,7 @@ cmd_status() {
   [ -z "$(state UPDATE_TO)" ] || say "  обновление до $(state UPDATE_TO) не закончено"
   say "  время:         $(local_time '+%d.%m.%Y %H:%M')"
   if archive_ready; then show_last_copy || ok=no; else say "  копия настроек: неизвестно, диск записей не подключён"; fi
+  show_second || ok=no
   if [ -f "$ENV_FILE" ] && [ -d "$CONFIG_DIR" ]; then
     live_log=$(log_of "$CONFIG_DIR" "$(value "$ENV_FILE" PTMK_IMAGE)")
     case "$live_log" in
@@ -1343,7 +2012,8 @@ cmd_uninstall() {
   ask "Чтобы продолжить, введите большими буквами DELETE или УДАЛИТЬ"
   case "$REPLY" in DELETE|УДАЛИТЬ) ;; *) die "отменено, ничего не удалено" ;; esac
 
-  local archive=no kept="" erased=no name images
+  local archive=no kept="" erased=no name images second
+  second=$(state SECOND_ID)
   name="$(date +%Y%m%d-%H%M%S)-uninstall"
   images=$(printf '%s\n' "$(state INSTALLED_IMAGE)" "$(state PREVIOUS_IMAGE)" "$(value "$ENV_FILE" PTMK_IMAGE)" | sort -u)
   stop_system
@@ -1396,6 +2066,9 @@ cmd_uninstall() {
   else
     say "  Диск архива не был подключён, его не трогал."
   fi
+  if [ -n "$second" ]; then
+    say "  Вторая копия осталась на своём месте, в папке $FOLDER-$second. В ней пароли камер и пользователей."
+  fi
 }
 
 cmd_support_info() {
@@ -1409,11 +2082,11 @@ cmd_support_info() {
   # passwords and logins in camera addresses never leave the computer
   hide() { sed -E 's/Password: .*/Password: <скрыт>/; s#://[^/@ ]*@#://<скрыт>@#g'; }
   {
-    date -Is; uname -a; cat /etc/os-release; free -h; df -h
+    date -Is; uname -a; cat /etc/os-release; free -h; timeout -k 5 30 df -h
     lsblk -o NAME,SIZE,TYPE,FSTYPE,MODEL,SERIAL,MOUNTPOINTS
     findmnt --mountpoint "$PTMK_ARCHIVE" || echo "archive not mounted"
     cat "$STATE_FILE" "$ENV_FILE"; ls -la "$PTMK_ROOT/backups" "$SETTINGS_ON_ARCHIVE"
-    cat "$PTMK_ROOT/backup-error"; systemctl list-timers ptmk-backup.timer --no-pager
+    cat "$PTMK_ROOT/backup-error" "$PTMK_ROOT/second-error" "$PTMK_ROOT/second-last"; systemctl list-timers ptmk-backup.timer --no-pager
     systemctl status ptmk.service docker.service --no-pager
     docker version; docker ps -a; docker images
   } 2>&1 | hide > "$dir/system.txt" || true
@@ -1432,9 +2105,13 @@ main() {
     rollback) cmd_rollback ;;
     backup) cmd_backup ;;
     nightly) cmd_nightly ;;
+    copies) cmd_copies ;;
+    second-copy) cmd_second_copy ;;
+    second-run) cmd_second_run "${2:-}" ;;
+    second-look) cmd_second_look "${2:-}" ;;
     uninstall) cmd_uninstall ;;
     support-info) cmd_support_info ;;
-    *) sed -n '2,11p' "${BASH_SOURCE[0]}"; exit 1 ;;
+    *) sed -n '2,13p' "${BASH_SOURCE[0]}"; exit 1 ;;
   esac
 }
 
