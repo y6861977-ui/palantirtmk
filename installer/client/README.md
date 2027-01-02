@@ -12,6 +12,9 @@ Needs .NET 10 SDK and Inno Setup 6 (`ISCC.exe`, installed per-user by
 installer/client/build-client.sh 0.1.0
 ```
 
+Works in plain Git Bash, no extra variables needed. `DOTNET` and `ISCC` may point
+to portable copies of the tools.
+
 Result: `installer/client/dist/PalantirmkClient-Setup-0.1.0.exe`.
 
 The installer:
@@ -20,8 +23,21 @@ The installer:
   current user, then the program goes to `%LOCALAPPDATA%\Programs\Palantirmk`;
 - adds Start Menu and Desktop shortcuts;
 - registers an uninstaller;
-- asks Windows to close a running Palantirmk window through the
-  `AppMutex=Palantirmk.Client.SingleInstance` guard.
+- closes a running Palantirmk by itself, also when it sits in the tray. This works
+  for an update over version 0.1.0 too. When the program does not close within 20
+  seconds (it hangs, or another Windows user runs it), nothing is changed and the
+  installer says so.
+
+## Silent update
+
+```bat
+PalantirmkClient-Setup-<version>.exe /VERYSILENT /NORESTART /CURRENTUSER /LOG=update.log
+```
+
+Exit code 0 means the update is installed. When a running client cannot be closed,
+the code is not zero and the reason is in the log; no message box waits for a click.
+The program is not started again after a silent update. The uninstaller
+(`unins000.exe /VERYSILENT`) follows the same rules.
 
 ## On the customer computer
 

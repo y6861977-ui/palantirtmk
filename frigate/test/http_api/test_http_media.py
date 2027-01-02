@@ -591,6 +591,19 @@ class TestHttpMedia(BaseTestHttp):
             response = client.get("/recordings/unavailable", params={"scale": 0})
             assert response.status_code == 422
 
+    def test_recordings_unavailable_without_a_range_covers_the_last_hour(self):
+        with AuthTestClient(self.app) as client:
+            now = datetime.now().timestamp()
+            self._insert_recording("recent", now - 1800, now)
+
+            for params in ({}, {"before": now + 10}, {"after": now - 3600}):
+                with self.subTest(params=params):
+                    response = client.get("/recordings/unavailable", params=params)
+                    self.assertEqual(response.status_code, 200)
+                    gap = response.json()[0]
+                    self.assertAlmostEqual(gap["start_time"], now - 3600, delta=90)
+                    self.assertAlmostEqual(gap["end_time"], now - 1800, delta=90)
+
     def test_recordings_unavailable_large_span(self):
         """A wide span at a fine scale returns its gaps without stepping per bucket."""
         with AuthTestClient(self.app) as client:

@@ -1,0 +1,25 @@
+name: Windows client
+
+on:
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "installer/client/**"
+      - ".github/workflows/windows_client.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Windows client - Test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Run tests
+        run: dotnet test desktop/Palantirmk.Client.Tests

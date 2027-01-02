@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+from frigate.db.held_writes import HeldWrites
 from frigate.events.maintainer import EventProcessor
 from frigate.events.types import EventStateEnum
 from frigate.track.object_processing import TrackedObjectProcessor
@@ -46,6 +47,7 @@ class TestManualEventPathData(unittest.TestCase):
         event_data = processor.event_sender.publish.call_args.args[0][4]
 
         maintainer = EventProcessor.__new__(EventProcessor)
+        maintainer.held_writes = HeldWrites("events")
         with patch("frigate.events.maintainer.Event") as event:
             maintainer.handle_external_detection(EventStateEnum.start, event_data)
             return event.insert.call_args.args[0][event.data]

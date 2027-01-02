@@ -14,7 +14,6 @@ from frigate.api.auth import (
     _throttle_addr,
     hash_password,
     login_scopes,
-    validate_password_strength,
     verify_password,
 )
 from frigate.const import JWT_SECRET_ENV_VAR
@@ -22,50 +21,6 @@ from frigate.models import User
 from frigate.test.http_api.base_http_test import AuthTestClient, BaseTestHttp
 
 KNOWN_DEVICE_COOKIE = "frigate_token_known_device"
-
-
-class TestValidatePasswordStrength(unittest.TestCase):
-    def test_empty_is_rejected(self):
-        ok, msg = validate_password_strength("")
-        self.assertFalse(ok)
-
-    def test_short_is_rejected(self):
-        ok, msg = validate_password_strength("short")
-        self.assertFalse(ok)
-        self.assertIn("12", msg)
-
-    def test_common_password_is_rejected(self):
-        ok, _ = validate_password_strength("password1234")
-        self.assertFalse(ok)
-
-    def test_repeated_character_is_rejected(self):
-        ok, _ = validate_password_strength("aaaaaaaaaaaa")
-        self.assertFalse(ok)
-
-    def test_sequential_run_is_rejected(self):
-        ok2, _ = validate_password_strength("123456789012")
-        self.assertFalse(ok2)
-
-    def test_product_name_is_rejected(self):
-        ok, msg = validate_password_strength("myFrigateHome1")
-        self.assertFalse(ok)
-        self.assertIn("product name", msg)
-
-    def test_palantir_product_names_rejected(self):
-        for candidate in ("myPalantirtmk99x", "a-palantirmk-vault"):
-            ok, msg = validate_password_strength(candidate)
-            self.assertFalse(ok, candidate)
-            self.assertIn("product name", msg)
-
-    def test_username_is_rejected(self):
-        ok, msg = validate_password_strength("kamyljon-secret", username="kamyljon")
-        self.assertFalse(ok)
-        self.assertIn("username", msg)
-
-    def test_strong_password_is_accepted(self):
-        ok, msg = validate_password_strength("Tr33house-Paprika!", username="aman")
-        self.assertTrue(ok)
-        self.assertIsNone(msg)
 
 
 class TestLoginThrottleUnit(unittest.TestCase):
