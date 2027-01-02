@@ -496,6 +496,8 @@ cp $R/config/frigate.db /tmp/whole.db; break_database; looks; bad_line "broken d
 ptmk "$SIGN" check before power; says "no test on a broken system" "не в порядке уже сейчас"; cp /tmp/whole.db $R/config/frigate.db
 ptmk "$SIGN" check before disk; says "full disk: what to do" "sudo fallocate -l"; check "the state is kept" test -s $R/site-check/before-disk.json
 ptmk "$SIGN" check after disk; says "disk was never full" "диск не был заполнен"; says "test is not passed" "Полный диск: не проверено"
+exec 7> $R/site-check/lock; flock -n 7; ptmk "" check report 7>&-; says "only one at a time" "проверка уже открыта в другом окне"; exec 7>&-
+ptmk "" check report; silent "free again" "в другом окне"
 ptmk "" check after zone; says "after without before" "Сначала нужно: sudo ptmk check before zone"
 ptmk "" check before flood; says "unknown test" "sudo ptmk check before power|disk|offline|zone"
 ptmk "" check --hours abc; says "wrong number of hours" "sudo ptmk check [--hours 168]"

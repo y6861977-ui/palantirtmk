@@ -116,6 +116,13 @@ the comparison of this code finds a kit that somebody has changed on purpose.
 - `before` and `after` compare the same system around a test that a person makes:
   power, full disk, a day without internet, time zone. `before power` writes the
   time every second until the plug is pulled, so the loss is known to a second.
+- Gaps are counted with the clock of the computer. A clock that was set meanwhile can
+  hide one, so the journal is searched for jumps of 2 seconds and more, and the lines
+  about recording are then "not checked". A board that stops its clock while the plug
+  is out, and goes on afterwards, is not noticed: compare the time with a phone.
+- The exit code is 0 if nothing has failed, 1 if something has, 3 if the cameras could
+  not be looked at. Code 0 does not mean that everything was checked, the page says it.
+- The ports are TCP only. One check runs at a time.
 - Only `before` and `after` for `offline` and `zone` look for internet, to prove
   that there is none.
 

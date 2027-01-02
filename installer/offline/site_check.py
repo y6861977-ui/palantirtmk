@@ -372,7 +372,9 @@ def clock_offset() -> float:
 def jump_text(shift: float) -> str:
     """A jump of the clock in words."""
     way = "назад" if shift < 0 else "вперёд"
-    return f"часы переводили {way} на {length(abs(shift))}, пропуски по ним не сосчитать"
+    return (
+        f"часы переводили {way} на {length(abs(shift))}, пропуски по ним не сосчитать"
+    )
 
 
 def clock_doubts(facts: dict[str, str], after: float) -> list[str]:
@@ -1185,6 +1187,7 @@ def check_ports(facts: dict[str, str], answers: dict[str, Any]) -> list[Row]:
         row.skip("список открытых портов не получен, или программа не запущена")
     else:
         row.good("5000 и 8554 наружу не открыты")
+    row.found.append("проверены порты TCP, порты UDP команда не проверяет")
     far = Row("акт", "Закрытые порты, с другого компьютера", who="человек")
     held = answers.get("ports")
     if not held:
@@ -1502,12 +1505,21 @@ def begin_test(
     say(BEFORE_TEXT[kind].format(fill=f"{fill}M", file=FILL_FILE))
     if kind == "power":
         say()
-        heartbeat(os.path.join(state, "heartbeat"))
+        beat = os.path.join(state, "heartbeat")
+        heartbeat(beat)
+        # the power is still there: this test has never taken place
+        for left in (path, beat):
+            if os.path.exists(left):
+                os.unlink(left)
+        say(
+            "За полчаса питание не отключили, испытание отменено. Начните снова: sudo ptmk check before power"
+        )
+        return 1
     return 0
 
 
 def heartbeat(path: str, limit: float = 1800) -> None:
-    """Write the time every second until the power is gone."""
+    """Write the time every second until the power is gone; returns if it stays."""
     end = time.monotonic() + limit
     with open(path, "wb", buffering=0) as file:
         while time.monotonic() < end:
@@ -1521,7 +1533,6 @@ def heartbeat(path: str, limit: float = 1800) -> None:
             )
             time.sleep(1)
     say()
-    say("За полчаса питание не отключили. Начните снова: sudo ptmk check before power")
 
 
 def read_beat(path: str, at: float) -> tuple[float, float] | None:
@@ -1911,7 +1922,7 @@ def page(
     return f"""<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><title>Проверка системы {local(made, "%d.%m.%Y")}</title>
 <style>{STYLE}</style></head><body>
-<h1>Проверка системы видеонаблюдения</h1>
+<h1>Palantirmk: проверка системы видеонаблюдения</h1>
 <p>Приложение к акту приёмки. Составлено {local(made, "%d.%m.%Y %H:%M")} по времени Ашхабада, версия {html.escape(version or "неизвестна")}.{window}</p>
 <p class="blank">Объект: ______________________________</p>
 <h2>Итог</h2>
@@ -1990,9 +2001,7 @@ def camera_rows(
         return row
 
     return [
-        measured(
-            "1", f"{title}: потоки", partial(check_streams, site, name, camera)
-        ),
+        measured("1", f"{title}: потоки", partial(check_streams, site, name, camera)),
         measured("1", f"{title}: кадры", partial(check_frames, name, camera, seen)),
         measured("13", f"{title}: запись без пропусков за {hours:g} ч", recording),
         measured(
@@ -2008,8 +2017,11 @@ def full_check(
     facts: dict[str, str],
     args: argparse.Namespace,
     answers: dict[str, Any],
-) -> None:
-    """Everything that can be measured without a test of its own."""
+) -> bool:
+    """Everything that can be measured without a test of its own.
+
+    False if the program did not let the tool look at the cameras.
+    """
     signed_in = sign_in(site)
     hours, expected, phone = args.hours, None, None
     if hours is None:
@@ -2094,6 +2106,7 @@ def full_check(
     if args.address:
         ports_from_outside(args.address, answers, args.state)
     ask_person(answers)
+    return seen is not None
 
 
 def after(
@@ -2120,6 +2133,10 @@ def after(
     path = os.path.join(args.state, "tests.json")
     write_text(path, json.dumps([*read_runs(args.state), run], ensure_ascii=False))
     os.unlink(held)
+    if kind == "power" and os.path.exists(
+        beat := os.path.join(args.state, "heartbeat")
+    ):
+        os.unlink(beat)
     say()
     say(f"{TESTS[kind]}: {WORDS[run['row']['result']]}")
     for text in run["row"]["problems"] + run["row"]["skipped"] + run["row"]["found"]:
@@ -2130,7 +2147,11 @@ def after(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run one command; 0 means nothing has failed."""
+    """Run one command.
+
+    0 means nothing has failed, 1 something has or the command was refused, 2 a
+    wrong command, 3 that the cameras could not be checked at all.
+    """
     parser = argparse.ArgumentParser(prog="ptmk check")
     parser.add_argument(
         "command",
@@ -2165,12 +2186,15 @@ def main(argv: list[str] | None = None) -> int:
             return begin_test(args.kind, site, facts, args.state, args.archive)
         if args.command == "after" and not after(args.kind, site, facts, args):
             return 1
+        looked = True
         if args.command == "check":
-            full_check(site, facts, args, answers)
+            looked = full_check(site, facts, args, answers)
         if args.command == "ports":
             ports_from_outside(args.address, answers, args.state)
         write_text(answers_path, json.dumps(answers, ensure_ascii=False))
-        return 1 if write_page(args.state, facts) else 0
+        if write_page(args.state, facts):
+            return 1
+        return 0 if looked else 3
     except KeyboardInterrupt:
         say()
         say("Остановлено.")

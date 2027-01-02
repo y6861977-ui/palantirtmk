@@ -169,6 +169,9 @@ main_check() {
   archive_ready || die "диск записей не подключён. Выключите компьютер, проверьте кабели диска и включите"
 
   mkdir -p "$CHECK_DIR"
+  # two at once would share the notes and the container; gone with this process
+  exec 7> "$CHECK_DIR/lock"
+  flock -n 7 || die "проверка уже открыта в другом окне. Закончите её там"
   say "Собираю сведения о компьютере, до минуты..."
   rm -f "$CHECK_DIR/report.html" "$CHECK_DIR/ptmk-ports.cmd"
   {

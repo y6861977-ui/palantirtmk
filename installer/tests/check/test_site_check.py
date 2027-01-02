@@ -153,6 +153,8 @@ class TestCheck(Base):
         self.assertIn("архива хватит на", rows["Место и срок архива"]["found"][1])
         self.assertIn("не проводилось", self.page())
         self.assertIn("Камера «Касса &lt;1&gt;»", self.page())
+        self.assertIn("<h1>Palantirmk: ", self.page())
+        self.assertIn("порты UDP команда не проверяет", self.page())
 
     def test_week(self) -> None:
         now = time.time()
@@ -448,6 +450,7 @@ class TestCheck(Base):
         self.assertEqual(rows["Программа работает"]["result"], "not_checked")
         self.assertEqual(rows["Запись и архив"]["result"], "not_checked")
         self.assertEqual(sum("login" in line for line in self.world.seen), 3)
+        self.assertEqual(self.code, 3)
 
     def test_only_an_administrator(self) -> None:
         self.world.role = "viewer"
@@ -496,13 +499,15 @@ class TestBeforeAfter(Base):
         super().setUp()
         beat = mock.patch.object(sc, "heartbeat")
         self.heartbeat = beat.start()
+        # the real one never comes back: the power is gone
+        self.heartbeat.side_effect = KeyboardInterrupt
         self.addCleanup(beat.stop)
 
     def begin(self, kind: str, ago: float) -> None:
         """Start a test, then move its beginning into the past."""
         self.offset = 1000.0
         code, screen = self.run_tool("before", kind, answers=SIGN_IN)
-        self.assertEqual(code, 0, screen)
+        self.assertEqual(code, 130 if kind == "power" else 0, screen)
         path = f"{self.state}/before-{kind}.json"
         pending = sc.read_json(path, {})
         self.at = pending["at"] = time.time() - ago
@@ -551,6 +556,14 @@ class TestBeforeAfter(Base):
         self.assertIn("не хватает всего 182 с", self.screen)
         self.assertIn("проведено 1 из 3", self.page())
         self.assertFalse(os.path.exists(f"{self.state}/before-power.json"))
+        self.assertFalse(os.path.exists(f"{self.state}/heartbeat"))
+
+    def test_plug_that_was_never_pulled(self) -> None:
+        self.heartbeat.side_effect = None
+        code, screen = self.run_tool("before", "power", answers=SIGN_IN)
+        self.assertEqual(code, 1)
+        self.assertIn("испытание отменено", screen)
+        self.assertEqual(os.listdir(self.state), ["facts.env"])
 
     def test_power_three_times(self) -> None:
         for _ in range(3):
