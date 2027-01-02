@@ -9,7 +9,8 @@ a USB stick. The plan behind it is in [docs/product/install.md](../docs/product/
   they need in a clean container of each target system. The key of Docker's
   repository is compared with its known fingerprint, apt checks the signatures.
 - `offline/install.sh`: the installer. After the installation the server has it
-  as `ptmk` (`status`, `check`, `address`, `backup`, `rollback`, `support-info`, `uninstall`).
+  as `ptmk` (`status`, `check`, `address`, `backup`, `copies`, `second-copy`,
+  `rollback`, `support-info`, `uninstall`).
 - `offline/settings.py`: copies and checks the SQLite files; `install.sh` runs it
   with the Python of the system image.
 - `offline/check.sh` and `offline/site_check.py`: `ptmk check`, the measurements for
@@ -71,6 +72,28 @@ the comparison of this code finds a kit that somebody has changed on purpose.
   `ptmk-settings/` on the archive disk, while the system records. SQLite files
   are copied with its backup API. The last 7 stay, and all copies of updates and
   uninstalls. 2 GB of the disk always stay free. `ptmk status` shows the age.
+- The second copy (`ptmk second-copy`, also a question of the installation) goes to
+  a USB stick, another disk or a network folder that is already mounted. The place
+  is known by the UUID of its file system, or the address of the network folder, and
+  by a marker in our folder `ptmk-copy-<number>`. The nightly job never makes
+  this folder, so nothing lands in an empty mount folder. A stick is mounted only
+  while it is used. Nothing is erased or formatted, and NTFS is refused.
+- A copy is written as `.part`, synced, read back, compared, then renamed. The
+  last 7 stay. To make room, old ones are dropped only if that is enough, and the
+  newest whole copy never. The archive copy is made first. The second
+  one runs as a process of its own with a time limit (one hour), so a full,
+  write-protected or hanging stick does not hold up anything else. If the archive
+  disk is away, the second copy is made straight from the computer.
+- With a passphrase the second copy is `config.tgz.enc`: scrypt (128 MB), AES-256-CTR by
+  the `openssl` of the system image, HMAC-SHA256 over the whole file, checked before
+  anything is unpacked. The computer keeps only the derived key
+  (`second-copy.key`), not the passphrase. Without the key no copy is written. Date, version,
+  image name and the head of the action log (`info.env`) stay readable.
+- `ptmk copies` reads the copies at both places. Exit code 0: whole and younger than 50
+  hours everywhere; 2: not at one of two places; 3: at no place; 1: the command
+  itself failed. A stick that is away counts by what the computer remembers.
+- After every copy `.settings-copies.json` in the settings folder says when each place
+  got its last good one. The program shows a notice after 3 days.
 - The action log is kept for ever. A rollback keeps the present log, not the one
   from the copy. When settings come back from the archive disk, a newer log on
   the computer is not overwritten. Of two logs that do not continue each other
@@ -100,9 +123,13 @@ the comparison of this code finds a kit that somebody has changed on purpose.
 
 ```sh
 installer/tests/run-fast.sh               # about two minutes, fake disks and fake Docker
+installer/tests/run-second.sh             # one minute, real FAT, exFAT and ext4, fake Docker
 python3 -m unittest discover -s installer/tests/check   # ptmk check alone, on Linux
 installer/tests/run-lab.sh debian-13      # about 15 minutes per system
 ```
+
+`run-second.sh` needs the stand-in image that `run-fast.sh` builds. It checks the
+second copy on loop devices, up to a new computer with an empty archive disk.
 
 `run-lab.sh` builds real kits with a small stand-in image and installs them in a
 container with systemd: real Docker packages, mkfs, mount, fstab, a killed

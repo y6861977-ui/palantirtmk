@@ -58,6 +58,7 @@ from frigate.models import RevokedToken, User
 from frigate.notices import raise_notice
 from frigate.util.live_streams import is_transcode_stream_name
 from frigate.util.origin import origin_allowed
+from frigate.util.passwords import MESSAGES, find_password_problem
 
 logger = logging.getLogger(__name__)
 
@@ -674,110 +675,22 @@ def verify_password(password, password_hash):
     return secrets.compare_digest(password_hash, compare_hash)
 
 
-MIN_PASSWORD_LENGTH = 12
+def refuse_weak_password(password: str, username: str) -> JSONResponse | None:
+    """Return the refusal of a new password, or None when it is good enough.
 
-# Names that must not appear inside a password. The product names are always
-# rejected; the account's own username is added per call.
-FORBIDDEN_PASSWORD_WORDS = ("frigate", "palantirmk", "palantirtmk")
-
-# A small offline list of weak passwords to refuse even when they meet the
-# length rule. Kept short on purpose: the length rule and the trivial-pattern
-# check below already remove most weak choices, and NIST advises screening
-# against a list of known-bad values rather than imposing composition rules
-# (https://pages.nist.gov/800-63-3/sp800-63b.html). All entries are lowercase.
-COMMON_PASSWORDS = frozenset(
-    {
-        "password",
-        "password1",
-        "password12",
-        "password123",
-        "password1234",
-        "passwordpassword",
-        "passw0rd",
-        "passw0rd123",
-        "administrator",
-        "admin123456",
-        "adminadmin",
-        "letmein12345",
-        "iloveyou1234",
-        "welcome12345",
-        "welcome123456",
-        "changeme1234",
-        "changemenow",
-        "qwertyuiop12",
-        "qwerty123456",
-        "1qaz2wsx3edc",
-        "zaq12wsxcde3",
-        "123456789012",
-        "1234567890123",
-        "0123456789012",
-        "111111111111",
-        "000000000000",
-        "monkey123456",
-        "football12345",
-        "baseball12345",
-        "dragon123456",
-        "superman1234",
-        "trustno1trust",
-        "whatever12345",
-        "sunshine12345",
-        "princess12345",
-        "camera123456",
-        "security12345",
-        "frigatefrigate",
-    }
-)
-
-
-def _is_trivial_password(password: str) -> bool:
-    """Reject a single repeated character or a straight run of characters."""
-    if len(set(password)) == 1:
-        return True
-
-    codes = [ord(c) for c in password]
-    ascending = all(b - a == 1 for a, b in zip(codes, codes[1:]))
-    descending = all(a - b == 1 for a, b in zip(codes, codes[1:]))
-    return ascending or descending
-
-
-def validate_password_strength(
-    password: str, username: str | None = None
-) -> tuple[bool, str | None]:
+    Runs only when a password is created or changed, so passwords set before
+    these rules were added keep working for login. The interface translates
+    `reason`; `message` is for everything else.
     """
-    Validate password strength at the time a password is set.
+    problem = find_password_problem(password, username)
 
-    Returns a tuple of (is_valid, error_message). The check runs only when a
-    password is created or changed, so passwords set before these rules were
-    added keep working for login.
+    if problem is None:
+        return None
 
-    Longer passwords are harder to crack than shorter complex ones.
-    https://pages.nist.gov/800-63-3/sp800-63b.html
-    """
-    if not password:
-        return False, "Password cannot be empty"
-
-    if len(password) < MIN_PASSWORD_LENGTH:
-        return (
-            False,
-            f"Password must be at least {MIN_PASSWORD_LENGTH} characters long",
-        )
-
-    lowered = password.lower()
-
-    if lowered in COMMON_PASSWORDS:
-        return False, "Password is too common; choose a less predictable password"
-
-    if _is_trivial_password(password):
-        return False, "Password is too simple; choose a less predictable password"
-
-    for word in FORBIDDEN_PASSWORD_WORDS:
-        if word in lowered:
-            return False, "Password must not contain the product name"
-
-    if username and len(username) >= 3 and username.lower() in lowered:
-        return False, "Password must not contain the username"
-
-    return True, None
+    return JSONResponse(
+        content={"message": MESSAGES[problem], "reason": problem.value},
+        status_code=400,
+    )
 
 
 def create_encoded_jwt(user, role, expiration, secret, sid=None, session_start=None):
@@ -1678,12 +1591,9 @@ def create_user(
         )
 
     # Validate password strength
-    is_valid, error_message = validate_password_strength(body.password, body.username)
-    if not is_valid:
-        return JSONResponse(
-            content={"message": error_message},
-            status_code=400,
-        )
+    refusal = refuse_weak_password(body.password, body.username)
+    if refusal is not None:
+        return refusal
 
     role = body.role or "viewer"
     password_hash = hash_password(body.password, iterations=HASH_ITERATIONS)
@@ -1800,12 +1710,9 @@ async def update_password(
             )
 
     # Validate new password strength
-    is_valid, error_message = validate_password_strength(body.password, username)
-    if not is_valid:
-        return JSONResponse(
-            content={"message": error_message},
-            status_code=400,
-        )
+    refusal = refuse_weak_password(body.password, username)
+    if refusal is not None:
+        return refusal
 
     password_hash = hash_password(body.password, iterations=HASH_ITERATIONS)
     _save_user(

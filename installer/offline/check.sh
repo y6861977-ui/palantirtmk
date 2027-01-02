@@ -56,7 +56,7 @@ leaks() {
 }
 
 facts() {
-  local image last created log state rtc files
+  local image last created log state rtc files rc
   image=$(value "$ENV_FILE" PTMK_IMAGE)
   echo "VERSION=${image##*:}"
   echo "BOOT_TIME=$(awk '$1 == "btime" { print $2 }' /proc/stat)"
@@ -104,6 +104,13 @@ facts() {
     fi
   else
     echo ARCHIVE=no
+  fi
+  # the second place is optional; its copies are read by "ptmk copies"
+  if [ -z "$(state SECOND_ID)" ]; then
+    echo SECOND=none
+  else
+    bash "$SCRIPT_DIR/install.sh" copies >/dev/null 2>&1 < /dev/null && rc=0 || rc=$?
+    case "$rc" in 0) echo SECOND=ok ;; 2|3) echo SECOND=bad ;; esac
   fi
 
   # DB= and LOG=, both files opened for reading only

@@ -125,6 +125,15 @@ _KINDS = (
         counts_repeats=False,
         lasting=True,
     ),
+    # the disk with the database and the settings has no space left
+    NoticeKind(
+        "settings_disk_full",
+        NoticeSeverity.error,
+        "system",
+        link="/system#storage",
+        counts_repeats=False,
+        lasting=True,
+    ),
     # recordings of one camera are not reaching the archive disk
     NoticeKind(
         "recording_failed",
@@ -205,6 +214,23 @@ _KINDS = (
         "action_log_checkpoint_missing",
         NoticeSeverity.warning,
         "system",
+        reportable=False,
+    ),
+    # the nightly copies of the installation kit, see settings_copies.py
+    NoticeKind(
+        "settings_copy_old",
+        NoticeSeverity.warning,
+        "system",
+        counts_repeats=False,
+        lasting=True,
+        reportable=False,
+    ),
+    NoticeKind(
+        "settings_second_copy_old",
+        NoticeSeverity.warning,
+        "system",
+        counts_repeats=False,
+        lasting=True,
         reportable=False,
     ),
     # settings in the file that the program does not follow

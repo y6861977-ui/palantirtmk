@@ -122,7 +122,7 @@ step_install() {
   check "wrong word erases nothing" test "$(/usr/sbin/wipefs -niO TYPE "$other")" = xfs
 
   date +%s > /tmp/start
-  run /tmp/install.log "yes\n99\n$n\nERASE\n0\n1000\n08\n" bash /media/kit1/install.sh || { bad "installation"; tail -n 40 /tmp/install.log; return; }
+  run /tmp/install.log "yes\n99\n$n\nERASE\n0\n1000\n08\n0\n" bash /media/kit1/install.sh || { bad "installation"; tail -n 40 /tmp/install.log; return; }
   cp /tmp/install.log /var/lib/ptmk-lab-install.log # a restart empties /tmp
   ok "installation finished in $(( $(date +%s) - $(cat /tmp/start) )) seconds"
   check "Docker comes from the kit" grep -q "$(sed -n 's/^docker-ce=//p' "/media/kit1/docker/$(cat /etc/ptmk-lab/system)/VERSIONS.txt")" <(dpkg-query -W docker-ce)
@@ -212,7 +212,7 @@ step_before_loss() {
 
 step_lost() { # a new computer, only the archive disk is the old one
   local n; n=$(number_of "$(bash /lab/disks.sh dev archive)")
-  run /tmp/lost "yes\n$n\nyes\nyes\n4\n" bash /media/kit1/install.sh || { bad "installation after the loss"; tail -n 40 /tmp/lost; return; }
+  run /tmp/lost "yes\n$n\nyes\nyes\n4\n0\n" bash /media/kit1/install.sh || { bad "installation after the loss"; tail -n 40 /tmp/lost; return; }
   check "it offers the copy with the log" has /tmp/lost "Журнал действий вернётся вместе с ними"
   check "system is healthy" healthy
   check "settings are back" has "$R/config/config.yml" "last customer change"
@@ -256,7 +256,7 @@ step_uninstall() {
   check "message about recordings is right" has /tmp/un1 "Записи видео остались"
 
   local n; n=$(number_of "$(bash /lab/disks.sh dev archive)")
-  run /tmp/re "yes\n$n\nyes\nyes\n8\n" bash /media/kit2/install.sh || { bad "installation with old settings"; tail -n 30 /tmp/re; return; }
+  run /tmp/re "yes\n$n\nyes\nyes\n8\n0\n" bash /media/kit2/install.sh || { bad "installation with old settings"; tail -n 30 /tmp/re; return; }
   check "settings came back from the archive disk" has "$R/config/config.yml" "customer change"
   check "database came back" test "$(db "select count(*) from user")" = 1
   check "old recordings are still there" recorded
@@ -269,13 +269,13 @@ step_uninstall() {
 step_interrupted() { # the first start is not healthy in time
   local n; n=$(number_of "$(bash /lab/disks.sh dev archive)")
   mkdir -p "$R/config"; cp /media/kit1/config/config.yml "$R/config/"; touch "$R/config/broken-1"; chmod 700 "$R"
-  PTMK_HEALTH_TIMEOUT=10 run /tmp/p1 "yes\n$n\nyes\n4\n" bash /media/kit1/install.sh
+  PTMK_HEALTH_TIMEOUT=10 run /tmp/p1 "yes\n$n\nyes\n4\n0\n" bash /media/kit1/install.sh
   check "first try fails" has /tmp/p1 "запустите ту же команду ещё раз"
   check "password was shown all the same" grep -qE 'пароль: +[0-9a-f]{32}$' /tmp/p1
   # worst case: the password was never seen and the log is gone
   sed -i '/PASSWORD_SHOWN/d' "$R/state.env"; docker rm -f palantirtmk >/dev/null
   rm "$R/config/broken-1"
-  run /tmp/p2 "yes\nyes\n4\n" bash /media/kit1/install.sh || { bad "second try"; tail -n 30 /tmp/p2; }
+  run /tmp/p2 "yes\nyes\n4\n0\n" bash /media/kit1/install.sh || { bad "second try"; tail -n 30 /tmp/p2; }
   check "a new password is shown" grep -qE 'пароль: +[0-9a-f]{32}$' /tmp/p2
   check "earlier settings were kept aside" bash -c "ls $R/backups/unfinished-*/frigate.db"
 }

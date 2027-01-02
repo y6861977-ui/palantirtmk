@@ -1105,6 +1105,18 @@ def check_backup(facts: dict[str, str]) -> Row:
             f"последняя проверенная копия сделана {hours:.0f} ч назад",
             advice,
         )
+    second = facts.get("SECOND")
+    if second == "none":
+        row.found.append("второе место для копии не выбрано")
+    elif second == "ok":
+        row.good("копии на обоих местах целые и свежие")
+    elif second == "bad":
+        row.bad(
+            "на одном из двух мест нет целой и свежей копии",
+            "Наберите sudo ptmk copies и сделайте то, что там написано.",
+        )
+    else:
+        row.skip("вторая копия не проверена")
     timer = facts.get("UNIT_BACKUP")
     if not timer:
         row.skip("ночная копия: включена ли, не определилось")

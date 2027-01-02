@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
 
+from peewee import OperationalError
+
 from frigate.const import REPLAY_CAMERA_PREFIX
 from frigate.models import Notice, NoticeStats
 from frigate.notices.types import CHECK_KINDS, NOTICE_KINDS, SEVERITY_ORDER, notice_id
@@ -39,6 +41,10 @@ class NoticeRegistry:
 
         # row id -> repeats of a batch_repeats kind that flush() writes
         self._held: dict[str, _HeldRepeats] = {}
+
+        # row id -> notice the full settings disk could not take. They are shown
+        # all the same, but cannot be hidden
+        self._unsaved: dict[str, Notice] = {}
 
     def subscribe(self, listener: Callable[[], None]) -> None:
         """Call listener after every change to the notices."""
@@ -106,15 +112,29 @@ class NoticeRegistry:
             if existing is None:
                 # repeats held for a row that has since been deleted are stale
                 self._held.pop(row_id, None)
-                Notice.create(
+                unsaved = self._unsaved.get(row_id)
+                notice = Notice(
                     id=row_id,
                     kind=kind,
                     scope=scope,
                     params=params,
-                    first_seen=now,
+                    first_seen=unsaved.first_seen if unsaved else now,
                     last_seen=now,
                     count=1,
                 )
+
+                try:
+                    notice.save(force_insert=True)
+                except OperationalError as e:
+                    # the notice about a full settings disk can't be stored on it
+                    logger.debug("Showing notice %s without saving it: %s", row_id, e)
+                    self._unsaved[row_id] = notice
+
+                    if unsaved is None or unsaved.params != params:
+                        self._notify()
+                    return
+
+                self._unsaved.pop(row_id, None)
                 self._bump_occurrences(kind, 1, now)
 
                 if definition.keep_latest is not None:
@@ -162,16 +182,19 @@ class NoticeRegistry:
         row_id = notice_id(kind, scope)
 
         with self._lock:
-            changed = (
-                Notice.delete()
-                .where(Notice.id == row_id, Notice.muted_at.is_null())
-                .execute()
-            )
-            changed += (
-                Notice.update(count=0)
-                .where(Notice.id == row_id, Notice.count != 0)
-                .execute()
-            )
+            changed = self._unsaved.pop(row_id, None) is not None
+            existing = Notice.get_or_none(Notice.id == row_id)
+
+            # reading first keeps the frequent calls for an absent notice from
+            # failing on a full settings disk
+            if existing is None:
+                pass
+            elif existing.muted_at is None:
+                Notice.delete_by_id(row_id)
+                changed = True
+            elif existing.count != 0:
+                Notice.update(count=0).where(Notice.id == row_id).execute()
+                changed = True
 
         if changed:
             self._notify()
@@ -182,9 +205,14 @@ class NoticeRegistry:
         Muted ones go too: a release that is installed is not offered again.
         """
         with self._lock:
+            unsaved = [i for i, n in self._unsaved.items() if n.kind == kind]
+
+            for row_id in unsaved:
+                del self._unsaved[row_id]
+
             deleted = Notice.delete().where(Notice.kind == kind).execute()
 
-        if deleted:
+        if deleted or unsaved:
             self._notify()
 
     def resolve_camera(self, camera: str) -> None:
@@ -348,9 +376,12 @@ class NoticeRegistry:
             include_hidden: Also return acknowledged and muted notices, for the
                 hidden list
         """
-        rows = []
+        rows: list[dict[str, Any]] = []
+        saved = list(Notice.select())
+        saved_ids = {row.id for row in saved}
+        unsaved = [n for i, n in list(self._unsaved.items()) if i not in saved_ids]
 
-        for row in Notice.select():
+        for row in (*saved, *unsaved):
             definition = NOTICE_KINDS.get(row.kind)
 
             if definition is None:
@@ -479,18 +510,22 @@ class NoticeRegistry:
 
     def _bump_occurrences(self, kind: str, count: int, now: float) -> None:
         # called with the lock held
-        stats = NoticeStats.get_or_none(NoticeStats.kind == kind)
+        try:
+            stats = NoticeStats.get_or_none(NoticeStats.kind == kind)
 
-        if stats is None:
-            NoticeStats.create(
-                kind=kind,
-                occurrences=count,
-                acknowledgements=0,
-                mutes=0,
-                first_seen=now,
-                last_seen=now,
-            )
-        else:
-            NoticeStats.update(
-                occurrences=NoticeStats.occurrences + count, last_seen=now
-            ).where(NoticeStats.kind == kind).execute()
+            if stats is None:
+                NoticeStats.create(
+                    kind=kind,
+                    occurrences=count,
+                    acknowledgements=0,
+                    mutes=0,
+                    first_seen=now,
+                    last_seen=now,
+                )
+            else:
+                NoticeStats.update(
+                    occurrences=NoticeStats.occurrences + count, last_seen=now
+                ).where(NoticeStats.kind == kind).execute()
+        except OperationalError as e:
+            # e.g. a full disk: the notice itself matters more than its count
+            logger.warning("Unable to count notice %s: %s", kind, e)
