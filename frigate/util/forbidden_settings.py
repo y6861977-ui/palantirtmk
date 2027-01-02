@@ -13,7 +13,11 @@ from collections.abc import Iterator, Mapping
 from typing import Any
 
 from frigate.action_log.guard import REFUSAL, points_at_action_log
-from frigate.util.config import FFMPEG_REFUSAL, bundled_ffmpeg_version
+from frigate.util.config import (
+    FFMPEG_REFUSAL,
+    bundled_ffmpeg_version,
+    ffmpeg_refusal,
+)
 from frigate.util.env import candidate_env_vars, substitute_frigate_vars
 
 logger = logging.getLogger(__name__)
@@ -100,7 +104,7 @@ def _find(value: Any, path: _Path = ()) -> Iterator[tuple[_Path, str]]:
                 and path[0] in ("ffmpeg", "cameras")
                 and bundled_ffmpeg_version(value) is None
             ):
-                yield path, FFMPEG_REFUSAL
+                yield path, ffmpeg_refusal(value)
         case Mapping():
             for key, item in value.items():
                 if points_at_action_log(str(key)):

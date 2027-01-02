@@ -309,7 +309,7 @@
             "description": "Domyślny indeks karty graficznej używany do akceleracji sprzętowej, jeśli jest dostępna."
         },
         "path": {
-            "description": "Ścieżka do pliku binarnego FFmpeg lub alias wersji („7.0” lub „8.0”).",
+            "description": "Ścieżka do pliku binarnego FFmpeg lub alias wersji („8.0”).",
             "label": "Ścieżka do FFmpeg"
         },
         "global_args": {

@@ -226,7 +226,7 @@ If you use a **different hardware acceleration backend**, you will likely need t
 
 :::tip
 
-If you don't transcode in go2rtc with hardware acceleration, this does not affect you. If you want to avoid the change entirely, you can pin Frigate (and the go2rtc it bundles) back to FFmpeg 7.0 by setting `ffmpeg -> path: "7.0"` in your config.
+If you don't transcode in go2rtc with hardware acceleration, this does not affect you.
 
 :::
 

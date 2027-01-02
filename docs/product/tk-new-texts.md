@@ -60,7 +60,7 @@
 | `detect.annotation_offset.label` | Смещение аннотации | Bellikleriň süýşmesi |  |
 | `detect.annotation_offset.description` | На сколько миллисекунд сдвинуть аннотации обнаружения, чтобы рамки на хронологии точнее совпадали с записью; значение может быть положительным или отрицательным. | Wagt çyzygyndaky çarçuwalar ýazga gabat geler ýaly, anyklama bellikleriniň näçe millisekunt süýşürilýändigi. Baha položitel ýa-da otrisatel bolup biler. | 5, 13 |
 | `ffmpeg.path.label` | Путь FFmpeg | FFmpeg-iň ýeri |  |
-| `ffmpeg.path.description` | Версия FFmpeg: «default» или другая версия из состава программы («7.0» или «8.0»). | Ulanyljak FFmpeg wersiýasy: «default» ýa-da programma bilen gelýän başga wersiýa («7.0» ýa-da «8.0»). |  |
+| `ffmpeg.path.description` | Версия FFmpeg. В состав программы входит одна версия, поэтому оставьте «default». | Ulanyljak FFmpeg wersiýasy. Programma bir wersiýa bilen gelýär, şonuň üçin «default» goýuň. |  |
 | `ffmpeg.global_args.label` | Глобальные аргументы FFmpeg | FFmpeg-iň umumy parametrleri |  |
 | `ffmpeg.global_args.description` | Глобальные аргументы, передаваемые процессам FFmpeg. | FFmpeg proseslerine berilýän umumy parametrler. |  |
 | `ffmpeg.hwaccel_args.label` | Аргументы аппаратного ускорения | Enjam tizleşdirmesiniň parametrleri |  |
