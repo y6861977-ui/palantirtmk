@@ -15,6 +15,7 @@ import sqlite3
 import time
 import unittest
 from unittest.mock import Mock, patch
+from urllib.parse import quote
 
 from fastapi.params import Form
 from fastapi.responses import JSONResponse
@@ -925,6 +926,53 @@ class TestEntryContents(BaseTestHttp):
         before = len(self.entries())
         self.client.get("/vod/front_door/start/1e17/end/2e17")
         self.assertEqual(self.entries()[before]["action"], "view.archive")
+
+    def test_a_long_address_does_not_leave_its_password(self) -> None:
+        # the "@" that gives the address away stands behind the cut
+        address = f"rtsp://admin:S3cretKey{'x' * 100}@host/1"
+        for method, url, body, expected in (
+            (
+                "PUT",
+                "/faces/bob/rename",
+                {"new_name": address},
+                {"new_name": "[removed]"},
+            ),
+            (
+                "POST",
+                "/faces/bob/delete",
+                {"ids": ["1.webp", address]},
+                {"ids": ["1.webp", "[removed]"], "total": 2},
+            ),
+            (
+                "POST",
+                f"/trigger/embedding?camera_name=front_door&name={quote(address)}",
+                {"type": "thumbnail", "data": "x"},
+                {"name": "[removed]"},
+            ),
+            (
+                "POST",
+                "/media/sync",
+                {"dry_run": True, "media_types": ["all", address]},
+                {"media_types": ["all", "[removed]"]},
+            ),
+        ):
+            with self.subTest(url=url):
+                details = self.details_of(method, url, body)
+                self.assertEqual({key: details[key] for key in expected}, expected)
+        self.assertNotIn("S3cretKey", json.dumps(self.entries()))
+
+    def test_long_text_is_cut_and_huge_text_is_not_searched(self) -> None:
+        for text, expected in (
+            ("x" * 100, "x" * 100),
+            ("x" * 101, "x" * 99 + "\u2026"),
+            ("x" * 1000, "x" * 99 + "\u2026"),
+            ("x" * 1001, "[removed]"),
+        ):
+            with self.subTest(length=len(text)):
+                details = self.details_of(
+                    "PUT", "/faces/bob/rename", {"new_name": text}
+                )
+                self.assertEqual(details["new_name"], expected)
 
     def test_secret_fields_are_not_copied(self) -> None:
         for method, url, body in (

@@ -18,6 +18,7 @@ from peewee import PeeweeException
 
 from frigate.action_log import ActionLogError, NewActionLogEntry
 from frigate.action_log.api import request_entry, seconds_to_ms, write_before_action
+from frigate.action_log.storage import clean_text
 from frigate.models import Export
 
 logger = logging.getLogger(__name__)
@@ -100,7 +101,7 @@ def log_exports(
 def _job_details(job: Any) -> dict[str, Any] | None:
     details: dict[str, Any] = {}
     if job.name:
-        details["name"] = job.name[:100]
+        details["name"] = clean_text(job.name)
     if job.export_case_id:
         details["case"] = job.export_case_id
     if job.ffmpeg_output_args is not None:

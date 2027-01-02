@@ -337,6 +337,12 @@ class TestExports(BaseTestHttp):
         self.assertEqual({e["actor"] for e in entries}, {"admin"})
         self.assertEqual(details(entries[0]), {"name": "Film"})
 
+    def test_a_long_address_as_name_does_not_leave_its_password(self) -> None:
+        self.export(name=f"rtsp://admin:S3cretKey{'x' * 100}@host/1")
+        entries = self.entries()
+        self.assertEqual(details(entries[0]), {"name": "[removed]"})
+        self.assertNotIn("S3cretKey", json.dumps(entries))
+
     def test_exporter_that_cannot_start_still_ends(self) -> None:
         self.export()
         self.exporter.side_effect = KeyError("camera is gone")

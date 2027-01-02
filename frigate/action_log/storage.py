@@ -79,6 +79,9 @@ GENESIS_PREV_HASH = "0" * 64
 DETAILS_MAX_BYTES = 4096
 NAME_MAX_CHARS = 100
 IDENTIFIER_MAX_CHARS = 1000
+# longer text from a request is hidden unread: the time a secret pattern needs
+# grows with the square of the length, and a body may hold megabytes
+CHECKED_TEXT_MAX_CHARS = 1000
 
 # How long one call waits in total, lock and database together.
 BUSY_TIMEOUT_SECONDS = 5
@@ -412,6 +415,17 @@ def _clean_display(attr: str, value: str) -> str:
     if len(value) > NAME_MAX_CHARS:
         return value[: NAME_MAX_CHARS - 1] + CUT_MARKER
     return value
+
+
+def clean_text(text: str) -> str:
+    """Prepare free text for details: secret check first, then a marked cut.
+
+    Hand over the whole text. A cut before the check could remove the sign a
+    pattern looks for and leave the password.
+    """
+    if len(text) > CHECKED_TEXT_MAX_CHARS:
+        return REDACTED
+    return _clean_display("details", text)
 
 
 def clean_camera_name(name: str) -> str:

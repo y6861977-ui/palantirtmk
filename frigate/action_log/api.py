@@ -36,6 +36,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import replace
+from itertools import islice
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
@@ -70,6 +71,7 @@ from frigate.action_log.storage import (
     INT64_MIN,
     add_to_details,
     clean_camera_name,
+    clean_text,
 )
 from frigate.action_log.views import ViewRecorder, group_key
 from frigate.models import Event, Export, ReviewSegment
@@ -100,8 +102,6 @@ SKIP = "skip"
 IDS_IN_DETAILS_LIMIT = 100
 # at most this many cameras or other values of a list are stored
 VALUES_IN_DETAILS_LIMIT = 20
-# names and titles are cut to this length (design section 1.5)
-TEXT_IN_DETAILS_LIMIT = 100
 
 # one code covers many routes here, so the entry has to name the route
 _ACTIONS_WITH_RESOURCE = (
@@ -409,14 +409,17 @@ def _plain(value: Any) -> Any:
     """A request value for the details: numbers, short text, lists of them."""
     match value:
         case str():
-            return value[:TEXT_IN_DETAILS_LIMIT]
+            return clean_text(value)
         case bool() | int() | float():
             return value
         case list():
-            plain = [_plain(item) for item in value if not isinstance(item, list)]
-            return [item for item in plain if item is not None][
-                :VALUES_IN_DETAILS_LIMIT
-            ]
+            plain = (_plain(item) for item in value if not isinstance(item, list))
+            return list(
+                islice(
+                    (item for item in plain if item is not None),
+                    VALUES_IN_DETAILS_LIMIT,
+                )
+            )
         case _:
             return None
 
@@ -470,7 +473,7 @@ def _request_details(
         ids = body.get(spec.body_ids) if spec.body_ids else None
         if isinstance(ids, list):
             details["ids"] = [
-                str(item)[:TEXT_IN_DETAILS_LIMIT] for item in ids[:IDS_IN_DETAILS_LIMIT]
+                clean_text(str(item)) for item in ids[:IDS_IN_DETAILS_LIMIT]
             ]
             details["total"] = len(ids)
 
