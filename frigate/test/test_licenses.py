@@ -68,12 +68,28 @@ class TestLicenseFiles(unittest.TestCase):
                 if "git" in entry:
                     self.assertRegex(entry["commit"], r"^[0-9a-f]{40}$")
                     self.assertTrue(entry["git"].startswith("https://"))
-                elif "tree" in entry:
-                    self.assertRegex(entry["tree"], r"^[0-9a-f]{40}$")
                 else:
                     self.assertRegex(entry["sha256"], r"^[0-9a-f]{64}$")
             names.append(name)
         self.assertEqual(len(names), len(set(names)), "one file would replace another")
+
+    def test_nothing_stops_the_kit(self):
+        incomplete = [
+            item["id"] for item in self.components if item.get("source_incomplete")
+        ]
+        self.assertEqual(incomplete, [])
+
+    def test_every_installed_ffmpeg_is_listed(self):
+        script = (REPO / "docker/main/install_deps.sh").read_text("utf-8")
+        installed = set(re.findall(r"^\s+install_ffmpeg (\S+)", script, re.M))
+        listed = {
+            item["where"]
+            for item in self.components
+            if item["where"].startswith("/usr/lib/ffmpeg/")
+        }
+        self.assertEqual(
+            listed, {f"/usr/lib/ffmpeg/{version}/bin" for version in installed}
+        )
 
     def test_source_lists_hold_the_named_ffmpeg(self):
         for component in self.components:
@@ -530,11 +546,6 @@ class TestLicenseCollector(unittest.TestCase):
                 with tarfile.open(folder / f"{label}.tar.gz") as archive:
                     found = {item.name for item in archive if item.isfile()}
                 self.assertEqual(found, {f"{label}/{file}" for file in files})
-
-        # the id that Git gives to the same files
-        with tarfile.open(folder / f"lib-{commit[:12]}.tar.gz"):
-            tree = self.collector.git_tree_id(folder / f"lib-{commit[:12]}.tar.gz")
-        self.assertEqual(tree, git("rev-parse", "HEAD^{tree}"))
 
     def test_a_subversion_revision_is_read_over_http(self):
         pages = {

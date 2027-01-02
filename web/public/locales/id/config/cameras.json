@@ -164,7 +164,7 @@
         "description": "Input stream kamera dan opsi FFmpeg, termasuk path binary, parameter, hwaccel, dan parameter output per-role.",
         "path": {
             "label": "Path FFmpeg",
-            "description": "Path ke binary FFmpeg yang digunakan atau alias versi (\"7.0\" or \"8.0\")."
+            "description": "Path ke binary FFmpeg yang digunakan atau alias versi (\"8.0\")."
         },
         "global_args": {
             "label": "Parameter global FFmpeg",

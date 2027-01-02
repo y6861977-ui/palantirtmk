@@ -500,7 +500,7 @@
         "description": "FFmpeg-instellingen inclusief binaire pad, argumenten, hardwareversnellingsopties en uitvoerargumenten per rol.",
         "path": {
             "label": "FFmpeg-pad",
-            "description": "Pad naar het te gebruiken FFmpeg-binaire bestand of een versie-alias (\"7.0\" of \"8.0\")."
+            "description": "Pad naar het te gebruiken FFmpeg-binaire bestand of een versie-alias (\"8.0\")."
         },
         "global_args": {
             "label": "FFmpeg globale argumenten",

@@ -163,7 +163,7 @@
         "description": "Arguments d'entrée du flux de la caméra et réglages de FFmpeg incluant l'emplacement du fichier binaire, les arguments, hwaccel et les arguments de sortie par rôle.",
         "path": {
             "label": "Emplacement de FFmpeg",
-            "description": "Emplacement du fichier binaire de FFmpeg à utiliser ou un alias de version (peut être «7.0» ou «8.0»)."
+            "description": "Emplacement du fichier binaire de FFmpeg à utiliser ou un alias de version (peut être «8.0»)."
         },
         "global_args": {
             "label": "Arguments globaux de FFmpeg",

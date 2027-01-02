@@ -28,7 +28,7 @@ Typical use:
     python3 analyze_recording_keyframes.py <camera> --recordings-dir /media/frigate/recordings
 
     # Override the ffprobe path explicitly
-    python3 analyze_recording_keyframes.py <camera> --ffprobe /usr/lib/ffmpeg/7.0/bin/ffprobe
+    python3 analyze_recording_keyframes.py <camera> --ffprobe /usr/lib/ffmpeg/8.0/bin/ffprobe
 """
 
 import argparse

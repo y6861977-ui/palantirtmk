@@ -101,58 +101,6 @@
     ]
   },
   {
-    "id": "ffmpeg-5.1",
-    "name": "FFmpeg 5.1",
-    "version": "n5.1-2-g915ef932a3",
-    "license": "GPL-3.0-or-later",
-    "where": "/usr/lib/ffmpeg/5.0/bin",
-    "source": "https://github.com/FFmpeg/FFmpeg/tree/915ef932a3cd4679fa58d6c514992d90e5fa6930",
-    "texts": [
-      "GPL-3.0.txt",
-      "ffmpeg.txt"
-    ],
-    "share_source": true,
-    "source_list": "ffmpeg-5.1.json",
-    "source_incomplete": true,
-    "pinned": [
-      {
-        "file": "docker/main/install_deps.sh",
-        "text": "autobuild-2022-07-31-12-37"
-      },
-      {
-        "file": "docker/main/install_deps.sh",
-        "text": "n5.1-2-g915ef932a3"
-      }
-    ],
-    "note": "Prebuilt, release autobuild-2022-07-31-12-37 of NickM-27/FFmpeg-Builds. That release does not hold its build scripts. The scripts of BtbN/FFmpeg-Builds from just before the release name the same versions of x265 and SVT-AV1 as the file, so the source list follows them. The options could not be compared. Two things are not recorded anywhere: the gnulib revision inside libiconv, and the exact versions of the small Rust parts of rav1e that leave no name in the file."
-  },
-  {
-    "id": "ffmpeg-7.0",
-    "name": "FFmpeg 7.0",
-    "version": "n7.0.2-18-g3e6cec1286",
-    "license": "GPL-3.0-or-later",
-    "where": "/usr/lib/ffmpeg/7.0/bin",
-    "source": "https://github.com/FFmpeg/FFmpeg/tree/3e6cec12865d53ebdb5e5bf344ebfc4f4b9ccb85",
-    "texts": [
-      "GPL-3.0.txt",
-      "ffmpeg.txt"
-    ],
-    "share_source": true,
-    "source_list": "ffmpeg-7.0.json",
-    "source_incomplete": true,
-    "pinned": [
-      {
-        "file": "docker/main/install_deps.sh",
-        "text": "autobuild-2024-09-19-12-51"
-      },
-      {
-        "file": "docker/main/install_deps.sh",
-        "text": "n7.0.2-18-g3e6cec1286"
-      }
-    ],
-    "note": "Prebuilt, release autobuild-2024-09-19-12-51 of NickM-27/FFmpeg-Builds. That release does not hold its build scripts. The scripts of BtbN/FFmpeg-Builds from just before the release give the same options and the same library versions as the file, so the source list follows them. The gnulib revision inside libiconv is not recorded anywhere: the build took the newest one of that day."
-  },
-  {
     "id": "ffmpeg-8.1",
     "name": "FFmpeg 8.1",
     "version": "n8.1.1-9-g58d4114d36",

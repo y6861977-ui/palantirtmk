@@ -227,7 +227,7 @@
     },
     "ffmpeg": {
         "path": {
-            "description": "Emplacement du fichier binaire de FFmpeg à utiliser ou un alias de version (peut être «7.0» ou «8.0»)."
+            "description": "Emplacement du fichier binaire de FFmpeg à utiliser ou un alias de version (peut être «8.0»)."
         },
         "output_args": {
             "description": "Arguments de sortie par défaut utilisés pour les différents rôles FFmpeg, tels que detect et record.",

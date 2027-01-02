@@ -164,7 +164,7 @@
         "description": "Intrările stream-ului camerei și opțiunile FFmpeg, inclusiv calea către binar, argumentele, hwaccel și argumentele de ieșire per rol.",
         "path": {
             "label": "Cale FFmpeg",
-            "description": "Calea către binarul FFmpeg sau un alias de versiune (\"7.0\" sau \"8.0\")."
+            "description": "Calea către binarul FFmpeg sau un alias de versiune (\"8.0\")."
         },
         "global_args": {
             "label": "Argumente globale FFmpeg",

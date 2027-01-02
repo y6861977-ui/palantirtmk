@@ -137,7 +137,7 @@
     "ffmpeg": {
         "path": {
             "label": "FFmpeg шлях",
-            "description": "Шлях до FFmpeg бінарний для використання або версії alias (\"7.0\" або \"8.0\")."
+            "description": "Шлях до FFmpeg бінарний для використання або версії alias (\"8.0\")."
         },
         "global_args": {
             "label": "FFmpeg глобальні аргументи",

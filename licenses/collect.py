@@ -326,58 +326,11 @@ def open_url(url: str, login: str = "") -> Any:
             time.sleep(wait)
 
 
-def git_tree_id(path: Path) -> str:
-    """Return the id Git gives to the files inside a tar archive.
-
-    An archive that is packed on request has another checksum each time. The id
-    of its files stays the same.
-    """
-    root: dict[str, Any] = {}
-    with tarfile.open(path) as archive:
-        for member in archive:
-            parts = member.name.strip("/").split("/")[1:]
-            if not parts:
-                continue
-            folder = root
-            for part in parts[:-1]:
-                folder = folder.setdefault(part, {})
-            if member.isdir():
-                folder.setdefault(parts[-1], {})
-            elif member.issym():
-                folder[parts[-1]] = ("120000", member.linkname.encode())
-            else:
-                file = archive.extractfile(member)
-                mode = "100755" if member.mode & 0o100 else "100644"
-                folder[parts[-1]] = (mode, file.read() if file else b"")
-
-    def digest(kind: str, content: bytes) -> bytes:
-        header = f"{kind} {len(content)}\0".encode()
-        return hashlib.sha1(header + content, usedforsecurity=False).digest()
-
-    def tree(folder: dict[str, Any]) -> bytes:
-        lines = b""
-        # Git sorts a folder as if its name ended with a slash
-        for name in sorted(
-            folder, key=lambda key: key + "/" * isinstance(folder[key], dict)
-        ):
-            entry = folder[name]
-            if isinstance(entry, dict):
-                lines += f"40000 {name}\0".encode() + tree(entry)
-            else:
-                lines += f"{entry[0]} {name}\0".encode() + digest("blob", entry[1])
-        return digest("tree", lines)
-
-    return tree(root).hex()
-
-
 def fetch_archive(entry: dict[str, Any], target: Path) -> None:
     """Download one file and compare it with the checksum of the entry."""
     with open_url(entry["url"]) as reply, target.open("wb") as file:
         shutil.copyfileobj(reply, file)
-    if "tree" in entry:
-        expected, found = entry["tree"], git_tree_id(target)
-    else:
-        expected, found = entry["sha256"], sha256(target)
+    expected, found = entry["sha256"], sha256(target)
     if expected != found:
         raise ValueError(f"checksum {expected} expected, {found} received")
 

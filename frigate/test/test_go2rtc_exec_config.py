@@ -9,7 +9,7 @@ from frigate.util.services import (
     is_restricted_go2rtc_source,
 )
 
-FFMPEG_PATH = "/usr/lib/ffmpeg/7.0/bin/ffmpeg"
+FFMPEG_PATH = "/usr/lib/ffmpeg/8.0/bin/ffmpeg"
 
 
 class TestApplyGo2rtcFfmpegConfig(unittest.TestCase):

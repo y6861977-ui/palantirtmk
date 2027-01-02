@@ -171,7 +171,7 @@
         "description": "Kamerastriimien syötteet ja FFmpeg-valinnat, mukaan lukien binäärin polku, argumentit, laitteistokiihdytys (hwaccel) sekä roolikohtaiset tulostusargumentit.",
         "path": {
             "label": "FFmpeg-polku",
-            "description": "Polku käytettävään FFmpeg-binääritiedostoon tai versioalias (”7.0” tai ”8.0”)."
+            "description": "Polku käytettävään FFmpeg-binääritiedostoon tai versioalias (”8.0”)."
         },
         "global_args": {
             "label": "FFmpeg yleiset asetukset",

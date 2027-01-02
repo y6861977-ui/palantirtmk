@@ -53,8 +53,7 @@ what it could not fetch in `MISSING.txt`.
 A part of `components.json` with `share_source` has `archives`, or `source_list` with the
 name of a file in `source-lists/` when there are many. An entry is one of:
 
-- `url` with `sha256`. An archive that is packed on request and differs each time has
-  `tree` instead, the Git id of its files.
+- `url` with `sha256`.
 - `git` with the full `commit`, which is the checksum of everything in it. `submodules`
   are packed one by one, `paths` takes only a part of a large project.
 - `svn` with `revision` and `sha256`, made from the checksum and name of every file.
