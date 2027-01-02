@@ -6,7 +6,7 @@ them, in PENDING_FILE on the archive disk, until the database takes them.
 
 The file has one JSON object per line: {"table": "recordings" or "previews",
 "row": {column: value}}. A program that looks for files without an entry must
-leave out those in pending_paths().
+leave out those in pending_paths(), and wait while archive_unsearched is set.
 """
 
 import json
@@ -38,6 +38,12 @@ MAX_HELD_LINES = 2000
 COMPACT_BYTES = 16 * 2**20
 
 TABLES: dict[str, type[Model]] = {"recordings": Recordings, "previews": Previews}
+
+
+# Set while recover.py has not looked through the whole archive, or found one that
+# may belong to another system. Until then a file without an entry may be a sound
+# recording that is about to get one, so nobody may delete it as an orphan
+archive_unsearched = threading.Event()
 
 
 class PendingEntries:

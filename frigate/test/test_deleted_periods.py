@@ -397,10 +397,16 @@ class TestReturned(DeletedPeriodTestCase):
 
 
 class TestIsDeletedEarly(unittest.TestCase):
-    def check(self, record: dict, age: float, motion: int = 0, stream="main") -> bool:
+    def check(
+        self, record: dict, age: float, motion: int | None = 0, stream="main"
+    ) -> bool:
         now = 1_000_000_000.0
         recording = SimpleNamespace(
-            stream_type=stream, end_time=now - age, motion=motion, dBFS=0
+            stream_type=stream,
+            end_time=now - age,
+            motion=motion,
+            objects=motion,
+            dBFS=motion,
         )
         camera = make_config(record).cameras["door"]
         return is_deleted_early(camera, recording, now)
@@ -424,6 +430,10 @@ class TestIsDeletedEarly(unittest.TestCase):
         self.assertFalse(self.check(record, 7 * DAY + 1800))
         self.assertTrue(self.check(record, 7 * DAY + 1800, motion=5))
         self.assertFalse(self.check(record, 14 * DAY + 1800, motion=5))
+
+    def test_a_recovered_recording_is_kept_as_long_as_an_event(self):
+        self.assertTrue(self.check({}, 7 * DAY + 1800, motion=None))
+        self.assertFalse(self.check({}, 10 * DAY + 1800, motion=None))
 
     def test_only_events_are_kept(self):
         record = {"continuous": {"days": 0}}

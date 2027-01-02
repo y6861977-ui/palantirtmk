@@ -408,6 +408,12 @@ def _expired_since(camera: CameraConfig, recording: Any, now: float) -> float:
     """Seconds since retention stopped keeping a recording that has no event."""
     record = camera.record
 
+    if recording.motion is None and recording.objects is None:
+        # taken back by recover.py: nobody knows what it shows, so it is kept as
+        # long as any recording of the stream
+        longest = _longest_days(record, recording.stream_type)
+        return float(now - longest * SECONDS_PER_DAY - recording.end_time)
+
     if recording.stream_type == STREAM_TYPE_SUB:
         continuous, motion = record.sub.continuous.days, record.sub.motion.days
     else:

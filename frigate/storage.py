@@ -417,6 +417,7 @@ class StorageMaintainer(threading.Thread):
                 Recordings.segment_size,
                 Recordings.path,
                 Recordings.motion,
+                Recordings.objects,
                 Recordings.dBFS,
             )
             .order_by(Recordings.start_time.asc())
