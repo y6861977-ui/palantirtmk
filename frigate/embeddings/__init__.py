@@ -73,11 +73,28 @@ class EmbeddingProcess(FrigateProcess):
             sys.exit(1)
 
 
+def semantic_search_problem(app: Any) -> str | None:
+    """Say why the API cannot use semantic search. None when it can.
+
+    The embeddings process switches it off when it cannot open its tables, and
+    the config of the API does not show that.
+    """
+    if not getattr(app.frigate_config.semantic_search, "enabled", False):
+        return "Semantic search is not enabled"
+
+    context = getattr(app, "embeddings", None)
+    if context is not None and not context.tables_usable:
+        return "Semantic search is not available, its tables could not be opened"
+
+    return None
+
+
 class EmbeddingsContext:
     def __init__(self, db: SqliteVecQueueDatabase):
         self.db = db
         self.thumb_stats = ZScoreNormalization()
         self.desc_stats = ZScoreNormalization()
+        self._tables_usable = False
         self.requestor = EmbeddingsRequestor()
 
         # load stats from disk
@@ -96,6 +113,14 @@ class EmbeddingsContext:
                     f.write("")
             except OSError as e:
                 logger.error(f"Failed to clear corrupted stats file: {e}")
+
+    @property
+    def tables_usable(self) -> bool:
+        """False while the tables of semantic search cannot be read."""
+        # only the good answer is final, the tables can still be on their way
+        if not self._tables_usable:
+            self._tables_usable = self.db.embeddings_usable()
+        return self._tables_usable
 
     def stop(self):
         """Write the stats to disk as JSON on exit."""

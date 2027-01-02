@@ -76,6 +76,16 @@ _KINDS = (
         "camera",
         link="/system#cameras",
     ),
+    # frames of the camera keep failing, so nothing is detected and the
+    # recorder, which waits on frame data, stores nothing for it
+    NoticeKind(
+        "detection_failed",
+        NoticeSeverity.error,
+        "camera",
+        link="/system#cameras",
+        counts_repeats=False,
+        lasting=True,
+    ),
     NoticeKind(
         "ffmpeg_high_cpu", NoticeSeverity.warning, "camera", link="/system#cameras"
     ),
@@ -96,6 +106,15 @@ _KINDS = (
     # fetched, or because they do not load; the scope is the function
     NoticeKind("models_missing", NoticeSeverity.error, "system", counts_repeats=False),
     NoticeKind("models_damaged", NoticeSeverity.error, "system", counts_repeats=False),
+    # semantic search is on in the config, but its tables cannot be opened,
+    # mostly because the sqlite-vec extension is missing
+    NoticeKind(
+        "smart_search_unavailable",
+        NoticeSeverity.error,
+        "system",
+        counts_repeats=False,
+        reportable=False,
+    ),
     # the storage kinds are checked every few minutes, so a repeat is the same
     # lasting condition and must not count or show a hidden notice again
     # less than an hour of recording space left, and the cleanup can't free more

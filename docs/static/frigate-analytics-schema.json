@@ -1159,6 +1159,7 @@
         "detector_stuck",
         "model_download_failed",
         "skipped_detections",
+        "detection_failed",
         "ffmpeg_high_cpu",
         "detect_high_cpu",
         "recording_audio_dropout",

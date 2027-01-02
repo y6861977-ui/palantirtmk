@@ -56,6 +56,7 @@ from frigate.api.export import _build_export_job, _validate_export_source
 from frigate.config import FrigateConfig
 from frigate.config.classification import SemanticSearchModelEnum
 from frigate.const import PRODUCT_NAME
+from frigate.embeddings import semantic_search_problem
 from frigate.genai.prompts import (
     build_chat_system_prompt,
     get_attribute_classifications,
@@ -116,7 +117,7 @@ class VLMMonitorRequest(BaseModel):
 def get_tools(request: Request) -> JSONResponse:
     """Get list of available tools for LLM function calling."""
     config = request.app.frigate_config
-    semantic_search_enabled = bool(getattr(config.semantic_search, "enabled", False))
+    semantic_search_enabled = semantic_search_problem(request.app) is None
     attribute_classifications = get_attribute_classifications(config)
     tools = get_tool_definitions(
         semantic_search_enabled=semantic_search_enabled,
@@ -191,7 +192,7 @@ async def _execute_search_objects(
     else:
         semantic_query = None
 
-    if semantic_query and getattr(config.semantic_search, "enabled", False):
+    if semantic_query and semantic_search_problem(request.app) is None:
         return await _execute_search_objects_semantic(
             request, arguments, allowed_cameras, semantic_query
         )
@@ -410,6 +411,10 @@ async def _execute_find_similar_objects(
             "error": "semantic_search_disabled",
             "message": "Embeddings context is not available.",
         }
+
+    problem = semantic_search_problem(request.app)
+    if problem is not None:
+        return {"error": "semantic_search_disabled", "message": problem}
 
     # 2. Anchor lookup.
     event_id = arguments.get("event_id")
@@ -1619,7 +1624,7 @@ async def chat_completion(
         )
 
     config = request.app.frigate_config
-    semantic_search_enabled = bool(getattr(config.semantic_search, "enabled", False))
+    semantic_search_enabled = semantic_search_problem(request.app) is None
     attribute_classifications = get_attribute_classifications(config)
     tools = get_tool_definitions(
         semantic_search_enabled=semantic_search_enabled,

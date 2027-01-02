@@ -4,13 +4,14 @@ import base64
 import datetime
 import json
 import logging
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
 from multiprocessing.synchronize import Event as MpEvent
 from typing import Any
 
-from peewee import DoesNotExist
+from peewee import DatabaseError, DoesNotExist
 
 from frigate.comms.config_updater import ConfigSubscriber
 from frigate.comms.detections_updater import (
@@ -89,10 +90,12 @@ from frigate.events.types import (
 )
 from frigate.genai import GenAIClientManager
 from frigate.models import Event, Recordings, ReviewSegment, Timeline, Trigger
+from frigate.notices import raise_notice, resolve_kind
 from frigate.types import TrackedObjectUpdateTypesEnum
 from frigate.util.builtin import serialize
 from frigate.util.file import get_event_thumbnail_bytes
 from frigate.util.image import SharedMemoryFrameManager
+from frigate.util.loops import LoopGuard
 
 from .embeddings import Embeddings
 
@@ -248,14 +251,42 @@ class EmbeddingMaintainer(threading.Thread):
 
         self._start_model_features(db)
 
+    def _open_embeddings(self, db: SqliteVecQueueDatabase) -> Embeddings | None:
+        """Open the tables of semantic search, or switch it off for this run.
+
+        Without the sqlite-vec extension an error here would end the process,
+        and the watchdog would start it again and again. Faces, license plates
+        and the rest do not need these tables.
+        """
+        if not self.config.semantic_search.enabled:
+            # an unavailable smart search that was switched off since the
+            # notice must not keep it for ever
+            resolve_kind("smart_search_unavailable")
+            return None
+
+        try:
+            db.check_vec_extension()
+            embeddings = Embeddings(self.config, db, self.metrics, self.genai_manager)
+        except (sqlite3.Error, DatabaseError):
+            logger.exception(
+                "Unable to open the tables of semantic search, it is switched off "
+                "until the next start"
+            )
+            self.config.semantic_search.enabled = False
+            raise_notice("smart_search_unavailable")
+            return None
+
+        resolve_kind("smart_search_unavailable")
+        return embeddings
+
     def _start_model_features(self, db: SqliteVecQueueDatabase) -> None:
         """Load the models of every enabled function in the background.
 
         Each function is on its own: without its model it stays off, and the
         others and the requests from the web page go on.
         """
-        if self.config.semantic_search.enabled:
-            embeddings = Embeddings(self.config, db, self.metrics, self.genai_manager)
+        embeddings = self._open_embeddings(db)
+        if embeddings is not None:
             self._add_model_feature(
                 SEMANTIC_SEARCH,
                 ["jinaai"],
@@ -419,20 +450,34 @@ class EmbeddingMaintainer(threading.Thread):
             self.genai_manager,
         )
 
-    def _run_cycle(self) -> None:
-        self._poll_model_features()
-        self._check_camera_config_updates()
-        self._check_enrichment_config_updates()
-        self._process_requests()
-        self._process_updates()
-        self._process_recordings_updates()
-        self._process_review_updates()
-        self._process_frame_updates()
-        self._process_deferred_results()
-        self._expire_dedicated_lpr()
-        self._process_finalized()
-        self._process_event_metadata()
-        self._publish_runtime_devices()
+    def _run_cycle(self, guard: LoopGuard) -> None:
+        # one bad update must not take the process and all other updates with it
+        with guard.step("poll model features"):
+            self._poll_model_features()
+        with guard.step("check camera config updates"):
+            self._check_camera_config_updates()
+        with guard.step("check enrichment config updates"):
+            self._check_enrichment_config_updates()
+        with guard.step("process requests"):
+            self._process_requests()
+        with guard.step("process updates"):
+            self._process_updates()
+        with guard.step("process recordings updates"):
+            self._process_recordings_updates()
+        with guard.step("process review updates"):
+            self._process_review_updates()
+        with guard.step("process frame updates"):
+            self._process_frame_updates()
+        with guard.step("process deferred results"):
+            self._process_deferred_results()
+        with guard.step("expire dedicated lpr"):
+            self._expire_dedicated_lpr()
+        with guard.step("process finalized"):
+            self._process_finalized()
+        with guard.step("process event metadata"):
+            self._process_event_metadata()
+        with guard.step("publish runtime devices"):
+            self._publish_runtime_devices()
 
     def _sync_genai_processors(self) -> None:
         """Create GenAI post processors for cameras that have GenAI enabled.
@@ -491,8 +536,9 @@ class EmbeddingMaintainer(threading.Thread):
 
     def run(self) -> None:
         """Maintain a SQLite-vec database for semantic search."""
+        guard = LoopGuard(logger, self.stop_event)
         while not self.stop_event.is_set():
-            self._run_cycle()
+            self._run_cycle(guard)
 
         # Shutdown deferred processors
         for processor in self.realtime_processors:

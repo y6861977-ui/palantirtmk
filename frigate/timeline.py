@@ -12,6 +12,7 @@ from frigate.db.held_writes import HeldWrites
 from frigate.events.types import EventStateEnum, EventTypeEnum
 from frigate.models import Timeline
 from frigate.util.builtin import to_relative_box
+from frigate.util.loops import LoopGuard
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,13 @@ class TimelineProcessor(threading.Thread):
         self.held_writes = HeldWrites("timeline entries")
 
     def run(self) -> None:
+        guard = LoopGuard(logger, self.stop_event)
+        while not self.stop_event.is_set():
+            with guard.step("timeline processing"):
+                self._process_updates()
+
+    def _process_updates(self) -> None:
+        """Handle entries until the stop, or until one of them fails."""
         while not self.stop_event.is_set():
             try:
                 (

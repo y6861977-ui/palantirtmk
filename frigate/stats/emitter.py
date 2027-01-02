@@ -16,6 +16,7 @@ from frigate.stats.hardware import HardwareStats
 from frigate.stats.prometheus import update_metrics
 from frigate.stats.util import get_latest_version, is_newer_version, stats_snapshot
 from frigate.types import StatsTrackingTypes
+from frigate.util.loops import LoopGuard
 from frigate.version import VERSION
 
 logger = logging.getLogger(__name__)
@@ -329,8 +330,10 @@ class StatsEmitter(threading.Thread):
         # add any additional notice types here
 
     def run(self) -> None:
+        guard = LoopGuard(logger, self.stop_event)
         time.sleep(10)
-        self._check_update_notice()
+        with guard.step("the update notice"):
+            self._check_update_notice()
         last_version_check = time.time()
         for counter in itertools.cycle(
             range(int(self.config.mqtt.stats_interval / FREQUENCY_STATS_POINTS))
@@ -338,23 +341,24 @@ class StatsEmitter(threading.Thread):
             if self.stop_event.wait(FREQUENCY_STATS_POINTS):
                 break
 
-            if time.time() - last_version_check >= VERSION_REFRESH_S:
-                self._refresh_latest_version()
-                last_version_check = time.time()
+            with guard.step("stats collection"):
+                if time.time() - last_version_check >= VERSION_REFRESH_S:
+                    last_version_check = time.time()
+                    self._refresh_latest_version()
 
-            logger.debug("Starting stats collection")
-            with self.snapshot_lock:
-                stats = stats_snapshot(
-                    self.config, self.stats_tracking, self.hardware_stats
-                )
-            self.stats_history.append(stats)
-            self.stats_history = self.stats_history[-MAX_STATS_POINTS:]
-            self._update_notices(stats, time.time())
+                logger.debug("Starting stats collection")
+                with self.snapshot_lock:
+                    stats = stats_snapshot(
+                        self.config, self.stats_tracking, self.hardware_stats
+                    )
+                self.stats_history.append(stats)
+                self.stats_history = self.stats_history[-MAX_STATS_POINTS:]
+                self._update_notices(stats, time.time())
 
-            if counter == 0:
-                self.requestor.send_data("stats", json.dumps(stats))
+                if counter == 0:
+                    self.requestor.send_data("stats", json.dumps(stats))
 
-            logger.debug("Finished stats collection")
+                logger.debug("Finished stats collection")
 
         # write the repeats held back since the last tick
         flush_notices()

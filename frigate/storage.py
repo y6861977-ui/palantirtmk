@@ -41,6 +41,7 @@ from frigate.record.retention_estimate import (
     estimate_stream_mb,
 )
 from frigate.util.builtin import clear_and_unlink
+from frigate.util.loops import LoopGuard
 
 logger = logging.getLogger(__name__)
 bandwidth_equation = Recordings.segment_size / (
@@ -611,7 +612,11 @@ class StorageMaintainer(threading.Thread):
             self.config_subscriber.stop()
             return
 
-        self.calculate_camera_bandwidth()
+        guard = LoopGuard(logger, self.stop_event)
+
+        with guard.step("measuring the bandwidth of the cameras"):
+            self.calculate_camera_bandwidth()
+
         next_run = time.monotonic() + MAINTENANCE_INTERVAL
         cleanup_fell_short = False
 
@@ -620,35 +625,44 @@ class StorageMaintainer(threading.Thread):
         notices.resolve_notice("storage_filled_by_others")
 
         while True:
-            self._check_settings_disk()
-            self._end_early_cleanup_pause()
-            nearly_full = self._is_nearly_full()
+            # a step of its own: an error here must not keep the archive from
+            # being cleaned up
+            with guard.step("check of the settings disk"):
+                self._check_settings_disk()
 
-            # a cleanup that did not help is not repeated early: the disk may
-            # hold nothing to delete, or may not free what is deleted (snapshots)
-            if not nearly_full:
-                cleanup_fell_short = False
+            with guard.step("storage maintenance"):
+                self._end_early_cleanup_pause()
+                nearly_full = self._is_nearly_full()
 
-            run_early = (
-                nearly_full and not cleanup_fell_short and self._early_cleanup_allowed()
-            )
+                # a cleanup that did not help is not repeated early: the disk may
+                # hold nothing to delete, or may not free what is deleted (snapshots)
+                if not nearly_full:
+                    cleanup_fell_short = False
 
-            if run_early or time.monotonic() >= next_run:
-                if run_early:
-                    logger.warning("Less than 5 minutes of recording space left")
-                    self.early_cleanups.append(time.monotonic())
+                run_early = (
+                    nearly_full
+                    and not cleanup_fell_short
+                    and self._early_cleanup_allowed()
+                )
 
-                self._maintain_once()
-                next_run = time.monotonic() + MAINTENANCE_INTERVAL
-                still_full = self._is_nearly_full()
+                if run_early or time.monotonic() >= next_run:
+                    if run_early:
+                        logger.warning("Less than 5 minutes of recording space left")
+                        self.early_cleanups.append(time.monotonic())
 
-                if still_full and not cleanup_fell_short:
-                    logger.error(
-                        "Recording disk is still nearly full after cleanup, "
-                        "trying again every 5 minutes"
-                    )
+                    # also when it fails, or it would start again every few seconds
+                    next_run = time.monotonic() + MAINTENANCE_INTERVAL
+                    self._maintain_once()
+                    next_run = time.monotonic() + MAINTENANCE_INTERVAL
+                    still_full = self._is_nearly_full()
 
-                cleanup_fell_short = still_full
+                    if still_full and not cleanup_fell_short:
+                        logger.error(
+                            "Recording disk is still nearly full after cleanup, "
+                            "trying again every 5 minutes"
+                        )
+
+                    cleanup_fell_short = still_full
 
             if self.stop_event.wait(SPACE_CHECK_INTERVAL):
                 break

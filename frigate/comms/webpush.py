@@ -30,6 +30,7 @@ from frigate.config.camera.updater import (
 )
 from frigate.const import BASE_DIR, CONFIG_DIR, PRODUCT_NAME
 from frigate.models import User
+from frigate.util.loops import LoopGuard
 
 logger = logging.getLogger(__name__)
 
@@ -319,8 +320,10 @@ class WebPushClient(Communicator):
         self.suspension_broadcaster = broadcaster
 
     def _process_suspensions(self) -> None:
+        guard = LoopGuard(logger, self.stop_event)
         while not self.stop_event.wait(1):
-            self._clear_expired_suspensions()
+            with guard.step("ending suspended notifications"):
+                self._clear_expired_suspensions()
 
     def _clear_expired_suspensions(self) -> None:
         """Reset and broadcast cameras whose suspension window has elapsed."""

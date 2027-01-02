@@ -82,7 +82,6 @@ class Embeddings:
         self.db = db
         self.metrics = metrics
         self.genai_manager = genai_manager
-        self.requestor = InterProcessRequestor()
 
         self.image_inference_speed = InferenceSpeed(self.metrics.image_embeddings_speed)
         self.image_eps = EventsPerSecond()
@@ -95,8 +94,10 @@ class Embeddings:
         self.reindex_thread = None
         self.reindex_running = False
 
-        # Create tables if they don't exist
+        # Create tables if they don't exist. This can fail, so it comes before
+        # the socket: a half built object would block when it is collected
         self.db.create_embeddings_tables()
+        self.requestor = InterProcessRequestor()
 
         models = self.get_model_definitions()
 

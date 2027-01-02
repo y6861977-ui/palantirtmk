@@ -42,6 +42,7 @@ from frigate.output.stream_relay import (
 from frigate.output.ws_auth import ws_has_camera_access
 from frigate.stream_control import CLOSE_STREAMS_TOPIC, StreamRegistry
 from frigate.util.image import SharedMemoryFrameManager, get_blank_yuv_frame
+from frigate.util.loops import LoopGuard
 from frigate.util.process import FrigateProcess
 
 logger = logging.getLogger(__name__)
@@ -205,6 +206,7 @@ class OutputProcess(FrigateProcess):
             birdseye = Birdseye(self.config, self.stop_event, websocket_server)
 
         websocket_thread.start()
+        guard = LoopGuard(logger, self.stop_event)
 
         while not self.stop_event.is_set():
             while True:
@@ -237,123 +239,126 @@ class OutputProcess(FrigateProcess):
                     self.config.auth = auth_config
                     logger.debug("Applied dynamic auth config update")
 
-            # drain review updates every iteration, not just when birdseye is
-            # being consumed, so a dropped end never strands a camera
-            if birdseye is not None:
-                birdseye.check_review_updates()
+            with guard.step("camera output"):
+                # drain review updates every iteration, not just when birdseye is
+                # being consumed, so a dropped end never strands a camera
+                if birdseye is not None:
+                    birdseye.check_review_updates()
 
-            # check if there is an updated config
-            updates = config_subscriber.check_for_updates()
+                # check if there is an updated config
+                updates = config_subscriber.check_for_updates()
 
-            if CameraConfigUpdateEnum.add in updates:
-                for camera in updates["add"]:
-                    if not self.is_debug_replay_camera(camera):
-                        self.add_camera(
-                            camera,
-                            websocket_server,
-                            jsmpeg_cameras,
-                            preview_recorders,
-                            preview_write_times,
-                            birdseye,
-                        )
+                if CameraConfigUpdateEnum.add in updates:
+                    for camera in updates["add"]:
+                        if not self.is_debug_replay_camera(camera):
+                            self.add_camera(
+                                camera,
+                                websocket_server,
+                                jsmpeg_cameras,
+                                preview_recorders,
+                                preview_write_times,
+                                birdseye,
+                            )
 
-            if CameraConfigUpdateEnum.remove in updates:
-                for camera in updates["remove"]:
-                    frame_manager.close_camera(camera)
+                if CameraConfigUpdateEnum.remove in updates:
+                    for camera in updates["remove"]:
+                        frame_manager.close_camera(camera)
 
-            _result = detection_subscriber.check_for_update(timeout=1)
-            if _result is None:
-                continue
-            (topic, data) = _result
-            now = datetime.datetime.now().timestamp()
+                _result = detection_subscriber.check_for_update(timeout=1)
+                if _result is None:
+                    continue
+                (topic, data) = _result
+                now = datetime.datetime.now().timestamp()
 
-            if now - last_disabled_cam_check > 5:
-                # check disabled cameras every 5 seconds
-                last_disabled_cam_check = now
-                check_disabled_camera_update(
-                    self.config, birdseye, preview_recorders, preview_write_times
-                )
-
-            if not topic or data is None:
-                continue
-
-            (
-                camera,
-                frame_name,
-                frame_time,
-                current_tracked_objects,
-                motion_boxes,
-                _,
-            ) = data
-
-            if (
-                camera not in self.config.cameras
-                or not self.config.cameras[camera].enabled
-                or self.is_debug_replay_camera(camera)
-            ):
-                continue
-
-            frame = frame_manager.get(
-                frame_name, self.config.cameras[camera].frame_shape_yuv, frame_time
-            )
-
-            if frame is None:
-                logger.debug(f"Failed to get frame {frame_name} from SHM")
-                failed_frame_requests[camera] = failed_frame_requests.get(camera, 0) + 1
-
-                if (
-                    failed_frame_requests[camera]
-                    > self.config.cameras[camera].detect.fps
-                ):
-                    logger.warning(
-                        f"Failed to retrieve many frames for {camera} from SHM, consider increasing SHM size if this continues."
+                if now - last_disabled_cam_check > 5:
+                    # check disabled cameras every 5 seconds
+                    last_disabled_cam_check = now
+                    check_disabled_camera_update(
+                        self.config, birdseye, preview_recorders, preview_write_times
                     )
 
-                continue
-            else:
-                failed_frame_requests[camera] = 0
+                if not topic or data is None:
+                    continue
 
-            # send frames for low fps recording
-            preview_recorders[camera].write_data(
-                current_tracked_objects, motion_boxes, frame_time, frame
-            )
-            preview_write_times[camera] = frame_time
-
-            manager = websocket_server.manager
-            with manager.lock:
-                websockets = list(manager.websockets.values())
-
-            # send camera frame to ffmpeg process if websockets are connected
-            if any(
-                not ws.terminated
-                and ws.environ["PATH_INFO"].endswith(camera)
-                and ws_has_camera_access(ws, camera, self.config)
-                for ws in websockets
-            ):
-                # write to the converter for the camera if clients are listening to the specific camera
-                jsmpeg_cameras[camera].write_frame(frame.tobytes())
-
-            # send output data to birdseye if websocket is connected or restreaming
-            if (
-                self.config.birdseye.enabled
-                and birdseye is not None
-                and (
-                    self.config.birdseye.restream
-                    or any(
-                        not ws.terminated
-                        and ws.environ["PATH_INFO"].endswith("birdseye")
-                        and ws_has_camera_access(ws, "birdseye", self.config)
-                        for ws in websockets
-                    )
-                )
-            ):
-                birdseye.write_data(
+                (
                     camera,
+                    frame_name,
+                    frame_time,
                     current_tracked_objects,
                     motion_boxes,
-                    frame_time,
-                    frame,
+                    _,
+                ) = data
+
+                if (
+                    camera not in self.config.cameras
+                    or not self.config.cameras[camera].enabled
+                    or self.is_debug_replay_camera(camera)
+                ):
+                    continue
+
+                frame = frame_manager.get(
+                    frame_name, self.config.cameras[camera].frame_shape_yuv, frame_time
                 )
+
+                if frame is None:
+                    logger.debug(f"Failed to get frame {frame_name} from SHM")
+                    failed_frame_requests[camera] = (
+                        failed_frame_requests.get(camera, 0) + 1
+                    )
+
+                    if (
+                        failed_frame_requests[camera]
+                        > self.config.cameras[camera].detect.fps
+                    ):
+                        logger.warning(
+                            f"Failed to retrieve many frames for {camera} from SHM, consider increasing SHM size if this continues."
+                        )
+
+                    continue
+                else:
+                    failed_frame_requests[camera] = 0
+
+                # send frames for low fps recording
+                preview_recorders[camera].write_data(
+                    current_tracked_objects, motion_boxes, frame_time, frame
+                )
+                preview_write_times[camera] = frame_time
+
+                manager = websocket_server.manager
+                with manager.lock:
+                    websockets = list(manager.websockets.values())
+
+                # send camera frame to ffmpeg process if websockets are connected
+                if any(
+                    not ws.terminated
+                    and ws.environ["PATH_INFO"].endswith(camera)
+                    and ws_has_camera_access(ws, camera, self.config)
+                    for ws in websockets
+                ):
+                    # write to the converter for the camera if clients are listening to the specific camera
+                    jsmpeg_cameras[camera].write_frame(frame.tobytes())
+
+                # send output data to birdseye if websocket is connected or restreaming
+                if (
+                    self.config.birdseye.enabled
+                    and birdseye is not None
+                    and (
+                        self.config.birdseye.restream
+                        or any(
+                            not ws.terminated
+                            and ws.environ["PATH_INFO"].endswith("birdseye")
+                            and ws_has_camera_access(ws, "birdseye", self.config)
+                            for ws in websockets
+                        )
+                    )
+                ):
+                    birdseye.write_data(
+                        camera,
+                        current_tracked_objects,
+                        motion_boxes,
+                        frame_time,
+                        frame,
+                    )
 
         move_preview_frames("clips")
 

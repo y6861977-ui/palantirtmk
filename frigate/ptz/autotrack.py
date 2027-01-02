@@ -39,6 +39,7 @@ from frigate.track.tracked_object import TrackedObject
 from frigate.util.builtin import update_yaml_file_bulk
 from frigate.util.config import find_config_file, save_last_good_if_valid
 from frigate.util.image import SharedMemoryFrameManager, intersection_over_union
+from frigate.util.loops import LoopGuard
 
 logger = logging.getLogger(__name__)
 
@@ -240,24 +241,27 @@ class PtzAutoTracker(threading.Thread):
                 future.result()
 
     def run(self) -> None:
+        guard = LoopGuard(logger, self.stop_event)
         while not self.stop_event.wait(1):
-            self.config_subscriber.check_for_updates()
+            with guard.step("autotracking config updates"):
+                self.config_subscriber.check_for_updates()
 
             for camera, camera_config in list(self.config.cameras.items()):
                 if not camera_config.enabled:
                     continue
 
-                if camera_config.onvif.autotracking.enabled:
-                    future = asyncio.run_coroutine_threadsafe(
-                        self.camera_maintenance(camera), self.onvif.loop
-                    )
-                    # Wait for the coroutine to complete
-                    future.result()
-                else:
-                    # disabled dynamically by mqtt
-                    if self.tracked_object.get(camera):
-                        self.tracked_object[camera] = None
-                        self.tracked_object_history[camera].clear()
+                with guard.step(f"autotracking of {camera}"):
+                    if camera_config.onvif.autotracking.enabled:
+                        future = asyncio.run_coroutine_threadsafe(
+                            self.camera_maintenance(camera), self.onvif.loop
+                        )
+                        # Wait for the coroutine to complete
+                        future.result()
+                    else:
+                        # disabled dynamically by mqtt
+                        if self.tracked_object.get(camera):
+                            self.tracked_object[camera] = None
+                            self.tracked_object_history[camera].clear()
 
         self.config_subscriber.stop()
         logger.info("Exiting autotracker...")
@@ -711,100 +715,103 @@ class PtzAutoTracker(threading.Thread):
 
     async def _process_move_queue(self, camera):
         move_queue = self.move_queues[camera]
+        # a pause would hold up all cameras of the shared event loop. None is
+        # needed: whatever can fail comes after the wait for the next move
+        guard = LoopGuard(logger, self.stop_event, pause=0)
 
         while not self.stop_event.is_set():
-            try:
-                # Asynchronously wait for move data with a timeout
-                move_data = await asyncio.wait_for(move_queue.get(), timeout=0.1)
-            except TimeoutError:
-                continue
-
-            # both are popped when the camera is deleted, so resolve them once
-            # here and use the locals for the rest of the move; a move already
-            # in flight then finishes against valid objects
-            metrics = self.ptz_metrics.get(camera)
-            camera_config = self.config.cameras.get(camera)
-
-            if metrics is None or camera_config is None:
-                logger.debug("%s: Dropping queued move, camera was removed", camera)
-                continue
-
-            async with self.move_queue_locks[camera]:
-                frame_time, pan, tilt, zoom = move_data
-
-                # if we're receiving move requests during a PTZ move, ignore them
-                if ptz_moving_at_frame_time(
-                    frame_time,
-                    metrics.start_time.value,
-                    metrics.stop_time.value,
-                ):
-                    logger.debug(
-                        f"{camera}: Move queue: PTZ moving, dequeueing move request - frame time: {frame_time}, final pan: {pan}, final tilt: {tilt}, final zoom: {zoom}"
-                    )
-                    continue
-
-                else:
-                    pan_tilt_times = None
-
-                    if (
-                        camera_config.onvif.autotracking.zooming
-                        == ZoomingModeEnum.relative
-                    ):
-                        await self.onvif._move_relative(camera, pan, tilt, zoom, 1)
-                    else:
-                        if pan != 0 or tilt != 0:
-                            await self.onvif._move_relative(camera, pan, tilt, 0, 1)
-
-                            await self._wait_until_stopped(camera, metrics)
-
-                            # _zoom_absolute resets the metrics timestamps
-                            pan_tilt_times = (
-                                metrics.start_time.value,
-                                metrics.stop_time.value,
-                            )
-
-                        if zoom > 0 and metrics.zoom_level.value != zoom:
-                            await self.onvif._zoom_absolute(camera, zoom, 1)
-
-                    await self._wait_until_stopped(camera, metrics)
-
-                    start_time, stop_time = pan_tilt_times or (
-                        metrics.start_time.value,
-                        metrics.stop_time.value,
-                    )
-
-                    if camera_config.onvif.autotracking.movement_weights:
-                        logger.debug(
-                            f"{camera}: Predicted movement time: {self._predict_movement_time(camera, pan, tilt)}"
-                        )
-                        logger.debug(
-                            f"{camera}: Actual movement time: {stop_time - start_time}"
-                        )
-
-                    # save metrics for better estimate calculations
-                    if (
-                        self.intercept[camera] is not None
-                        and len(self.move_metrics[camera])
-                        < AUTOTRACKING_MAX_MOVE_METRICS
-                        and (pan != 0 or tilt != 0)
-                        and camera_config.onvif.autotracking.calibrate_on_startup
-                    ):
-                        logger.debug(f"{camera}: Adding new values to move metrics")
-                        self.move_metrics[camera].append(
-                            {
-                                "pan": pan,
-                                "tilt": tilt,
-                                "start_timestamp": start_time,
-                                "end_timestamp": stop_time,
-                            }
-                        )
-
-                    # calculate new coefficients if we have enough data
-                    self._calculate_move_coefficients(camera)
+            with guard.step(f"moving camera {camera}"):
+                await self._process_next_move(camera, move_queue)
 
         # Clean up the queue on exit
         while not move_queue.empty():
             await move_queue.get()
+
+    async def _process_next_move(self, camera, move_queue):
+        try:
+            # Asynchronously wait for move data with a timeout
+            move_data = await asyncio.wait_for(move_queue.get(), timeout=0.1)
+        except TimeoutError:
+            return
+
+        # both are popped when the camera is deleted, so resolve them once
+        # here and use the locals for the rest of the move; a move already
+        # in flight then finishes against valid objects
+        metrics = self.ptz_metrics.get(camera)
+        camera_config = self.config.cameras.get(camera)
+
+        if metrics is None or camera_config is None:
+            logger.debug("%s: Dropping queued move, camera was removed", camera)
+            return
+
+        async with self.move_queue_locks[camera]:
+            frame_time, pan, tilt, zoom = move_data
+
+            # if we're receiving move requests during a PTZ move, ignore them
+            if ptz_moving_at_frame_time(
+                frame_time,
+                metrics.start_time.value,
+                metrics.stop_time.value,
+            ):
+                logger.debug(
+                    f"{camera}: Move queue: PTZ moving, dequeueing move request - frame time: {frame_time}, final pan: {pan}, final tilt: {tilt}, final zoom: {zoom}"
+                )
+                return
+
+            else:
+                pan_tilt_times = None
+
+                if camera_config.onvif.autotracking.zooming == ZoomingModeEnum.relative:
+                    await self.onvif._move_relative(camera, pan, tilt, zoom, 1)
+                else:
+                    if pan != 0 or tilt != 0:
+                        await self.onvif._move_relative(camera, pan, tilt, 0, 1)
+
+                        await self._wait_until_stopped(camera, metrics)
+
+                        # _zoom_absolute resets the metrics timestamps
+                        pan_tilt_times = (
+                            metrics.start_time.value,
+                            metrics.stop_time.value,
+                        )
+
+                    if zoom > 0 and metrics.zoom_level.value != zoom:
+                        await self.onvif._zoom_absolute(camera, zoom, 1)
+
+                await self._wait_until_stopped(camera, metrics)
+
+                start_time, stop_time = pan_tilt_times or (
+                    metrics.start_time.value,
+                    metrics.stop_time.value,
+                )
+
+                if camera_config.onvif.autotracking.movement_weights:
+                    logger.debug(
+                        f"{camera}: Predicted movement time: {self._predict_movement_time(camera, pan, tilt)}"
+                    )
+                    logger.debug(
+                        f"{camera}: Actual movement time: {stop_time - start_time}"
+                    )
+
+                # save metrics for better estimate calculations
+                if (
+                    self.intercept[camera] is not None
+                    and len(self.move_metrics[camera]) < AUTOTRACKING_MAX_MOVE_METRICS
+                    and (pan != 0 or tilt != 0)
+                    and camera_config.onvif.autotracking.calibrate_on_startup
+                ):
+                    logger.debug(f"{camera}: Adding new values to move metrics")
+                    self.move_metrics[camera].append(
+                        {
+                            "pan": pan,
+                            "tilt": tilt,
+                            "start_timestamp": start_time,
+                            "end_timestamp": stop_time,
+                        }
+                    )
+
+                # calculate new coefficients if we have enough data
+                self._calculate_move_coefficients(camera)
 
     def _enqueue_move(self, camera, frame_time, pan, tilt, zoom):
         pan, tilt, zoom = (np.clip(value, -1, 1) for value in (pan, tilt, zoom))

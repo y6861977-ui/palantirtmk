@@ -33,7 +33,7 @@ from frigate.config import FrigateConfig
 from frigate.config.camera import DetectConfig
 from frigate.config.classification import ObjectClassificationType
 from frigate.const import CLIPS_DIR, FACE_DIR, MODEL_CACHE_DIR, PRODUCT_NAME
-from frigate.embeddings import EmbeddingsContext
+from frigate.embeddings import EmbeddingsContext, semantic_search_problem
 from frigate.models import Event
 from frigate.util.classification import (
     collect_object_classification_examples,
@@ -564,10 +564,9 @@ def reprocess_license_plate(request: Request, event_id: str):
     Requires semantic search to be enabled in the configuration. Returns a success message or an error if semantic search is not enabled.""",
 )
 def reindex_embeddings(request: Request):
-    if not request.app.frigate_config.semantic_search.enabled:
-        message = (
-            "Cannot reindex tracked object embeddings, Semantic Search is not enabled."
-        )
+    problem = semantic_search_problem(request.app)
+    if problem is not None:
+        message = f"Cannot reindex tracked object embeddings: {problem}"
         logger.error(message)
         return JSONResponse(
             content=(

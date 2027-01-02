@@ -47,6 +47,7 @@ from frigate.ffmpeg_presets import parse_preset_input
 from frigate.log import LogPipe, suppress_stderr_during
 from frigate.util.builtin import get_ffmpeg_arg_list, load_labels
 from frigate.util.ffmpeg import start_or_restart_ffmpeg, stop_ffmpeg
+from frigate.util.loops import LoopGuard
 from frigate.util.process import FrigateProcess
 
 try:
@@ -202,27 +203,33 @@ class AudioProcessor(FrigateProcess):
             ],
         )
 
+        guard = LoopGuard(self.logger, self.stop_event)
+
         for camera in self.config.cameras.values():
-            self.spawn_if_needed(camera)
+            with guard.step(f"starting the audio of {camera.name}"):
+                self.spawn_if_needed(camera)
 
         self.logger.info(f"Audio processor started (pid: {self.pid})")
 
         # poll for newly added/removed cameras or cameras flipped to
         # audio.enabled at runtime
         while not self.stop_event.wait(timeout=1.0):
-            updated_topics = config_subscriber.check_for_updates()
+            with guard.step("audio config updates"):
+                updated_topics = config_subscriber.check_for_updates()
 
-            # stop maintainers for removed cameras so their ffmpeg process is
-            # torn down
-            for removed_camera in updated_topics.get(
-                CameraConfigUpdateEnum.remove.name, []
-            ):
-                self.__stop_audio_thread(removed_camera)
+                # stop maintainers for removed cameras so their ffmpeg process is
+                # torn down
+                for removed_camera in updated_topics.get(
+                    CameraConfigUpdateEnum.remove.name, []
+                ):
+                    self.__stop_audio_thread(removed_camera)
 
-            self.__start_transcription_when_ready()
+            with guard.step("starting the live transcription"):
+                self.__start_transcription_when_ready()
 
             for camera in self.config.cameras.values():
-                self.spawn_if_needed(camera)
+                with guard.step(f"starting the audio of {camera.name}"):
+                    self.spawn_if_needed(camera)
 
         config_subscriber.stop()
 
@@ -474,57 +481,62 @@ class AudioEventMaintainer(threading.Thread):
         self.camera_stop_event.set()
 
     def run(self) -> None:
+        guard = LoopGuard(self.logger, self.stop_event)
+
+        # after a failed start the loop below tries again
         if self.camera_config.enabled:
-            self.start_or_restart_ffmpeg()
+            with guard.step(f"starting the audio of {self.camera_config.name}"):
+                self.start_or_restart_ffmpeg()
 
         while not self.stop_event.is_set() and not self.camera_stop_event.is_set():
-            # check if there is an updated config
-            updated_topics = self.config_subscriber.check_for_updates()
+            with guard.step(f"audio detection of {self.camera_config.name}"):
+                # check if there is an updated config
+                updated_topics = self.config_subscriber.check_for_updates()
 
-            if CameraConfigUpdateEnum.audio.name in updated_topics:
-                self.detector.update_labelmap(self.camera_config.audio.labelmap)
+                if CameraConfigUpdateEnum.audio.name in updated_topics:
+                    self.detector.update_labelmap(self.camera_config.audio.labelmap)
 
-            enabled = self.camera_config.enabled
-            if enabled != self.was_enabled:
-                if enabled:
-                    self.logger.debug(
-                        f"Enabling audio detections for {self.camera_config.name}"
-                    )
-                    self.start_or_restart_ffmpeg()
-                else:
-                    self.requestor.send_data(
-                        f"{self.camera_config.name}/status/audio", "disabled"
-                    )
-                    self.logger.debug(
-                        f"Disabling audio detections for {self.camera_config.name}, ending events"
-                    )
-                    self.requestor.send_data(
-                        EXPIRE_AUDIO_ACTIVITY, self.camera_config.name
-                    )
+                enabled = self.camera_config.enabled
+                if enabled != self.was_enabled:
+                    self.was_enabled = enabled
+                    if enabled:
+                        self.logger.debug(
+                            f"Enabling audio detections for {self.camera_config.name}"
+                        )
+                        self.start_or_restart_ffmpeg()
+                    else:
+                        self.requestor.send_data(
+                            f"{self.camera_config.name}/status/audio", "disabled"
+                        )
+                        self.logger.debug(
+                            f"Disabling audio detections for {self.camera_config.name}, ending events"
+                        )
+                        self.requestor.send_data(
+                            EXPIRE_AUDIO_ACTIVITY, self.camera_config.name
+                        )
 
-                    if self.audio_listener:
-                        stop_ffmpeg(self.audio_listener, self.logger)
+                        if self.audio_listener:
+                            stop_ffmpeg(self.audio_listener, self.logger)
 
-                    self.audio_listener = None
-                self.was_enabled = enabled
-                continue
+                        self.audio_listener = None
+                    continue
 
-            if not enabled:
-                time.sleep(0.1)
-                continue
+                if not enabled:
+                    time.sleep(0.1)
+                    continue
 
-            audio_enabled = self.camera_config.audio.enabled
-            if audio_enabled != self.was_audio_enabled:
-                if not audio_enabled:
-                    self.logger.debug(
-                        f"Disabling audio detections for {self.camera_config.name}, ending events"
-                    )
-                    self.requestor.send_data(
-                        EXPIRE_AUDIO_ACTIVITY, self.camera_config.name
-                    )
-                self.was_audio_enabled = audio_enabled
+                audio_enabled = self.camera_config.audio.enabled
+                if audio_enabled != self.was_audio_enabled:
+                    if not audio_enabled:
+                        self.logger.debug(
+                            f"Disabling audio detections for {self.camera_config.name}, ending events"
+                        )
+                        self.requestor.send_data(
+                            EXPIRE_AUDIO_ACTIVITY, self.camera_config.name
+                        )
+                    self.was_audio_enabled = audio_enabled
 
-            self.read_audio()
+                self.read_audio()
 
         if self.audio_listener:
             stop_ffmpeg(self.audio_listener, self.logger)

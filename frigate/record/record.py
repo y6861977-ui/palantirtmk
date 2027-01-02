@@ -53,4 +53,4 @@ class RecordProcess(FrigateProcess):
             self.stop_event,
             self.camera_metrics,
         )
-        maintainer.start()
+        self.run_until_stopped(maintainer)
