@@ -260,7 +260,9 @@ python3 -c "
 import sqlite3, time
 db = sqlite3.connect('$R/config/frigate.db', isolation_level=None); db.execute('create table if not exists busy (n)')
 for n in range(100000): db.execute('insert into busy values (?)', (n,)); time.sleep(0.0005)" & writer=$!
-/usr/bin/sleep 0.5; ptmk "" backup; check "copy while the program writes" test $? -eq 0; kill $writer; wait 2>/dev/null
+# a busy computer may need more than a moment for the first rows
+for _ in {1..300}; do [ "$(sql $R/config/frigate.db 'select count(*) from busy' 2>/dev/null || echo 0)" -le 10 ] || break; /usr/bin/sleep 0.1; done
+ptmk "" backup; check "copy while the program writes" test $? -eq 0; kill $writer; wait 2>/dev/null
 last=$SETTINGS/$(names nightly | tail -n 1)
 check "owner and rights" test "$(find $last -type f -printf '%u %m\n' | sort -u)" = "root 600"
 check "folders are closed" test "$(find $SETTINGS -type d -printf '%m\n' | sort -u)" = 700
@@ -323,6 +325,142 @@ kept=$(names kept | tail -n 1); rm -rf /tmp/x; mkdir /tmp/x; tar -xzf "$SETTINGS
 fresh; run "yes\n1\nERASE\n4\n"; ptmk "" backup; act newer; cp -a $R/config/action_log /tmp/newer-log
 new_system_disk; mkdir -p $R/config; cp -a /tmp/newer-log $R/config/action_log; run "yes\n1\nyes\nyes\n4\n"
 check "a newer log is not overwritten by the copy" test "$(actions)" = "start.1 newer start.1"
+
+echo "--- notice: there has never been a copy on the archive disk"
+told() { sed -n 's/^{"archive": \([0-9]*\),.*/\1/p' $R/config/.settings-copies.json; }
+days() { echo $(( ($(date +%s) - $(told)) / 86400 )); }
+fresh; run "yes\n1\nERASE\n4\n"; rm -rf ${SETTINGS:?}/* $R/config/.settings-copies.json; sed -i '/^ARCHIVE_LAST=/d' $R/state.env
+sed -i "s/^INSTALLED_AT=.*/INSTALLED_AT=$(TZ=UTC date -d '10 days ago' +%Y-%m-%dT%H:%M:%SZ)/" $R/state.env
+echo 1500 > /fake/free; ptmk "" backup; check "the copy fails" grep -q "мало места" /tmp/log
+check "the program counts from the installation, not from now" test "$(days)" = 10
+# an older settings folder comes back (rollback), the time must not begin again
+rm $R/config/.settings-copies.json; sed -i "s/^INSTALLED_AT=.*/INSTALLED_AT=$(TZ=UTC date +%Y-%m-%dT%H:%M:%SZ)/" $R/state.env
+ptmk "" backup; check "and does not forget it" test "$(days)" = 10
+rm /fake/free; ptmk "" backup; check "a good copy ends it" test "$(days)" = 0
+
+echo "--- second copy"
+# a stick sdd1 and the folder that it gets; the fake mount keeps its files in /fake/content
+S=/fake/content/sdd1
+stick() { disk sdd dos 32000000000 0 1 usb; child sdd1 sdd part "${1:-exfat}"; mkdir -p /fake/uuid $S; echo "${2:-1A2B-3C4D}" > /fake/uuid/sdd1; }
+pull() { sed -i '/^sdd/d' /fake/disks; }
+second() { find $S/ptmk-copy-*/ -mindepth 1 -maxdepth 1 -name "*-${1:-nightly}*" -printf '%p\n' | sort; }
+newest() { second | tail -n 1; }
+older() { sed -i "s/^CREATED=.*/CREATED=$(( $(date +%s) - $1 * 3600 ))/" "${@:2}"; }
+code() { local d="$1" want="$2" rc=0; shift 2; "$@" || rc=$?; if [ $rc -eq "$want" ]; then ok "$d"; else bad "$d: $rc"; fi; }
+PHRASE=correct-horse-battery-7
+
+fresh; run "yes\n1\nERASE\n4\n"; says "without a stick: a word at the end" "второй копии настроек нет"
+ptmk "" status; check "and the status stays good" test $? -eq 0; says "but names the command" "вторая копия:  не настроена"
+code "ptmk copies, one place" 0 ptmk "" copies
+ptmk "" second-copy; says "nothing to choose from" "Подходящего места сейчас нет"
+
+fresh; stick; run "yes\n1\nERASE\n4\n1\nno\n"; check "installation with a second place" test $? -eq 0
+says "what a finder can read is said" "Кто найдёт накопитель, прочтёт их"
+check "first copy on the stick" test "$(second | wc -l)" = 1
+check "it is whole" bash -c "cd $(newest) && sha256sum -c config.sha256"
+check "the stick is not left mounted" bash -c '! grep -q sdd1 /fake/mounts'
+check "nothing was erased on it" bash -c '! grep -q sdd /fake/writes'
+code "ptmk copies: both places" 0 ptmk "" copies; says "says that it was read" "прочитана и цела"; says "and that it is open" "НЕ закрыта фразой"
+ptmk "" status; says "status shows both" "вторая копия:  меньше часа назад"
+check "state for the program" grep -qE '^\{"archive": [0-9]+, "second": [0-9]+\}$' $R/config/.settings-copies.json
+night; says "nothing to do in the same night" "уже есть"
+
+echo "--- second copy: the stick is away, strange or full"
+pull; older 30 $SETTINGS/*/info.env $R/second-last
+n=$(names nightly | wc -l); code "no stick: the night fails" 1 night; says "and says why" "накопитель не вставлен"
+check "the archive has its copy all the same" test "$(names nightly | wc -l)" = $((n + 1))
+check "nothing in the empty mount folder" test -z "$(ls -A /run/ptmk-second)"
+code "the next try makes no second archive copy" 1 night; check "only one" test "$(names nightly | wc -l)" = $((n + 1))
+ptmk "" status; says "status names the failed try" "последняя попытка не удалась: накопитель не вставлен"
+code "a stick in a safe with a fresh copy is fine" 0 ptmk "" copies; says "but it was not read" "по памяти этого компьютера"
+older 80 $R/second-last; code "an old one is not" 2 ptmk "" copies; ptmk "" status; check "status is not good" test $? -ne 0; says "and says it" "вторая копия:  СТАРАЯ, 3 дн. назад"
+disk sde dos 32000000000 0 1 usb; child sde1 sde part exfat; echo 9999-9999 > /fake/uuid/sde1
+code "another stick is not taken" 1 night; check "and not touched" test ! -e /fake/content/sde1
+sed -i '/^sde/d' /fake/disks; stick exfat; mv $S /tmp/stick; mkdir $S
+code "same number, but empty (formatted)" 1 night; says "and says so" "на накопителе нет папки"; check "nothing is written there" test -z "$(ls -A $S)"
+rm -rf $S; mv /tmp/stick $S; code "the right stick is back" 0 night; check "copy on it" test "$(second | wc -l)" = 2
+ptmk "" status; silent "the error is gone" "последняя попытка"
+
+mkdir "$(dirname "$(newest)")/20990101-000000-nightly.part"
+for _ in 1 2 3 4 5 6 7 8 9; do ptmk "" backup; done; check "seven copies stay" test "$(second | wc -l)" = 7
+check "no half ones" test -z "$(find $S -name '*.part')"
+check "text files of the owner stay" bash -c "echo mine > $S/mine.txt; bash /usr/local/bin/ptmk backup; grep -q mine $S/mine.txt"
+echo x >> "$(newest)/config.tgz"; good=$(second | tail -n 2 | head -n 1)
+code "a damaged newest copy is found" 0 ptmk "" copies; says "and named" "более новая копия повреждена"
+# 3 MB a copy; the stick has room for one more only if old ones go
+head -c 3000000 /dev/urandom > $R/config/big.bin; echo 30 > /fake/free-second
+ptmk "" backup; check "a small stick: old copies make room" test $? -eq 0
+big=$(newest); echo 20 > /fake/free-second; n=$(second | wc -l); m=$(names nightly | tail -n 1)
+code "a full stick: the command fails" 1 ptmk "" backup; says "and says what is needed" "мало места"
+check "the good copies on it stay" test "$(second | wc -l)" = "$n"; check "the newest too" test -s "$big/config.tgz"
+check "the archive has a new copy" test "$(names nightly | tail -n 1)" != "$m"; check "the system runs on" test "$(cat /fake/docker/state)" = running
+rm /fake/free-second $R/config/big.bin
+
+# by number, but the last good one stays even behind damaged ones
+( . $R/scripts/install.sh; d=$(dirname "$(newest)"); first=$(second | head -n 1)
+  for c in $(second | tail -n +2); do echo x >> "$c/config.tgz"; done; drop_nightly "$d" 1; echo "kept $(ls -d "$first")"; second ) > /tmp/log 2>&1
+says "the last good copy is never dropped" "kept $S"; check "and only it and the newest stay" test "$(second | wc -l)" = 2
+
+echo "--- second copy: the stick does not answer"
+fresh; stick; run "yes\n1\nERASE\n4\n1\nno\n"; n=$(names nightly | wc -l); s=$(second | wc -l); touch /fake/hang; began=$SECONDS
+code "a hanging stick is given up" 1 env PTMK_SECOND_LIMIT=3 bash $R/scripts/install.sh backup; check "soon" test $((SECONDS - began)) -lt 40
+check "the reason is kept" grep -q "не отвечает" $R/second-error; check "the archive has its copy" test "$(names nightly | wc -l)" = $((n + 1))
+rm /fake/hang; code "the next copy works" 0 ptmk "" backup; check "and there is no half one" test "$(second | wc -l),$(find $S -name '*.part' | wc -l)" = $((s + 1)),0
+
+echo "--- second copy: the archive disk is gone"
+fresh; stick; run "yes\n1\nERASE\n4\n1\nno\n"; umount $A; act later
+code "backup without the archive disk fails" 1 ptmk "" backup; says "for the first place" "диск записей не подключён"
+check "but the stick gets its copy from the computer" test "$(second | wc -l)" = 2
+rm -rf /tmp/x; mkdir /tmp/x; tar -xzf "$(newest)/config.tgz" -C /tmp/x; check "with the newest entries" grep -q later <<<"$(actions /tmp/x/config)"
+check "no work files left" test ! -e $R/backups/second.part
+code "ptmk copies: one of two" 2 ptmk "" copies; pull; older 80 $R/second-last; code "ptmk copies: nowhere" 3 ptmk "" copies
+
+echo "--- second copy: passphrase"
+fresh; stick; run "yes\n1\nERASE\n4\n1\nyes\nshort\nкириллица-не-годится\n$PHRASE\nwrong\n$PHRASE\n"; check "installation with a passphrase" test $? -eq 0
+says "the warning at the installation" "БЕЗ ФРАЗЫ ВТОРУЮ КОПИЮ НЕ ОТКРОЕТ НИКТО"; says "a typing error is found" "Не совпадает"; says "short ones are refused" "Не подходит"
+check "closed copy on the stick" test -s "$(newest)/config.tgz.enc"; refuse "no open one" test -e "$(newest)/config.tgz"
+refuse "nothing to read in it" grep -rqaE 'SQLite|rtsp|cameras:' $S
+refuse "the passphrase is not on the computer" grep -rqF "$PHRASE" $R /var/tmp
+check "no leftovers in memory" test -z "$(ls -d /run/ptmk.* 2>/dev/null)"
+ptmk "" copies; says "it says closed" "закрыта фразой"
+mv $R/second-copy.key /tmp/key; n=$(second | wc -l); code "key is lost: refused" 1 ptmk "" backup; says "never without encryption" "без шифрования не пишу"; check "nothing was written" test "$(second | wc -l)" = "$n"; mv /tmp/key $R/second-copy.key
+
+echo "--- second copy: both disks are lost"
+echo "# customer change" >> $R/config/config.yml; act one; ptmk "" backup; m=$(mark); act lost
+new_computer() { rm -rf /tmp/keep; mkdir /tmp/keep; cp -a $S /tmp/keep/; fresh; stick; rm -rf $S; cp -a /tmp/keep/sdd1 $S; }
+new_computer; run "yes\n1\nERASE\nyes\nwrong phrase here\n4\n0\n$PHRASE\n"; check "new computer, empty archive disk" test $? -eq 0
+says "the copy is found" "На втором месте (компьютер"; says "a wrong passphrase is asked again" "Фраза не подошла"; says "no videos: it is said" "Записей видео в копии нет"
+check "settings are back" grep -q "customer change" $R/config/config.yml; check "users are back" test "$(users)" = 1; no_password "the old password stays"
+check "log is back" test "$(actions)" = "start.1 one start.1"; check "chain is intact" intact; check "nothing before the copy is lost" test "$(loss "$m")" = none
+check "no open copy left behind" test ! -e $R/from-second
+ptmk "1\n1\nyes\n$PHRASE\n$PHRASE\n" second-copy; ptmk "1\nyes\n$PHRASE\n$PHRASE\n" second-copy; check "the same stick goes on" test $? -eq 0
+new_computer; run "yes\n1\nERASE\nyes\n$PHRASE\n4\n1\nyes\n$PHRASE\n$PHRASE\n"; check "restore and go on with the same stick" test $? -eq 0
+check "settings are back again" grep -q "customer change" $R/config/config.yml
+check "in the same folder" test "$(ls -d $S/ptmk-copy-* | wc -l)" = 1
+new_computer; echo x >> "$(newest)/config.tgz.enc"; run "yes\n1\nERASE\nyes\n$PHRASE\n4\n0\n"; check "the newest is damaged: an older one" test "$(users)" = 1; check "log too" intact
+new_computer; run "yes\n1\nERASE\nno\n4\n1\nno\n"; check "answer no: a new beginning" test "$(actions)" = start.1
+check "the old copies are left alone, in their own folder" test "$(ls -d $S/ptmk-copy-* | wc -l)" = 2
+older 1 "$(grep -l . $S/ptmk-copy-*/*/info.env | head -n 1)"; new_computer; run "yes\n1\nERASE\n1\nno\n4\n0\n"; says "two computers on one stick: a question" "Есть несколько копий"
+
+echo "--- second copy: only the archive disk is lost"
+fresh; stick; run "yes\n1\nERASE\n4\n1\nno\n"; act one; umount $A; ptmk "" backup; act two
+ptmk "DELETE\n" uninstall; says "uninstall keeps the settings on the computer too" "остались в $R-"
+sed -i '/^sdc/d' /fake/disks; rm -rf /fake/content/sdc; disk sdc ""; disk sde "" 500000000000 0 0 usb; child sde1 sde part exfat; cp -a $S /fake/content/sde1; echo 1111-2222 > /fake/uuid/sde1; pull
+run "yes\n1\nERASE\nyes\n4\n1\nno\n"; check "a new disk, settings from the second place" test "$(actions)" = "start.1 one start.1"; check "chain is intact" intact
+says "the disk with the second copy cannot be chosen for the recordings" "НЕЛЬЗЯ: на нём вторая копия настроек"
+
+echo "--- second copy: change and stop"
+fresh; stick; run "yes\n1\nERASE\n4\n0\n"; check "answer 0: nothing on the stick" test -z "$(ls -A $S)"
+ptmk "1\nyes\n\n" second-copy; says "a phrase is thought out" "фраза:  "; check "of 20 signs" grep -qE 'фраза:  ([a-z2-9]{4}-){4}[a-z2-9]{4}$' /tmp/log; check "not repeated: nothing is set" bash -c "! grep -q SECOND_ID $R/state.env"
+ptmk "1\nno\n" second-copy; check "choose it later" test "$(second | wc -l)" = 1
+ptmk "0\nno\n" second-copy; check "no: it stays" grep -q SECOND_ID $R/state.env
+ptmk "0\nyes\n" second-copy; says "it says what stays on the stick" "пароли камер"; refuse "it is off" grep -q SECOND_ID $R/state.env
+mkdir -p "/srv/наш nas"; echo '//nas/Общая\x20папка /srv/наш\x20nas' >> /fake/mounts
+ptmk "2\nno\n" second-copy; check "a network folder" bash -c 'ls "/srv/наш nas"/ptmk-copy-*/*-nightly/config.tgz'; says "with spaces in its name" "сетевая папка //nas/Общая папка"; check "kept as it is written" grep -qxF "SECOND_WHERE=/srv/наш nas" $R/state.env; code "and read again" 0 ptmk "" copies; says "both are good" "прочитана и цела"
+sed -i '/nas/d' /fake/mounts; n=$(ls "/srv/наш nas"/ptmk-copy-*/ | wc -l); code "it is not connected" 1 ptmk "" backup; says "refused" "сетевая папка не подключена"; check "nothing lands in the empty folder" test "$(ls "/srv/наш nas"/ptmk-copy-*/ | wc -l)" = "$n"
+ptmk "DELETE\n\n" uninstall; says "uninstall names the second place" "Вторая копия осталась на своём месте"
+rm -rf "/srv/наш nas"
+stick ntfs; fresh; stick ntfs; run "yes\n1\nERASE\n4\n"; says "NTFS is refused with advice" "НЕ ПОДХОДИТ: ntfs"
 
 echo "--- uninstall"
 fresh; run "yes\n1\nERASE\n4\n"; ptmk "delete\n" uninstall; says "wrong word" "ничего не удалено"

@@ -27,6 +27,7 @@ from frigate.const import (
 )
 from frigate.db.rows import iterate_and_close
 from frigate.models import Event, Recordings
+from frigate.notices.settings_copies import check_settings_copies
 from frigate.record.pending import pending_entries
 from frigate.record.retention_estimate import (
     SECONDS_PER_DAY,
@@ -681,6 +682,7 @@ class StorageMaintainer(threading.Thread):
         return free < self.expected_hourly_bandwidth() * MAINTENANCE_INTERVAL / 3600
 
     def _maintain_once(self) -> None:
+        check_settings_copies()
         updated_topics = self.config_subscriber.check_for_updates()
 
         for camera in updated_topics.get(CameraConfigUpdateEnum.record.name, []):
