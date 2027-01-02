@@ -381,6 +381,9 @@
     "name": "libedgetpu",
     "version": "16.0TF2.17.1-1",
     "license": "Apache-2.0",
+    "debian_packages": [
+      "libedgetpu1-max"
+    ],
     "where": "/usr/lib",
     "source": "https://github.com/feranick/libedgetpu/tree/16.0TF2.17.1-1",
     "texts": [
@@ -417,6 +420,9 @@
     "name": "Intel gmmlib",
     "version": "22.7.2 and 22.9.0",
     "license": "MIT",
+    "debian_packages": [
+      "libigdgmm12"
+    ],
     "where": "/usr/lib/x86_64-linux-gnu",
     "source": "https://github.com/intel/gmmlib",
     "texts": [
@@ -435,10 +441,37 @@
     ]
   },
   {
+    "id": "intel-mediasdk",
+    "name": "Intel Media SDK",
+    "version": "23.2.2",
+    "license": "MIT",
+    "debian_packages": [
+      "libmfx1"
+    ],
+    "where": "/usr/lib/x86_64-linux-gnu",
+    "source": "https://github.com/Intel-Media-SDK/MediaSDK",
+    "texts": [
+      "intel-mediasdk.txt"
+    ],
+    "share_source": false,
+    "pinned": [
+      {
+        "file": "docker/main/install_deps.sh",
+        "text": "https://repositories.intel.com/gpu/ubuntu jammy client"
+      }
+    ]
+  },
+  {
     "id": "intel-compute-runtime",
     "name": "Intel compute runtime",
     "version": "26.14.37833.4 and 24.35.30872.36",
     "license": "MIT",
+    "debian_packages": [
+      "intel-level-zero-gpu-legacy1",
+      "intel-opencl-icd",
+      "intel-opencl-icd-legacy1",
+      "libze-intel-gpu1"
+    ],
     "where": "/usr/lib/x86_64-linux-gnu",
     "source": "https://github.com/intel/compute-runtime",
     "texts": [

@@ -167,6 +167,8 @@ def check_sources(kit: Path, collector: Any) -> Iterator[str]:
     for name in ("nginx-source.tar.gz", "nginx-vod-module-palantirtmk.patch"):
         if not (source / name).is_file():
             yield f"source is missing: {name}"
+    if not (root / "debian" / "layers.json").is_file():
+        yield "debian/layers.json is missing: lower layers were not looked at"
     missing = source / "MISSING.txt"
     if not missing.is_file() or missing.read_text("utf-8").strip():
         yield "source/MISSING.txt is not an empty file"

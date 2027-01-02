@@ -6,6 +6,7 @@ inside the finished image.
     collect.py installed           add the Python and Debian parts of this image
     collect.py export > file.tar   everything for the installation kit
     collect.py check               fail if a license text or a source is missing
+    collect.py layers image.tar    list packages that only lower image layers have
     collect.py sources DIRECTORY   download the sources for the kit, needs git
 
 `sources` downloads only what is not there yet. With `--from FOLDER` it also takes
@@ -58,6 +59,8 @@ LICENSE_BY_TEXT = {
 # components.json describes only this image. The others contain more, for example
 # the FFmpeg with GPL parts that the Jetson image builds for itself.
 KIT_VARIANT = "standard"
+# Keeps every version that Debian ever published.
+SNAPSHOT = "https://snapshot.debian.org"
 # Tells the kit builder that something is missing, unlike a crash of this script.
 MISSING_EXIT = 3
 
@@ -199,7 +202,7 @@ def collect_debian(root: Path) -> list[dict[str, Any]]:
             {
                 "id": f"{name} {version}",
                 "source": f"{source} {source_version}",
-                "source_url": f"https://snapshot.debian.org/package/{source}/{source_version}/",
+                "source_url": f"{SNAPSHOT}/package/{source}/{source_version}/",
                 "texts": [str(DOC_DIR / name / "copyright")]
                 if (DOC_DIR / name / "copyright").is_file()
                 else spare.get(name, []),
@@ -210,6 +213,54 @@ def collect_debian(root: Path) -> list[dict[str, Any]]:
     output.mkdir(exist_ok=True)
     write_json(output / "index.json", packages)
     return packages
+
+
+def read_status(text: str) -> list[dict[str, str]]:
+    """Read the installed packages out of a dpkg status file."""
+    packages = []
+    for paragraph in text.split("\n\n"):
+        fields = dict(
+            re.findall(r"^(Package|Version|Source|Status): (.*)$", paragraph, re.M)
+        )
+        if not fields.get("Status", "").endswith(" installed"):
+            continue
+        # "Source: name (version)", each only when it differs from the package
+        name, _, version = fields.get("Source", fields["Package"]).partition(" ")
+        source = f"{name} {version.strip('()') or fields['Version']}"
+        packages.append(
+            {"id": f"{fields['Package']} {fields['Version']}", "source": source}
+        )
+    return packages
+
+
+def collect_layers(root: Path, image: Path) -> list[dict[str, str]]:
+    """List the packages that an upper layer of the image replaced or removed.
+
+    The customer still gets their files, in the lower layers.
+    """
+    known = {item["source"] for item in read_json(root / "debian" / "index.json")}
+    hidden: dict[str, dict[str, str]] = {}
+    lists = 0
+    with tarfile.open(image) as archive:
+        manifest = archive.extractfile("manifest.json")
+        layers = json.load(manifest)[0]["Layers"] if manifest else []
+        for layer in dict.fromkeys(layers):
+            with tarfile.open(fileobj=archive.extractfile(layer), mode="r|*") as files:
+                for member in files:
+                    if member.name.removeprefix("./") != "var/lib/dpkg/status":
+                        continue
+                    status = files.extractfile(member)
+                    text = status.read().decode("utf-8", "replace") if status else ""
+                    packages = read_status(text)
+                    lists += bool(packages)
+                    for item in packages:
+                        if item["source"] not in known:
+                            hidden.setdefault(item["id"], item)
+    if not lists:
+        raise SystemExit(f"{image} has no list of Debian packages")
+    result = [hidden[name] for name in sorted(hidden)]
+    write_json(root / "debian" / "layers.json", result)
+    return result
 
 
 def write_json(path: Path, value: Any) -> None:
@@ -427,6 +478,73 @@ def content_checksum(path: Path) -> str:
     return checksum.hexdigest()
 
 
+def read_dsc(text: str) -> tuple[str, dict[str, str]]:
+    """Read "name version" and the checksum of each file from a .dsc file."""
+    fields = dict(re.findall(r"^(Source|Version): (\S+)$", text, re.M))
+    block = re.search(r"^Checksums-Sha256:\s*\n((?: .*\n?)+)", text, re.M)
+    lines = [line.split() for line in block[1].splitlines()] if block else []
+    files = {line[2]: line[0] for line in lines if len(line) == 3}
+    if len(fields) != 2 or not files:
+        raise ValueError("the .dsc file is not complete")
+    return f"{fields['Source']} {fields['Version']}", files
+
+
+def fetch_debian(entry: dict[str, Any], target: Path) -> None:
+    """Pack the source package of Debian: the .dsc file and all files it names."""
+    name, version = entry["debian"].split(" ")
+    address = f"{SNAPSHOT}/mr/package/{name}/{urllib.parse.quote(version)}"
+    with open_url(f"{address}/srcfiles?fileinfo=1") as reply:
+        found = json.load(reply)["fileinfo"]
+    # the same name can stand for different files in different archives
+    copies: dict[str, list[str]] = {}
+    for checksum, places in found.items():
+        for file in {place["name"] for place in places}:
+            copies.setdefault(file, []).append(checksum)
+
+    def fetch(file: str, expected: str = "") -> Path:
+        path = target.parent / file
+        for checksum in copies.get(file, []):
+            with (
+                open_url(f"{SNAPSHOT}/file/{checksum}") as reply,
+                path.open("wb") as out,
+            ):
+                shutil.copyfileobj(reply, out)
+            with path.open("rb") as content:
+                # the name of a file in the archive is its SHA-1
+                right = hashlib.file_digest(content, "sha1").hexdigest() == checksum
+            if right and expected in ("", sha256(path)):
+                return path
+        raise ValueError(f"{file} is not there with the right checksum")
+
+    descriptions = [file for file in copies if file.endswith(".dsc")]
+    if len(descriptions) != 1:
+        raise ValueError(f"{len(descriptions)} .dsc files found, 1 expected")
+    description = fetch(descriptions[0])
+    _, files = read_dsc(description.read_text("utf-8"))
+    paths = [description] + [fetch(file, files[file]) for file in files]
+    with tarfile.open(target, "w") as archive:
+        for path in paths:
+            archive.add(path, path.name)
+    if not is_debian_source(target, entry["debian"]):
+        raise ValueError("the .dsc file is for another version")
+
+
+def is_debian_source(path: Path, source: str) -> bool:
+    """Compare a packed source package with the checksums in its .dsc file."""
+    checksums = {}
+    description = ""
+    with tarfile.open(path) as archive:
+        for member in archive:
+            file = archive.extractfile(member)
+            if file is None:
+                return False
+            if member.name.endswith(".dsc"):
+                description += file.read().decode("utf-8")
+            else:
+                checksums[member.name] = hashlib.sha256(file.read()).hexdigest()
+    return read_dsc(description) == (source, checksums)
+
+
 def sha256(path: Path) -> str:
     """Return the checksum of a file."""
     with path.open("rb") as file:
@@ -447,18 +565,20 @@ def is_right_source(
 ) -> bool:
     """Tell whether a file is the source of this entry, whole and unchanged."""
     try:
-        if "git" not in entry and "svn" not in entry:
+        if not entry.keys() & {"git", "svn", "debian"}:
             return bool(sha256(path) == entry["sha256"])
         # we packed these ourselves, so only the checksum written down after the
         # download tells whether the archive is whole
         if record != (sha256(path), origin):
             return False
+        if "debian" in entry:
+            return is_debian_source(path, entry["debian"])
         if "svn" in entry:
             return bool(content_checksum(path) == entry["sha256"])
         # the commit id cannot be computed from the files, Git wrote it inside
         with tarfile.open(path) as archive:
             return bool(archive.pax_headers.get("comment") == entry["commit"])
-    except (OSError, EOFError, tarfile.TarError, zlib.error):
+    except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error):
         return False
 
 
@@ -502,7 +622,37 @@ def source_entries(root: Path) -> list[tuple[str, str, Any, dict[str, Any]]]:
                         part,
                     )
                 )
-    return result
+    return result + debian_entries(root)
+
+
+def debian_entries(root: Path) -> list[tuple[str, str, Any, dict[str, Any]]]:
+    """List the source packages of every Debian package in the image.
+
+    Also those whose license does not ask for it: telling them apart would need a
+    person for every new version, and they are only a small part.
+    """
+    # packages of other makers are parts in components.json, with their own rules
+    makers = {
+        package
+        for item in read_json(root / "components.json")
+        for package in item.get("debian_packages", [])
+    }
+    sources = {
+        item["source"]
+        for name in ("index.json", "layers.json")
+        for item in read_json(root / "debian" / name)
+        if item.get("source") and item["id"].split(" ")[0] not in makers
+    }
+    return [
+        (
+            # without ":" and "~", which FAT and the installer do not accept
+            f"debian/{re.sub('[:~ ]', '_', source)}.tar",
+            f"{SNAPSHOT}/package/{source.replace(' ', '/')}/",
+            fetch_debian,
+            {"debian": source},
+        )
+        for source in sorted(sources)
+    ]
 
 
 def missing_sources(root: Path) -> list[str]:
@@ -618,6 +768,7 @@ def main() -> None:
     commands.add_parser("installed")
     commands.add_parser("export")
     commands.add_parser("check")
+    commands.add_parser("layers").add_argument("image", type=Path)
     sources = commands.add_parser("sources")
     sources.add_argument("directory", type=Path)
     sources.add_argument("--from", dest="earlier", type=Path, metavar="FOLDER")
@@ -629,6 +780,9 @@ def main() -> None:
         print(write_index(HERE))
     elif arguments.command == "export":
         export(HERE, sys.stdout.buffer)
+    elif arguments.command == "layers":
+        for item in collect_layers(HERE, arguments.image):
+            print(f"only in a lower layer: {item['id']}", file=sys.stderr)
     else:
         if arguments.command == "check":
             problems = check(HERE)

@@ -658,6 +658,150 @@ class TestLicenseCollector(unittest.TestCase):
             self.collector.is_right_source(target, entry["svn"], entry, record)
         )
 
+    def debian_snapshot(self, files):
+        """Stand in for snapshot.debian.org, which names files by their SHA-1."""
+        by_id = {hashlib.sha1(content).hexdigest(): content for content in files}
+
+        def open_url(url, login=""):
+            if url.endswith("/mr/package/tool/1%3A1.0~rc1-1/srcfiles?fileinfo=1"):
+                return io.BytesIO(
+                    json.dumps(
+                        {
+                            "fileinfo": {
+                                key: [{"name": files[content]}]
+                                for key, content in by_id.items()
+                            }
+                        }
+                    ).encode()
+                )
+            if url.rsplit("/", 1)[-1] in by_id:
+                return io.BytesIO(by_id[url.rsplit("/", 1)[-1]])
+            raise OSError("404")
+
+        return patch.object(self.collector, "open_url", open_url)
+
+    def test_debian_sources_are_fetched_by_exact_version(self):
+        output = self.write_sources(
+            {"id": "maker", "share_source": False, "debian_packages": ["maker-tool"]}
+        )
+        (self.root / "debian").mkdir(exist_ok=True)
+        packages = [
+            {"id": "tool 1:1.0~rc1-1+b2", "source": "tool 1:1.0~rc1-1"},
+            {"id": "libtool1 1:1.0~rc1-1+b2", "source": "tool 1:1.0~rc1-1"},
+            {"id": "maker-tool 7", "source": "maker-tool 7"},
+        ]
+        index = self.root / "debian/index.json"
+        index.write_text(json.dumps(packages), "utf-8")
+        code = b"code"
+        description = (
+            "-----BEGIN PGP SIGNED MESSAGE-----\n\nSource: tool\nBinary: tool\n"
+            "Version: 1:1.0~rc1-1\nChecksums-Sha256:\n"
+            f" {hashlib.sha256(code).hexdigest()} 4 tool_1.0.orig.tar.gz\n"
+            "Files:\n 0 4 tool_1.0.orig.tar.gz\n"
+        ).encode()
+        files = {
+            description: "tool_1.0~rc1-1.dsc",
+            b"another": "tool_1.0.orig.tar.gz",
+            code: "tool_1.0.orig.tar.gz",
+        }
+        with self.debian_snapshot(files):
+            self.assertEqual(self.collector.download_sources(self.root, output), [])
+        self.assertEqual(
+            [path.name for path in (output / "debian").iterdir()],
+            ["tool_1_1.0_rc1-1.tar"],
+        )
+        with tarfile.open(output / "debian/tool_1_1.0_rc1-1.tar") as archive:
+            self.assertEqual(
+                archive.getnames(), ["tool_1.0~rc1-1.dsc", "tool_1.0.orig.tar.gz"]
+            )
+            self.assertEqual(
+                archive.extractfile("tool_1.0.orig.tar.gz").read(), b"code"
+            )
+
+        # without internet: the same files again, and a refusal for a new version
+        with (
+            patch.object(self.collector, "open_url", side_effect=OSError("offline")),
+        ):
+            self.assertEqual(self.collector.download_sources(self.root, output), [])
+            index.write_text(
+                json.dumps([{"id": "tool 2", "source": "tool 2"}]), "utf-8"
+            )
+            missing = self.collector.download_sources(self.root, output)
+        self.assertEqual(len(missing), 1)
+        self.assertIn("debian/tool_2.tar", missing[0])
+
+    def test_debian_sources_must_be_the_named_ones(self):
+        entry = {"debian": "tool 1:1.0~rc1-1"}
+        good = (
+            "Source: tool\nVersion: 1:1.0~rc1-1\nChecksums-Sha256:\n"
+            f" {hashlib.sha256(b'code').hexdigest()} 4 tool.tar.gz\n"
+        )
+        other = good.replace("rc1", "rc2")
+        for name, files in (
+            ("changed file", {good: "tool.dsc", "other": "tool.tar.gz"}),
+            ("file is not there", {good: "tool.dsc"}),
+            ("another version", {other: "tool.dsc", "code": "tool.tar.gz"}),
+            ("no checksums", {"Source: tool\nVersion: 1\n": "tool.dsc"}),
+            ("no description", {"code": "tool.tar.gz"}),
+        ):
+            with self.subTest(name=name):
+                encoded = {key.encode(): value for key, value in files.items()}
+                with self.debian_snapshot(encoded), self.assertRaises(ValueError):
+                    self.collector.fetch_debian(entry, self.app / "tool.tar")
+
+    def test_packages_of_lower_layers_are_listed(self):
+        """An upgrade leaves the files of the old version in the image."""
+
+        def packed(files):
+            stream = io.BytesIO()
+            with tarfile.open(fileobj=stream, mode="w:gz") as archive:
+                for name, text in files.items():
+                    member = tarfile.TarInfo(name)
+                    member.size = len(text)
+                    archive.addfile(member, io.BytesIO(text.encode()))
+            return stream.getvalue()
+
+        def status(version, extra=""):
+            return {
+                "var/lib/dpkg/status": "Package: libc6\nStatus: install ok installed\n"
+                f"Source: glibc\nVersion: {version}\n\n"
+                "Package: gone\nStatus: deinstall ok config-files\nVersion: 1\n\n"
+                f"{extra}"
+            }
+
+        removed = (
+            "Package: helper\nStatus: install ok installed\n"
+            "Source: tools (3.0-1)\nVersion: 3.0-1+b1\n"
+        )
+        layers = [
+            packed(status("2.36", removed)),
+            packed({"etc/x": ""}),
+            packed(status("2.41")),
+        ]
+        image = self.app / "image.tar"
+        with tarfile.open(image, "w") as archive:
+            files = {f"{number}.tgz": layer for number, layer in enumerate(layers)}
+            files["manifest.json"] = json.dumps([{"Layers": list(files)}]).encode()
+            for name, content in files.items():
+                member = tarfile.TarInfo(name)
+                member.size = len(content)
+                archive.addfile(member, io.BytesIO(content))
+
+        self.write_sources({"id": "whole"})
+        (self.root / "debian").mkdir(exist_ok=True)
+        (self.root / "debian/index.json").write_text(
+            json.dumps([{"id": "libc6 2.41", "source": "glibc 2.41"}]), "utf-8"
+        )
+        self.collector.collect_layers(self.root, image)
+        self.assertEqual(
+            [item[0] for item in self.collector.debian_entries(self.root)],
+            [
+                "debian/glibc_2.36.tar",
+                "debian/glibc_2.41.tar",
+                "debian/tools_3.0-1.tar",
+            ],
+        )
+
     def test_check_names_every_gap(self):
         self.write_sources({"id": "whole"})
         for kind in ("python", "npm", "debian"):

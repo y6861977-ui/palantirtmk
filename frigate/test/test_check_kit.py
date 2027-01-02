@@ -66,6 +66,18 @@ class TestCheckKit(unittest.TestCase):
         self.write("licenses/python/numpy-2.0.0/LICENSE.txt", "bsd")
         self.write("licenses/npm/apexcharts@4.7.0/LICENSE", "mit")
         self.packages("debian", "bash 5.2", "/usr/share/doc/bash/copyright")
+        self.write("licenses/debian/layers.json", "[]")
+        description = (
+            "Source: bash\nVersion: 5.2\nChecksums-Sha256:\n"
+            f" {hashlib.sha256(b'bash').hexdigest()} 4 bash.tar.xz\n"
+        )
+        bash = packed({"bash.dsc": description.encode(), "bash.tar.xz": b"bash"})
+        self.write("licenses/source/debian/bash_5.2.tar", bash)
+        self.write(
+            "licenses/source/SOURCES.txt",
+            f"{hashlib.sha256(bash).hexdigest()}  debian/bash_5.2.tar  "
+            "https://snapshot.debian.org/package/bash/5.2/\n",
+        )
         self.write("licenses/debian/bash.txt", "gpl")
         self.write("licenses/source/tool-tool.zip", "code")
         self.write("licenses/source/nginx-source.tar.gz", "nginx")
@@ -81,7 +93,9 @@ class TestCheckKit(unittest.TestCase):
     def packages(self, kind, name, *texts):
         self.write(
             f"licenses/{kind}/index.json",
-            json.dumps([{"id": name, "license": "MIT", "texts": texts}]),
+            json.dumps(
+                [{"id": name, "license": "MIT", "texts": texts, "source": name}]
+            ),
         )
 
     def image(self, *layers):
@@ -162,6 +176,11 @@ class TestCheckKit(unittest.TestCase):
             "source is missing: tool-tool.zip", "MISSING.txt", "nginx-source.tar.gz"
         )
 
+    def test_debian_sources(self):
+        (self.kit / "licenses/source/debian/bash_5.2.tar").unlink()
+        (self.kit / "licenses/debian/layers.json").unlink()
+        self.assert_refused("source is missing: debian/bash_5.2.tar", "layers.json")
+
     def test_packages_that_must_not_be_sold(self):
         text = "numpy-2.0.0/LICENSE.txt"
         for name in ("Unidecode-1.4.0", "av-18.1.1"):
@@ -202,6 +221,8 @@ class TestCheckKit(unittest.TestCase):
             "i965-va-driver-shaders 2.4.1-1",
             "/usr/share/doc/bash/copyright",
         )
+        index = self.kit / "licenses/debian/index.json"
+        index.write_bytes(index.read_bytes().replace(b'"source": "i965', b'"x": "i965'))
         self.sums()
         problems, questions = self.check()
         self.assertEqual(problems, [])

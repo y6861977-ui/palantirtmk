@@ -58,6 +58,13 @@ name of a file in `source-lists/` when there are many. An entry is one of:
   are packed one by one, `paths` takes only a part of a large project.
 - `svn` with `revision` and `sha256`, made from the checksum and name of every file.
 
+Debian packages are not listed by hand. The image build writes their exact source
+versions to `debian/index.json`, `collect.py layers` adds the versions that only lower
+layers of the image still have, and `collect.py sources` packs each source package from
+snapshot.debian.org into `source/debian/`. The `.dsc` file inside names the checksum of
+every other file. A package of another maker needs an entry in `components.json` with
+`debian_packages`, otherwise it is looked for at Debian and the kit is refused.
+
 `source_incomplete` stops the kit. Use it with a `note` that says what is missing. Never
 enter a checksum to make a changed file pass: find the old file.
 
