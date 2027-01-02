@@ -48,6 +48,26 @@ clean_stop() {
   if grep -qE '^Shutting down|Reached target .*(Shutdown|Power.?Off|Reboot|Halt)' <<<"$last"; then echo yes; else echo no; fi
 }
 
+# jumps of the clock in the journal, which keeps two clocks for every line: the one
+# people set and one that only counts seconds. The first process writes often enough.
+#   CLOCK_SINCE  the first line that was read
+#   CLOCK_LAST   the difference of the two clocks in the last line
+#   CLOCK_STEPS  moment:seconds of every jump; less than 2 seconds is none
+clock_steps() {
+  timeout 120 journalctl -o export --output-fields=_BOOT_ID --no-pager -q --since -32d _PID=1 2>/dev/null | awk -F= '
+    $1 == "__REALTIME_TIMESTAMP" { real = $2 / 1000000 }
+    $1 == "__MONOTONIC_TIMESTAMP" { count = $2 / 1000000 }
+    $1 == "_BOOT_ID" {
+      apart = real - count
+      if (last == "") since = real
+      # a start from a board whose clock is behind; one that is ahead leaves a visible hole
+      else if ($2 != boot) { if (real < last) steps = steps sprintf("%.0f:%.0f ", last, real - last) }
+      else if (apart - held > 2 || held - apart > 2) steps = steps sprintf("%.0f:%.0f ", last, apart - held)
+      boot = $2; last = real; held = apart
+    }
+    END { if (last != "") printf "CLOCK_SINCE=%.0f\nCLOCK_LAST=%.3f\nCLOCK_STEPS=%s\n", since, held, steps }' || true
+}
+
 # lines of the log of the program that show a password in a camera address;
 # masked ones hold an asterisk
 leaks() {
@@ -66,6 +86,7 @@ facts() {
   echo "ZONE_CHANGES=$(journalctl -o short-unix --no-pager -q --since -7d 2>/dev/null | grep 'Changed time zone to' | cut -d. -f1 | tr '\n' ' ' || true)"
   rtc=$(cat "${PTMK_RTC:-/sys/class/rtc/rtc0/since_epoch}" 2>/dev/null || true)
   [ -z "$rtc" ] || echo "RTC_OFFSET=$((rtc - $(date +%s)))"
+  clock_steps
 
   echo "CONTAINER=$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$CONTAINER" 2>/dev/null || true)"
   echo "CONTAINER_ZONE=$(docker exec "$CONTAINER" date +%z 2>/dev/null || true)"

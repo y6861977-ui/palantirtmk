@@ -37,6 +37,8 @@ FILL_FILE = "ptmk-test-fill"
 LAG_SECONDS = 120
 # segments do not join to the millisecond; a longer hole is missing video
 GAP_SECONDS = 2.0
+# a clock that was set back by this much may hide a hole of the same length
+CLOCK_STEP_SECONDS = 2.0
 # roadmap: "not more than tens of seconds per camera"
 LOSS_SECONDS = 60
 # the guide promises 5 to 10 minutes after the power is back
@@ -250,6 +252,43 @@ def read_facts(path: str) -> dict[str, str]:
     except OSError:
         pass
     return facts
+
+
+def clock_offset() -> float:
+    """Difference of the clock people set and the one that only counts.
+
+    It stays the same until the next start, unless somebody sets the clock.
+    """
+    return time.time() - time.monotonic()
+
+
+def jump_text(shift: float) -> str:
+    """A jump of the clock in words."""
+    way = "назад" if shift < 0 else "вперёд"
+    return f"часы переводили {way} на {length(abs(shift))}, пропуски по ним не сосчитать"
+
+
+def clock_doubts(facts: dict[str, str], after: float) -> list[str]:
+    """Why times since then do not prove that nothing is missing, if they do not."""
+    since, last = number(facts.get("CLOCK_SINCE")), number(facts.get("CLOCK_LAST"))
+    if since is None or last is None:
+        return ["не видно, переводили ли за это время часы"]
+    doubts = []
+    if since > after:
+        doubts.append(
+            f"до {local(since)} не видно, переводили ли часы: журнал компьютера короче"
+        )
+    steps = [(since, clock_offset() - last)]
+    for text in facts.get("CLOCK_STEPS", "").split():
+        moment, shift = (number(part) for part in text.partition(":")[::2])
+        if moment is None or shift is None:
+            return ["не видно, переводили ли за это время часы"]
+        # seen from either side of the jump
+        if max(moment, moment + shift) > after:
+            steps.append((moment, shift))
+    return doubts + [
+        jump_text(shift) for _, shift in steps if abs(shift) > CLOCK_STEP_SECONDS
+    ]
 
 
 def ask(question: str) -> str:
@@ -696,6 +735,7 @@ def check_recording(
     seen: Look,
     now: float,
     hours: float,
+    facts: dict[str, str],
 ) -> tuple[Row, list[tuple[float, float]]]:
     """Gaps in the recording over the chosen time."""
     row = Row("13", f"{title_of(name, camera)}: запись без пропусков за {hours:g} ч")
@@ -744,6 +784,8 @@ def check_recording(
     if days * 24 < hours:
         row.skip(f"сплошная запись хранится только {days:g} дн.")
         started = max(started, now - days * DAY_SECONDS + 7200)
+    for doubt in clock_doubts(facts, started):
+        row.skip(doubt)
     missing = holes(spans, started, before)
     if missing:
         total = sum(end - begin for begin, end in missing)
@@ -1306,11 +1348,20 @@ def begin_test(
     if kind == "offline" and facts.get("INTERNET") != "no":
         say("Интернет ещё есть. Отключите его и наберите эту команду снова.")
         return 1
+    board = number(facts.get("RTC_OFFSET"))
+    if kind in ("power", "zone") and board and abs(board) > CLOCK_STEP_SECONDS:
+        # after the start the computer has the time of the board
+        say(
+            f"Часы на плате отличаются от системных на {length(abs(board))}. Наберите sudo hwclock --systohc и начните снова."
+        )
+        return 1
     space = disk_space(archive)
     pending = {
         "kind": kind,
         "at": now,
         "boot": facts.get("BOOT_ID"),
+        "clock": clock_offset(),
+        "board": board,
         "internet": facts.get("INTERNET"),
         "log": log_head(facts),
         "space": space,
@@ -1336,7 +1387,7 @@ def heartbeat(path: str, limit: float = 1800) -> None:
     with open(path, "wb", buffering=0) as file:
         while time.monotonic() < end:
             file.seek(0)
-            file.write(f"{time.time():.1f}\n".encode())
+            file.write(f"{time.time():.1f} {clock_offset():.1f}\n".encode())
             os.fsync(file.fileno())
             print(
                 f"\r  {local(time.time(), '%H:%M:%S')}  жду отключения ",
@@ -1348,14 +1399,50 @@ def heartbeat(path: str, limit: float = 1800) -> None:
     say("За полчаса питание не отключили. Начните снова: sudo ptmk check before power")
 
 
-def read_beat(path: str, at: float) -> float | None:
-    """The last second before the power cut, if it belongs to this test."""
+def read_beat(path: str, at: float) -> tuple[float, float] | None:
+    """The last second before the power cut and its clock_offset().
+
+    None if it does not belong to this test.
+    """
     try:
         with open(path, encoding="ascii") as file:
-            beat = number(file.readline().strip())
+            beat, _, offset = file.readline().strip().partition(" ")
     except (OSError, UnicodeDecodeError):
         return None
-    return beat if beat is not None and beat >= at else None
+    moment, held = number(beat), number(offset)
+    if moment is None or held is None or moment < at:
+        return None
+    return moment, held
+
+
+def doubts_of_test(
+    facts: dict[str, str],
+    pending: dict[str, Any],
+    restarted: bool,
+    beat: tuple[float, float] | None,
+) -> list[str]:
+    """Is the clock after the test the clock from before it?"""
+    began = number(pending.get("clock"))
+    if began is None:
+        return ["не видно, переводили ли за это время часы"]
+    if not restarted:
+        shift = clock_offset() - began
+        return [jump_text(shift)] if abs(shift) > CLOCK_STEP_SECONDS else []
+    doubts = clock_doubts(facts, pending["at"])
+    # the last lines of the journal are lost with the power, the beat is not
+    if beat is not None and abs(beat[1] - began) > CLOCK_STEP_SECONDS:
+        doubts.append(jump_text(beat[1] - began))
+    boot = number(facts.get("BOOT_TIME"))
+    if beat is not None and boot is not None and boot < beat[0]:
+        doubts.append("часы после включения показывали время до отключения")
+    board = number(pending.get("board"))
+    if board is None:
+        doubts.append("часы на плате не читались, время после включения не доказано")
+    elif abs(board) > CLOCK_STEP_SECONDS:
+        doubts.append(
+            f"до перезапуска часы на плате отличались от системных на {length(abs(board))}"
+        )
+    return doubts
 
 
 def finish_test(
@@ -1377,6 +1464,7 @@ def finish_test(
     restarted = bool(facts.get("BOOT_ID")) and facts["BOOT_ID"] != pending.get("boot")
     before = now - LAG_SECONDS
     cut: float | None = None
+    beat: tuple[float, float] | None = None
     if kind in ("power", "zone"):
         if not restarted or boot is None:
             say("Компьютер после начала испытания не перезапускался.")
@@ -1385,7 +1473,8 @@ def finish_test(
             say("Подождите: после включения должно пройти 12 минут.")
             return None
     if kind == "power":
-        cut = read_beat(os.path.join(state, "heartbeat"), at)
+        beat = read_beat(os.path.join(state, "heartbeat"), at)
+        cut = beat[0] if beat else None
         if facts.get("CLEAN_STOP") == "yes":
             row.skip("компьютер выключили кнопкой или командой, а не вилкой")
         elif facts.get("CLEAN_STOP") != "no":
@@ -1419,6 +1508,8 @@ def finish_test(
             row.advice += [a for a in part.advice if a not in row.advice]
             row.skipped += [s for s in part.skipped if "журнал действий" not in s]
 
+    for doubt in doubts_of_test(facts, pending, restarted, beat):
+        row.skip(doubt)
     losses = {}
     for name, camera in pending["cameras"].items():
         if not camera["recording"]:
@@ -1783,7 +1874,9 @@ def full_check(
             say(f"Проверяю: {title_of(name, camera)}")
             rows.append(check_streams(site, name, camera))
             rows.append(check_frames(name, camera, seen))
-            row, spans = check_recording(site, name, camera, seen, now, hours)
+            row, spans = check_recording(
+                site, name, camera, seen, now, hours, facts
+            )
             rows += [row, check_archive(site, name, camera, spans)]
         rows += [check_space(site, seen), check_load(seen)]
         row, zone = check_action_log(site, args.log_wait)

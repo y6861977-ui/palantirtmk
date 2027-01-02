@@ -486,6 +486,8 @@ echo 'rtsp://*:*@192.168.1.64/1 http://cam/flv?user=a&password=*' > /fake/docker
 : > /fake/disabled-ptmk.service; looks; bad_line "no automatic start" "Запуск без входа пользователя"; rm /fake/disabled-ptmk.service
 echo Europe/Moscow > /fake/zone; looks; bad_line "wrong time zone" "Часовой пояс: компьютер: Europe/Moscow"; echo Asia/Ashgabat > /fake/zone
 echo $(($(/usr/bin/date +%s) - 18000)) > /fake/rtc; looks; bad_line "clock of the board" "Часы компьютера"; rm /fake/rtc
+looks; silent "nobody set the clock" "часы переводили"
+echo -300 > /fake/clock; looks; says "the clock was set back" "часы переводили назад на 300 с"; rm /fake/clock
 sed -i "s/^CREATED=.*/CREATED=$(( $(/usr/bin/date +%s) - 5 * 86400 ))/" $SETTINGS/*/info.env; looks; bad_line "old copy" "Копия настроек"
 for f in "$SETTINGS"/*/config.tgz; do cp -p "$f" /tmp/whole.tgz; echo x >> "$f"; done; looks; bad_line "copy that does not read" "Копия настроек: последняя копия не читается"; cp -p /tmp/whole.tgz "$f"
 fresh; stick; run "yes\n1\nERASE\n4\n1\nno\n"; looks; says "two places" "копии на обоих местах целые"; pull; older 80 $R/second-last; looks; bad_line "the second copy is old" "Копия настроек: на одном из двух мест"

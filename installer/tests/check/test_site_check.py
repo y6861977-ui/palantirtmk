@@ -56,6 +56,9 @@ class Base(unittest.TestCase):
             "CONTAINER_ZONE": "+0500",
             "RTC_OFFSET": "-1",
             "NTP": "no",
+            "CLOCK_SINCE": str(now - 40 * 86400),
+            "CLOCK_LAST": "1000.0",
+            "CLOCK_STEPS": "",
             "PUBLISHED": "8555/tcp 8555/udp 8971/tcp ",
             "LISTEN": "22 8555 8971 ",
             "LEAKS": "0",
@@ -76,6 +79,10 @@ class Base(unittest.TestCase):
                 (spans[0][0], now - 90100.0),
                 (now - 89950.0, spans[0][1]),
             ]
+        self.offset = 1000.0
+        offset = mock.patch.object(sc, "clock_offset", lambda: self.offset)
+        offset.start()
+        self.addCleanup(offset.stop)
         self.cpu = iter([(0, 0), (20, 100)] * 50)
         self.memory = {"MemTotal": 16000.0, "MemAvailable": 9000.0}
         self.speed: tuple[float, float] | str = (150.0, 180.0)
@@ -237,6 +244,7 @@ class TestCheck(Base):
             "Копия настроек",
             "Базы данных целы",
             "Пароли камер не попадают в журнал программы",
+            "Камера «sklad»: запись без пропусков за 24 ч",
         ):
             self.assertEqual(rows[title]["result"], "not_checked", title)
         self.assertEqual(rows["Программа работает"]["result"], "failed")
@@ -299,6 +307,28 @@ class TestCheck(Base):
         self.assertEqual(row["result"], "failed")
         self.assertIn("пропусков 1", row["problems"][0])
         self.assertIn(", 90 с", row["problems"][0])
+
+    def test_clock_that_was_set_hides_a_gap(self) -> None:
+        title = "Камера «sklad»: запись без пропусков за 24 ч"
+        now = int(time.time())
+        good = dict(self.facts)
+        for change, offset, result in (
+            # longer ago than the hours that are checked
+            ({"CLOCK_STEPS": f"{now - 90000}:-300 "}, 1000, "passed"),
+            ({"CLOCK_STEPS": f"{now - 7200}:-300 "}, 1000, "not_checked"),
+            # set back from a day that is over, or forward from a wrong one
+            ({"CLOCK_STEPS": f"{now - 90000}:80000 "}, 1000, "not_checked"),
+            ({"CLOCK_STEPS": "nonsense"}, 1000, "not_checked"),
+            # after the last line of the journal
+            ({}, 700, "not_checked"),
+            ({}, 1001, "passed"),
+            # the journal is shorter than the recording
+            ({"CLOCK_SINCE": str(now - 3600)}, 1000, "not_checked"),
+            ({"CLOCK_SINCE": ""}, 1000, "not_checked"),
+        ):
+            with self.subTest(change=change, offset=offset):
+                self.facts, self.offset = {**good, **change}, offset
+                self.assertEqual(self.check()[title]["result"], result)
 
     def test_recording_that_has_stopped(self) -> None:
         begin, _ = self.world.spans["sklad"][-1]
@@ -398,6 +428,7 @@ class TestBeforeAfter(Base):
 
     def begin(self, kind: str, ago: float) -> None:
         """Start a test, then move its beginning into the past."""
+        self.offset = 1000.0
         code, screen = self.run_tool("before", kind, answers=SIGN_IN)
         self.assertEqual(code, 0, screen)
         path = f"{self.state}/before-{kind}.json"
@@ -425,9 +456,14 @@ class TestBeforeAfter(Base):
                 (self.at - 5000, cut - (lost if mine else 5)),
                 (boot + (start if mine else 60), time.time() + 999),
             ]
-        sc.write_text(f"{self.state}/heartbeat", f"{cut:.1f}\n")
+        sc.write_text(f"{self.state}/heartbeat", f"{cut:.1f} 1000.0\n")
+        self.offset = 2000.0
         self.facts.update(
-            BOOT_ID="second", BOOT_TIME=str(int(boot)), CLEAN_STOP="no", LOG="130:def:1"
+            BOOT_ID="second",
+            BOOT_TIME=str(int(boot)),
+            CLEAN_STOP="no",
+            LOG="130:def:1",
+            CLOCK_LAST="2000.0",
         )
 
     def test_power(self) -> None:
@@ -505,6 +541,65 @@ class TestBeforeAfter(Base):
                 self.power_cut()
                 self.facts["CLEAN_STOP"] = stop
                 self.assertEqual(self.finish("power")["result"], "not_checked")
+
+    def test_clock_set_back_during_a_test(self) -> None:
+        """A real hole of 300 seconds, closed by a clock that went back as much."""
+        self.space(500_000, 0)
+        for kind, ago, said in (("offline", 87000, ["да"]), ("disk", 7200, [])):
+            with self.subTest(kind):
+                self.begin(kind, ago)
+                self.delete_oldest()
+                self.space(2_000, 499_000)
+                self.assertEqual(self.finish(kind, said)["result"], "passed")
+                self.space(500_000, 0)
+                self.begin(kind, ago)
+                self.delete_oldest()
+                self.space(2_000, 499_000)
+                self.offset = 700.0
+                row = self.finish(kind, said)
+                self.assertEqual(row["result"], "not_checked")
+                self.assertIn("часы переводили назад на 300 с", self.screen)
+                self.space(500_000, 0)
+
+    def test_clock_over_a_restart(self) -> None:
+        good = dict(self.facts)
+        for kind, said in (("power", []), ("zone", ["да"])):
+            for case in ("good", "journal", "later", "board", "unknown", "beat"):
+                if (kind, case) == ("zone", "beat"):
+                    continue
+                with self.subTest(kind=kind, case=case):
+                    self.facts = dict(good)
+                    if case == "board":
+                        self.facts["RTC_OFFSET"] = ""
+                    self.begin(kind, 2000)
+                    self.power_cut()
+                    at = int(self.at)
+                    self.facts.update(ZONE_CHANGES=f"{at + 5} ", RTC_OFFSET="0")
+                    if case == "journal":
+                        self.facts["CLOCK_STEPS"] = f"{at + 500}:-300 "
+                    if case == "later":
+                        self.offset -= 300
+                    if case == "unknown":
+                        self.facts["CLOCK_SINCE"] = ""
+                    if case == "beat":
+                        sc.write_text(f"{self.state}/heartbeat", f"{at + 20} 700.0\n")
+                    row = self.finish(kind, said)
+                    wanted = "passed" if case == "good" else "not_checked"
+                    self.assertEqual(row["result"], wanted, row)
+
+    def test_started_with_an_earlier_time(self) -> None:
+        self.begin("power", 2000)
+        self.power_cut()
+        sc.write_text(f"{self.state}/heartbeat", f"{self.at + 130:.1f} 1000.0\n")
+        self.finish("power")
+        self.assertIn("время до отключения", self.screen)
+
+    def test_board_has_to_be_right_before_a_restart(self) -> None:
+        self.facts["RTC_OFFSET"] = "-40"
+        for kind, code in (("power", 1), ("zone", 1), ("disk", 0)):
+            result, screen = self.run_tool("before", kind, answers=SIGN_IN)
+            self.assertEqual(result, code, kind)
+            self.assertEqual("hwclock --systohc" in screen, code == 1)
 
     def test_too_early(self) -> None:
         self.begin("power", 2000)
@@ -620,10 +715,13 @@ class TestBeforeAfter(Base):
 
     def test_heartbeat_belongs_to_the_test(self) -> None:
         path = f"{self.state}/heartbeat"
-        sc.write_text(path, "1000.0\n")
+        sc.write_text(path, "1000.0 5.0\n")
         self.assertIsNone(sc.read_beat(path, 2000))
-        sc.write_text(path, "3000.0\n")
-        self.assertEqual(sc.read_beat(path, 2000), 3000.0)
+        sc.write_text(path, "3000.0 5.0\n")
+        self.assertEqual(sc.read_beat(path, 2000), (3000.0, 5.0))
+        # the power went while the line was written
+        sc.write_text(path, "3000.0")
+        self.assertIsNone(sc.read_beat(path, 2000))
 
 
 if __name__ == "__main__":
