@@ -1139,6 +1139,14 @@
         "doNotMatch": "Passwords do not match",
         "currentPasswordRequired": "Current password is required",
         "incorrectCurrentPassword": "Current password is incorrect",
+        "reasons": {
+          "empty": "Password cannot be empty",
+          "too_short": "The password is too short, use at least 12 characters",
+          "repeated": "The password repeats the same characters. Choose a different one",
+          "predictable": "The password is too easy to guess. Avoid common words, years, number sequences and rows of keys",
+          "product_name": "The password must not contain the name of the product",
+          "username": "The password must not contain the username"
+        },
         "passwordVerificationFailed": "Failed to verify password",
         "updatePassword": "Update Password for {{username}}",
         "setPassword": "Set Password",

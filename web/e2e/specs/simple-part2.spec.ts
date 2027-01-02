@@ -203,6 +203,39 @@ test.describe("Smart search availability @high @mobile", () => {
   });
 });
 
+test.describe("Refused passwords @high @mobile", () => {
+  test.use({ expectedErrors: [/400/] });
+  test("the server's reason is shown in Russian in the users table", async ({
+    frigateApp,
+  }) => {
+    await frigateApp.page.addInitScript(() =>
+      localStorage.setItem("frigate-ui-language", "ru"),
+    );
+    await frigateApp.installDefaults({
+      users: [{ username: "warehouse", role: "viewer" }],
+    });
+    await frigateApp.page.route("**/api/users/warehouse/password", (route) =>
+      route.fulfill({
+        status: 400,
+        json: { message: "Password is easy to guess", reason: "predictable" },
+      }),
+    );
+    await frigateApp.goto("/settings?page=users");
+    await frigateApp.page
+      .getByRole("row")
+      .filter({ hasText: "warehouse" })
+      .getByRole("button", { name: "Пароль" })
+      .click();
+    const dialog = frigateApp.page.getByRole("dialog");
+    const inputs = dialog.locator('input[type="password"]');
+    await inputs.nth(0).fill("qwertyuiop2026");
+    await inputs.nth(1).fill("qwertyuiop2026");
+    await dialog.getByRole("button", { name: "Сохранить" }).click();
+    await expect(dialog).toContainText("Пароль легко угадать.");
+    await expect(dialog).not.toContainText("Password is easy to guess");
+  });
+});
+
 test.describe("Russian sign-in errors @high @mobile", () => {
   test.use({ expectedErrors: [/401|429/] });
   for (const [status, message] of [

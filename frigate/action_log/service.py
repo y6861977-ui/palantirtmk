@@ -245,6 +245,14 @@ class _Outage:
         return details
 
 
+@dataclass
+class _Recorded:
+    """Which part of the counts of an outage its entry in the log has."""
+
+    lost: int = 0
+    refused: Counter[str] = field(default_factory=Counter)
+
+
 @dataclass(frozen=True)
 class LogHealth:
     """What cannot be read from the log file itself."""
@@ -544,17 +552,23 @@ class ActionLogService(ActionLog):
                     "The action log is closed", ActionLogCause.CLOSED
                 )
 
-        if entries and outage is not None:
-            # one caller tries at a time: waiting ones would take all the
-            # threads that answer requests, also those of views
-            if not self._write_lock.acquire(blocking=False):
-                with self._state:
-                    self._count_refused(self._outage or outage, entries)
-                raise ActionLogWriteError(
-                    "The action log cannot be written, trying right now",
-                    outage.cause,
-                )
-        elif entries:
+        # one caller tries at a time during an outage: waiting ones would take
+        # all the threads that answer requests, also those of views
+        has_turn = (
+            bool(entries)
+            and outage is not None
+            and self._write_lock.acquire(blocking=False)
+        )
+        if entries and not has_turn:
+            with self._state:
+                if outage is not None and self._outage is not None:
+                    self._count_refused(self._outage, entries)
+                    raise ActionLogWriteError(
+                        "The action log cannot be written, trying right now",
+                        self._outage.cause,
+                    )
+            # there is no outage, or it has just ended
+            outage = None
             if not self._wait_for_turn():
                 with self._state:
                     outage = self._outage
@@ -570,7 +584,7 @@ class ActionLogService(ActionLog):
                 )
                 self._failed(err, entries)
                 raise err
-        elif not self._write_lock.acquire(timeout=BUSY_TIMEOUT_SECONDS):
+        elif not entries and not self._write_lock.acquire(timeout=BUSY_TIMEOUT_SECONDS):
             err = ActionLogWriteError(
                 "Timed out waiting for the action log", ActionLogCause.LOCKED
             )
@@ -588,23 +602,30 @@ class ActionLogService(ActionLog):
             with self._state:
                 waiting = list(self._pending)
                 outage = self._outage
-                lost = outage.lost if outage else 0
-                gap = (
-                    [
-                        _system_entry(
-                            GAP_ACTION,
-                            "error" if outage.lost else "ok",
-                            outage.details(len(waiting), self._memory_limit),
-                        )
-                    ]
-                    if outage
-                    else []
-                )
+            recorded = _Recorded()
+
+            def describe_outage() -> NewActionLogEntry:
+                # what was lost or refused until now is in the entry; the rest
+                # goes into the next one
+                assert outage is not None
+                with self._state:
+                    recorded.lost = outage.lost
+                    recorded.refused = outage.refused.copy()
+                    return _system_entry(
+                        GAP_ACTION,
+                        "error" if outage.lost else "ok",
+                        outage.details(len(waiting), self._memory_limit),
+                    )
+
+            gap = [describe_outage()] if outage is not None else []
             batch = [*opening, *gap, *(item.entry for item in waiting), *entries]
             if not batch:
                 return []
 
-            stored = self._store_with_reserve(batch)
+            # others are refused while this one waits for the file
+            stored = self._store_with_reserve(
+                batch, (len(opening), describe_outage) if gap else None
+            )
             self._opening = []
             self._known_head = (stored[-1].seq, stored[-1].hash)
             loss, self._loss_found = self._loss_found, None
@@ -613,15 +634,15 @@ class ActionLogService(ActionLog):
                 waiting,
                 stored[before : before + len(waiting)],
                 outage,
-                lost,
+                recorded,
                 quick=time.monotonic() - started < CONFIRM_SECONDS,
             )
             if loss is not None:
                 self._add_event(
                     "action_log_changed", {"reason": str(loss.get("reason"))}
                 )
-            if lost:
-                self._add_event("action_log_entries_lost", {"count": lost})
+            if recorded.lost:
+                self._add_event("action_log_entries_lost", {"count": recorded.lost})
             return stored[len(stored) - len(entries) :]
         except ActionLogError as err:
             self._failed(err, entries)
@@ -630,11 +651,13 @@ class ActionLogService(ActionLog):
             self._write_lock.release()
 
     def _store_with_reserve(
-        self, batch: list[NewActionLogEntry]
+        self,
+        batch: list[NewActionLogEntry],
+        renew: tuple[int, Callable[[], NewActionLogEntry]] | None,
     ) -> list[ActionLogEntry]:
         while True:
             try:
-                return self._store(batch, self._known_head)
+                return self._store(batch, self._known_head, renew)
             except ActionLogWriteError as err:
                 if err.cause is not ActionLogCause.NO_SPACE:
                     raise
@@ -676,7 +699,7 @@ class ActionLogService(ActionLog):
         waiting: list[_Waiting],
         stored: list[ActionLogEntry],
         outage: _Outage | None,
-        lost: int,
+        recorded: _Recorded,
         quick: bool,
     ) -> None:
         with self._state:
@@ -685,14 +708,20 @@ class ActionLogService(ActionLog):
                 self._held[_memory_share(item.entry)] -= 1
             if outage is not None:
                 logger.info("The action log can be written again")
-                later = outage.lost - lost
+                lost = outage.lost - recorded.lost
+                refused = outage.refused - recorded.refused
                 self._outage = None
-                if later:
-                    # lost while the others were being stored
-                    self._outage = _Outage(outage.cause, causes={"slow"})
-                    self._outage.lost = later
-                    self._outage.lost_from_ms = outage.lost_to_ms
-                    self._outage.lost_to_ms = outage.lost_to_ms
+                if lost or refused:
+                    # lost or refused while the others were being stored
+                    self._outage = _Outage(
+                        outage.cause, causes={"slow"}, refused=refused
+                    )
+                    self._outage.lost = lost
+                    if lost:
+                        self._outage.lost_from_ms = outage.lost_to_ms
+                        self._outage.lost_to_ms = outage.lost_to_ms
+                    self._next_try = 0.0
+                    self._state.notify_all()
             self._tries = 0
             self._last_failure = float("-inf")
             self._quick = quick

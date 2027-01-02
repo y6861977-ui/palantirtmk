@@ -36,6 +36,7 @@ import { useTranslation } from "react-i18next";
 import DeleteRoleDialog from "@/components/overlay/DeleteRoleDialog";
 import { Separator } from "@/components/ui/separator";
 import { CameraNameLabel } from "@/components/camera/FriendlyNameLabel";
+import { getPasswordErrorMessage } from "@/utils/passwordUtil";
 
 type AuthenticationViewProps = {
   section?: "users" | "roles";
@@ -86,13 +87,8 @@ export default function AuthenticationView({
           }
         })
         .catch((error) => {
-          const errorMessage =
-            error.response?.data?.message ||
-            error.response?.data?.detail ||
-            "Unknown error";
-
           // Keep dialog open and show error
-          setPasswordError(errorMessage);
+          setPasswordError(getPasswordErrorMessage(error, t));
           setIsPasswordLoading(false);
         });
     },
@@ -115,10 +111,7 @@ export default function AuthenticationView({
         }
       })
       .catch((error) => {
-        const errorMessage =
-          error.response?.data?.message ||
-          error.response?.data?.detail ||
-          "Unknown error";
+        const errorMessage = getPasswordErrorMessage(error, t);
         toast.error(
           t("users.toast.error.createUserFailed", {
             errorMessage,

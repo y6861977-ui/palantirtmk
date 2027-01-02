@@ -1139,6 +1139,14 @@
         "doNotMatch": "Parollar gabat gelmeýär",
         "currentPasswordRequired": "Häzirki paroly giriziň",
         "incorrectCurrentPassword": "Häzirki parol nädogry",
+        "reasons": {
+          "empty": "Parol ýazyň",
+          "too_short": "Parol gaty gysga, azyndan 12 belgi gerek",
+          "repeated": "Parolda şol bir belgiler gaýtalanýar. Başga parol saýlaň",
+          "predictable": "Bu paroly tapmak aňsat. Ýönekeý sözleri, ýyllary, yzygiderli sanlary we klawişleriň hataryny ulanmaň",
+          "product_name": "Parolda programmanyň ady bolmaly däl",
+          "username": "Parolda ulanyjy ady bolmaly däl"
+        },
         "passwordVerificationFailed": "Paroly barlap bolmady",
         "updatePassword": "Paroly çalyşmak: {{username}}",
         "setPassword": "Parol goýmak",

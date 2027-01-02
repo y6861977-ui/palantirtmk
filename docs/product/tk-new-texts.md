@@ -458,6 +458,12 @@
 | `go2rtcStreams.streamName` | Название потока | Akymyň ady | 21 |
 | `go2rtcStreams.ffmpeg.audioCopy` | Копировать | Üýtgetmezden geçirmek | 1 |
 | `go2rtcStreams.ffmpeg.audioExclude` | Исключать | Aýyrmak | 1 |
+| `users.dialog.passwordSetting.reasons.empty` | Введите пароль | Parol ýazyň |  |
+| `users.dialog.passwordSetting.reasons.too_short` | Пароль слишком короткий, нужно не меньше 12 символов | Parol gaty gysga, azyndan 12 belgi gerek |  |
+| `users.dialog.passwordSetting.reasons.repeated` | В пароле повторяются одни и те же символы. Придумайте другой | Parolda şol bir belgiler gaýtalanýar. Başga parol saýlaň |  |
+| `users.dialog.passwordSetting.reasons.predictable` | Пароль легко угадать. Не используйте простые слова, годы, числа подряд и ряды клавиш | Bu paroly tapmak aňsat. Ýönekeý sözleri, ýyllary, yzygiderli sanlary we klawişleriň hataryny ulanmaň |  |
+| `users.dialog.passwordSetting.reasons.product_name` | В пароле не должно быть названия программы | Parolda programmanyň ady bolmaly däl |  |
+| `users.dialog.passwordSetting.reasons.username` | В пароле не должно быть имени пользователя | Parolda ulanyjy ady bolmaly däl |  |
 
 ## Замечания о диске и записи (`views/system.json`)
 
@@ -466,6 +472,7 @@
 | `health.notices.kinds.storage_space_low` | Диск почти заполнен (свободно {{free_gb}} ГБ), и удаление старых записей не помогает. Запись может остановиться. Удалите с диска посторонние файлы или поставьте диск больше | Disk dolup barýar (boş ýer: {{free_gb}} GB), köne ýazgylary pozmak kömek etmeýär. Ýazgy bes edilip bilner. Diskden artykmaç faýllary pozuň ýa-da uly disk goýuň | 8, 13 |
 | `health.notices.kinds.storage_retention_short` | Диск мал для выбранного срока хранения: нужно около {{needed_gb}} ГБ, а для записей есть {{available_gb}} ГБ. Самое старое видео будет удаляться раньше срока. Уменьшите срок хранения в настройках записи или поставьте диск больше | Saýlanan saklanyş möhleti üçin disk kiçi: takmynan {{needed_gb}} GB gerek, ýazgylar üçin {{available_gb}} GB bar. Iň köne wideo möhletinden öň pozular. Ýazgy sazlamalarynda saklanyş möhletini azaldyň ýa-da uly disk goýuň | 8, 13 |
 | `health.notices.kinds.storage_filled_by_others` | Диск заполняют посторонние файлы: занято {{used_gb}} ГБ, из них записей только {{recordings_gb}} ГБ. В записи возможны пропуски. Удалите с диска посторонние файлы или остановите программу, которая их создает | Diski ýazgy däl faýllar doldurýar: {{used_gb}} GB ýer tutuldy, şondan diňe {{recordings_gb}} GB ýazgy. Ýazgyda boşluklar bolup biler. Diskden artykmaç faýllary pozuň ýa-da olary döredýän programmany togtadyň | 8, 13 |
+| `health.notices.kinds.settings_disk_full` | Диск с настройками и базой данных заполнен. Видео записывается дальше, но новые записи появятся в архиве, только когда освободится место, а настройки изменить нельзя. Удалите лишние файлы с системного диска | Sazlamalaryň we maglumat bazasynyň diski doldy. Wideo ýazylmagyny dowam edýär, ýöne täze ýazgylar diňe ýer boşandan soň arhiwde görner, sazlamalary bolsa üýtgedip bolmaýar. Ulgam diskinden artykmaç faýllary pozuň | 8, 13 |
 | `health.notices.kinds.recording_failed` | Проблема с записью. {{reason}} | Ýazgyda näsazlyk bar. {{reason}} | 13 |
 | `health.notices.reasons.disk_full` | Диск заполнен, новое видео не сохраняется. Удалите с диска посторонние файлы или уменьшите срок хранения | Disk doldy, täze wideo saklanmaýar. Diskden artykmaç faýllary pozuň ýa-da saklanyş möhletini azaldyň | 7, 8 |
 | `health.notices.reasons.disk_read_only` | Диск защищен от записи, новое видео не сохраняется. Часто это признак неисправного диска: перезагрузите компьютер, а если не поможет, замените диск | Diske ýazmak gadagan, täze wideo saklanmaýar. Köplenç bu diskiň bozulýandygynyň alamaty: kompýuteri täzeden işlediň, kömek etmese, diski çalşyň | 7 |
@@ -473,6 +480,12 @@
 | `health.notices.reasons.disk_error` | Диск не отвечает, новое видео не сохраняется. Проверьте кабель и питание диска, затем перезагрузите компьютер. Если не поможет, замените диск | Disk jogap bermeýär, täze wideo saklanmaýar. Diskiň kabelini we elektrik üpjünçiligini barlaň, soňra kompýuteri täzeden işlediň. Kömek etmese, diski çalşyň | 7 |
 | `health.notices.reasons.system_disk_reserve` | Диск для записей не подключен, а системный диск почти заполнен, поэтому новое видео не сохраняется. Проверьте кабель и питание диска, затем перезагрузите компьютер | Ýazgylar üçin disk birikdirilmedik, ulgam diski bolsa dolup barýar, şonuň üçin täze wideo saklanmaýar. Diskiň kabelini we elektrik üpjünçiligini barlaň, soňra kompýuteri täzeden işlediň | 7, 13 |
 | `health.notices.reasons.other` | Новое видео не удается сохранить на диск. Перезагрузите компьютер, а если не поможет, обратитесь к тому, кто устанавливал систему | Täze wideony diskde saklap bolmady. Kompýuteri täzeden işlediň, kömek etmese, ulgamy guran adama ýüz tutuň | 7 |
+
+## Обучение модели (`views/classificationModel.json`)
+
+| Ключ | Русский | Туркменский | Вопрос |
+| --- | --- | --- | --- |
+| `toast.error.noBaseWeights` | Модель не обучена: не удалось скачать начальные веса, без которых обучение невозможно. Подключите сервер к интернету и попробуйте ещё раз. Ваши изображения и прежняя модель не изменились. | Model öwredilmedi: öwretmek üçin gerek bolan başlangyç agramlary ýükläp alyp bolmady. Serweri internete birikdirip, gaýtadan synanyşyň. Suratlaryňyz we öňki model üýtgemedi. | «Веса» модели переведены дословно как «agramlar». Есть ли принятое слово? |
 
 ## Названия звуков (`audio.json`)
 

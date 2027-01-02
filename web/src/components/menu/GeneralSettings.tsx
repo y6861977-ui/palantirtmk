@@ -76,6 +76,7 @@ import { Badge } from "@/components/ui/badge";
 import { useTranslation } from "react-i18next";
 import { supportedLanguageKeys } from "@/lib/const";
 
+import { getPasswordErrorMessage } from "@/utils/passwordUtil";
 import { MdCategory } from "react-icons/md";
 
 type GeneralSettingsProps = {
@@ -200,10 +201,7 @@ export default function GeneralSettings({ className }: GeneralSettingsProps) {
         }
       })
       .catch((error) => {
-        const errorMessage =
-          error.response?.data?.message ||
-          error.response?.data?.detail ||
-          "Unknown error";
+        const errorMessage = getPasswordErrorMessage(error, t);
 
         // Keep dialog open and show error
         setPasswordError(errorMessage);

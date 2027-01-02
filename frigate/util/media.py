@@ -27,6 +27,7 @@ from frigate.models import (
     RecordingsToDelete,
     ReviewSegment,
 )
+from frigate.record.pending import PENDING_FILE, pending_paths
 
 logger = logging.getLogger(__name__)
 
@@ -220,6 +221,8 @@ def sync_recordings(
                 for file in files
             }
 
+        # files that wait for an entry in the database are not orphans
+        files_on_disk -= pending_paths() | {PENDING_FILE, f"{PENDING_FILE}.new"}
         result.files_checked = len(files_on_disk)
 
         files_to_delete: list[str] = []
@@ -580,7 +583,8 @@ def sync_previews(dry_run: bool = False, force: bool = False) -> SyncResult:
 
         result.files_checked = len(preview_files)
 
-        # Find orphans
+        # Find orphans; a file can also wait for its entry in the database
+        preview_paths |= pending_paths()
         orphans: list[str] = []
         for file_path in preview_files:
             if file_path not in preview_paths:

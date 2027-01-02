@@ -47,6 +47,8 @@ class ModelStatusTypesEnum(str, Enum):
     training = "training"
     complete = "complete"
     failed = "failed"
+    # training could not download the weights it starts from
+    no_base_weights = "no_base_weights"
 
 
 class JobStatusTypesEnum(str, Enum):
