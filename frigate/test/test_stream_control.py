@@ -1,0 +1,470 @@
+"""Sign-out, password, role, and deletion end the streams that are still open."""
+
+import base64
+import os
+import socket
+import threading
+import time
+import unittest
+from unittest.mock import MagicMock, patch
+from wsgiref.simple_server import make_server
+
+from ws4py.client.threadedclient import WebSocketClient
+from ws4py.server.wsgirefserver import (
+    WebSocketWSGIHandler,
+    WebSocketWSGIRequestHandler,
+    WSGIServer,
+)
+from ws4py.server.wsgiutils import WebSocketWSGIApplication
+from ws4py.websocket import WebSocket as Ws4pyWebSocket
+
+import frigate.stream_control as stream_control
+from frigate.api.auth import create_encoded_jwt
+from frigate.const import JWT_SECRET_ENV_VAR
+from frigate.output import stream_relay
+from frigate.output.stream_relay import (
+    SUPPORTED_PROTOCOLS,
+    _go2rtc_api_base,
+    make_relay_app,
+    serve_relay,
+)
+from frigate.stream_control import (
+    CLOSE_STREAMS_TOPIC,
+    StreamRegistry,
+    close_streams_event,
+    end_streams,
+    identity_from_environ,
+)
+from frigate.test.http_api.base_http_test import AuthTestClient
+from frigate.test.http_api.test_http_auth_sessions import SessionTestCase
+
+
+class TestRegistry(unittest.TestCase):
+    def test_close_by_session_leaves_other_sessions(self):
+        registry = StreamRegistry()
+        closed = []
+        for kind, session in (("a", "s1"), ("b", "s2"), ("c", None)):
+            registry.register(kind, "alice", session, lambda k=kind: closed.append(k))
+        registry.register("other", "bob", "s9", lambda: closed.append("bob"))
+
+        assert registry.close_matching("alice", "s1") == 1
+        assert closed == ["a"]
+        assert len(registry) == 3
+
+    def test_close_by_user_closes_every_session(self):
+        registry = StreamRegistry()
+        closed = []
+        registry.register("a", "alice", "s1", lambda: closed.append("a"))
+        registry.register("b", "alice", None, lambda: closed.append("b"))
+        registry.register("c", "bob", "s1", lambda: closed.append("bob"))
+
+        assert registry.close_matching("alice") == 2
+        assert sorted(closed) == ["a", "b"]
+        assert len(registry) == 1
+
+    def test_unregister_keeps_it_open(self):
+        registry = StreamRegistry()
+        closed = []
+        unregister = registry.register("a", "alice", "s1", lambda: closed.append("a"))
+        unregister()
+        assert registry.close_matching("alice", "s1") == 0
+        assert closed == []
+
+    def test_a_close_error_does_not_stop_the_others(self):
+        registry = StreamRegistry()
+
+        def bad():
+            raise RuntimeError("stuck client")
+
+        closed = []
+        registry.register("a", "alice", "s1", bad)
+        registry.register("b", "alice", "s1", lambda: closed.append("b"))
+        assert registry.close_matching("alice", "s1") == 2
+        assert closed == ["b"]
+
+
+class TestEndStreams(unittest.TestCase):
+    def test_local_close_and_one_message(self):
+        registry = StreamRegistry()
+        stream_control.the_registry = registry
+        closed = []
+        registry.register("a", "alice", "s1", lambda: closed.append("a"))
+        publisher = MagicMock()
+
+        end_streams(publisher, "alice", "s1")
+
+        assert closed == ["a"]
+        publisher.publish.assert_called_once_with(
+            CLOSE_STREAMS_TOPIC, close_streams_event("alice", "s1")
+        )
+        stream_control.the_registry = None
+
+    def test_no_publisher_only_closes_local(self):
+        stream_control.the_registry = StreamRegistry()
+        closed = []
+        stream_control.the_registry.register(
+            "a", "alice", "s1", lambda: closed.append("a")
+        )
+        end_streams(None, "alice", "s1")
+        assert closed == ["a"]
+        stream_control.the_registry = None
+
+    def test_identity_from_environ(self):
+        assert identity_from_environ(None) == (None, None)
+        assert identity_from_environ({}) == (None, None)
+        assert identity_from_environ(
+            {"HTTP_REMOTE_USER": "alice", "HTTP_REMOTE_SESSION": "s1"}
+        ) == ("alice", "s1")
+        assert identity_from_environ({"HTTP_REMOTE_USER": ""}) == (None, None)
+
+
+class TestRelayApp(unittest.TestCase):
+    def test_supported_protocols_cover_the_ui(self):
+        assert "mse" in SUPPORTED_PROTOCOLS
+        assert "webrtc" in SUPPORTED_PROTOCOLS
+
+    def test_go2rtc_api_base_defaults_and_custom_listen(self):
+        class FakeGo2rtc:
+            def __init__(self, api):
+                self._api = api
+
+            def model_dump(self):
+                return {"api": self._api}
+
+        class FakeConfig:
+            def __init__(self, api):
+                self.go2rtc = FakeGo2rtc(api)
+
+        assert _go2rtc_api_base(FakeConfig(None)) == "http://127.0.0.1:1984"
+        assert (
+            _go2rtc_api_base(FakeConfig({"listen": "127.0.0.1:2999"}))
+            == "http://127.0.0.1:2999"
+        )
+        assert (
+            _go2rtc_api_base(FakeConfig({"listen": ":2999"})) == "http://127.0.0.1:2999"
+        )
+        assert (
+            _go2rtc_api_base(FakeConfig({"listen": "0.0.0.0:2999"}))
+            == "http://127.0.0.1:2999"
+        )
+
+
+class TestRelayServeGuards(unittest.TestCase):
+    """A dead serving loop is logged and reported; a clean stop is quiet."""
+
+    def test_serve_loop_failure_is_logged_and_reported(self):
+        fatal = []
+        with patch.object(
+            stream_relay.WSGIServer,
+            "serve_forever",
+            side_effect=RuntimeError("boom"),
+        ):
+            with patch.object(stream_relay.logger, "exception") as log_exception:
+                server = serve_relay(
+                    "http://127.0.0.1:1984",
+                    StreamRegistry(),
+                    0,
+                    on_fatal=lambda: fatal.append(True),
+                )
+                time.sleep(0.5)
+        # shutdown() would wait for a serve_forever that never ran; the loop
+        # is already dead here, so only the manager and the socket need a stop
+        server.manager.stop()
+        server.manager.join(timeout=5)
+        server.server_close()
+        self.assertEqual(fatal, [True])
+        messages = [call.args[0] for call in log_exception.call_args_list]
+        self.assertTrue(
+            any("stopped unexpectedly" in str(m) for m in messages),
+            f"no unexpected-stop log among {messages}",
+        )
+
+    def test_clean_shutdown_reports_nothing(self):
+        fatal = []
+        server = serve_relay(
+            "http://127.0.0.1:1984",
+            StreamRegistry(),
+            0,
+            on_fatal=lambda: fatal.append(True),
+        )
+        server.shutdown()
+        server.manager.stop()
+        server.manager.join(timeout=5)
+        server.server_close()
+        self.assertEqual(fatal, [])
+
+
+class TestCloseDuringConnect(unittest.TestCase):
+    """A session end that lands between register and connect still closes."""
+
+    def _start_upstream(self):
+        upstream = make_server(
+            "127.0.0.1",
+            0,
+            server_class=WSGIServer,
+            handler_class=WebSocketWSGIRequestHandler,
+            app=WebSocketWSGIApplication(handler_cls=Ws4pyWebSocket),
+        )
+        upstream.initialize_websockets_manager()
+        threading.Thread(target=upstream.serve_forever, daemon=True).start()
+        return upstream
+
+    def _start_relay(self, registry, upstream):
+        app = make_relay_app(f"http://127.0.0.1:{upstream.server_address[1]}", registry)
+        WebSocketWSGIHandler.http_version = "1.1"
+        relay = make_server(
+            "127.0.0.1",
+            0,
+            server_class=WSGIServer,
+            handler_class=WebSocketWSGIRequestHandler,
+            app=app,
+        )
+        relay.initialize_websockets_manager()
+        threading.Thread(target=relay.serve_forever, daemon=True).start()
+        return relay
+
+    def test_session_end_during_connect_closes_the_stream(self):
+        registry = StreamRegistry()
+        upstream = self._start_upstream()
+        relay = self._start_relay(registry, upstream)
+        closed = threading.Event()
+
+        class Client(WebSocketClient):
+            def closed(self, code, reason=None):
+                closed.set()
+
+        original_connect = stream_relay._Upstream.connect
+
+        def connect_after_ending_session(upstream_ws):
+            # the session ends in the middle of the upstream connect
+            registry.close_matching("alice", "s1")
+            original_connect(upstream_ws)
+
+        client = Client(
+            f"ws://127.0.0.1:{relay.server_address[1]}/api/ws?src=cam",
+            protocols=["mse"],
+            headers=[("Remote-User", "alice"), ("Remote-Session", "s1")],
+        )
+        try:
+            with patch.object(
+                stream_relay._Upstream, "connect", connect_after_ending_session
+            ):
+                client.connect()
+                self.assertTrue(
+                    closed.wait(5),
+                    "the stream stayed open after its session ended",
+                )
+            self.assertEqual(len(registry), 0)
+        finally:
+            try:
+                client.close()
+            except Exception:
+                pass
+            relay.shutdown()
+            relay.manager.stop()
+            relay.manager.join(timeout=5)
+            upstream.shutdown()
+            upstream.manager.stop()
+            upstream.manager.join(timeout=5)
+
+    def test_failed_connect_leaves_no_registration(self):
+        registry = StreamRegistry()
+        # nothing listens on this port
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        dead_port = probe.getsockname()[1]
+        probe.close()
+
+        app = make_relay_app(f"http://127.0.0.1:{dead_port}", registry)
+        WebSocketWSGIHandler.http_version = "1.1"
+        relay = make_server(
+            "127.0.0.1",
+            0,
+            server_class=WSGIServer,
+            handler_class=WebSocketWSGIRequestHandler,
+            app=app,
+        )
+        relay.initialize_websockets_manager()
+        threading.Thread(target=relay.serve_forever, daemon=True).start()
+
+        # a raw-socket websocket handshake instead of the ws4py client: the
+        # relay closes the connection the moment the upstream connect fails,
+        # and a close racing the ws4py client handshake intermittently kills
+        # the test with an AttributeError inside ws4py
+        key = base64.b64encode(os.urandom(16)).decode()
+        request = (
+            "GET /api/ws?src=cam HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            "Sec-WebSocket-Version: 13\r\n"
+            "Sec-WebSocket-Protocol: mse\r\n"
+            "Remote-User: alice\r\n"
+            "Remote-Session: s1\r\n"
+            "\r\n"
+        )
+        sock = socket.create_connection(
+            ("127.0.0.1", relay.server_address[1]), timeout=5
+        )
+        try:
+            sock.sendall(request.encode())
+            sock.settimeout(5)
+            buffer = b""
+            close_seen = False
+            while not close_seen:
+                try:
+                    chunk = sock.recv(4096)
+                except TimeoutError:
+                    self.fail(
+                        "the relay kept the connection open after the upstream failed"
+                    )
+                if not chunk:
+                    self.fail("the relay closed the socket without a close frame")
+                buffer += chunk
+                if b"\r\n\r\n" not in buffer:
+                    continue
+                headers, _, frames = buffer.partition(b"\r\n\r\n")
+                status = headers.split(b"\r\n", 1)[0]
+                if not status.startswith(b"HTTP/1.1 101"):
+                    self.fail(f"unexpected handshake response: {headers!r}")
+                # server-to-client frames carry no mask
+                pos = 0
+                while pos + 2 <= len(frames):
+                    opcode = frames[pos] & 0x0F
+                    length = frames[pos + 1] & 0x7F
+                    header = 2
+                    if length == 126:
+                        if pos + 4 > len(frames):
+                            break
+                        length = int.from_bytes(frames[pos + 2 : pos + 4], "big")
+                        header = 4
+                    elif length == 127:
+                        if pos + 10 > len(frames):
+                            break
+                        length = int.from_bytes(frames[pos + 2 : pos + 10], "big")
+                        header = 10
+                    if pos + header + length > len(frames):
+                        break
+                    payload = frames[pos + header : pos + header + length]
+                    if opcode == 8:
+                        # echo the close so the server side cleans up promptly
+                        mask = os.urandom(4)
+                        echoed = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+                        sock.sendall(bytes([0x88, 0x80 | len(echoed)]) + mask + echoed)
+                        close_seen = True
+                        break
+                    pos += header + length
+            self.assertEqual(len(registry), 0)
+        finally:
+            sock.close()
+            relay.shutdown()
+            relay.manager.stop()
+            relay.manager.join(timeout=5)
+
+
+@patch.dict(os.environ, {JWT_SECRET_ENV_VAR: "test-secret"})
+class TestAuthEndsStreams(SessionTestCase):
+    """The four account events close streams; nothing else does."""
+
+    def setUp(self):
+        super().setUp()
+        self.registry = StreamRegistry()
+        stream_control.the_registry = self.registry
+        self.addCleanup(setattr, stream_control, "the_registry", None)
+
+    def _create_app(self):
+        from frigate.test.http_api.base_http_test import open_test_action_log
+
+        app = super()._create_app()
+        # user.create and the other user changes are strict actions
+        app.action_log = open_test_action_log(self)
+        return app
+
+    def _register(self, user="admin", session="s1"):
+        """An open stream of the user, as the program websocket would hold it."""
+        closed = []
+        self.registry.register("websocket", user, session, lambda: closed.append(True))
+        return closed
+
+    def _make_bob(self, client):
+        response = client.post(
+            "/users",
+            json={
+                "username": "bob",
+                "password": "a-valid-password-1",
+                "role": "viewer",
+            },
+        )
+        assert response.status_code == 200
+
+    def test_auth_names_the_session(self):
+        app = self._create_app()
+        token = create_encoded_jwt(
+            "admin",
+            "admin",
+            int(time.time()) + 3600,
+            app.jwt_token,
+            sid="session-1",
+        )
+        with AuthTestClient(app) as client:
+            response = self._auth(client, token)
+        assert response.status_code == 202
+        assert response.headers["remote-session"] == "session-1"
+
+    def test_logout_closes_only_that_session(self):
+        app = self._create_app()
+        token = self._token(app, sid="session-1")
+        mine = self._register(session="session-1")
+        other = self._register(session="session-2")
+
+        with AuthTestClient(app) as client:
+            client.cookies.set("frigate_token", token)
+            assert client.get("/logout", follow_redirects=False).status_code == 303
+
+        assert mine == [True]
+        assert other == []
+
+    def test_password_change_closes_every_session_of_the_user(self):
+        app = self._create_app()
+        mine = self._register(user="bob", session="s1")
+        mine_too = self._register(user="bob", session="s2")
+        other = self._register(user="admin", session="s9")
+
+        with AuthTestClient(app) as client:
+            self._make_bob(client)
+            assert (
+                client.put(
+                    "/users/bob/password", json={"password": "a-new-password-12"}
+                ).status_code
+                == 200
+            )
+
+        assert mine == [True] and mine_too == [True]
+        assert other == []
+
+    def test_role_change_and_deletion_close_the_streams(self):
+        app = self._create_app()
+
+        changed = self._register(user="bob", session="s1")
+        with AuthTestClient(app) as client:
+            self._make_bob(client)
+            assert (
+                client.put("/users/bob/role", json={"role": "admin"}).status_code == 200
+            )
+        assert changed == [True]
+
+        deleted = self._register(user="bob", session="s1")
+        with AuthTestClient(app) as client:
+            assert client.delete("/users/bob").status_code == 200
+        assert deleted == [True]
+
+    def test_nothing_else_closes_streams(self):
+        """A network hiccup or an unrelated request must not sign anybody out."""
+        app = self._create_app()
+        open_streams = self._register()
+
+        with AuthTestClient(app) as client:
+            assert client.get("/profile").status_code == 200
+
+        assert open_streams == []
