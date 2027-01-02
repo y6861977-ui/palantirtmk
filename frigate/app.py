@@ -17,6 +17,8 @@ import uvicorn
 from peewee import PeeweeException, SqliteDatabase
 from peewee_migrate import Router
 
+import frigate.comms.ws
+import frigate.stream_control as stream_control
 from frigate.action_log import ActionLogError, NewActionLogEntry
 from frigate.action_log.commands import CommandLog
 from frigate.action_log.exports import close_unfinished_exports
@@ -105,6 +107,7 @@ from frigate.review.review import ReviewProcess
 from frigate.stats.emitter import StatsEmitter
 from frigate.stats.util import stats_init
 from frigate.storage import StorageMaintainer
+from frigate.stream_control import StreamRegistry
 from frigate.timeline import TimelineProcessor
 from frigate.track.object_processing import TrackedObjectProcessor
 from frigate.util.builtin import empty_and_close_queue
@@ -457,6 +460,13 @@ class FrigateApp:
 
         if notification_cameras:
             comms.append(WebPushClient(self.config, self.stop_event))
+
+        # the registry of this process: user requests close the matching
+        # program websockets directly, the relay and jsmpeg answer the
+        # config-publisher message
+        self.stream_registry = StreamRegistry()
+        stream_control.the_registry = self.stream_registry
+        frigate.comms.ws.WebSocket.stream_registry = self.stream_registry
 
         websocket_client = WebSocketClient(self.config)
         websocket_client.command_log = self.command_log
