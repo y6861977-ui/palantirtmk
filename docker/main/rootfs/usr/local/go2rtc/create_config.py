@@ -67,16 +67,27 @@ elif go2rtc_config["log"].get("format") is None:
 if go2rtc_config.get("webrtc") is None:
     go2rtc_config["webrtc"] = {}
 
+
 if go2rtc_config["webrtc"].get("candidates") is None:
+    # The address must be one a browser can actually reach. Inside a Docker
+    # container the local addresses are the container's own - never offer
+    # those as if they worked. So the generated list holds only what an
+    # installer or administrator set; the address under which the browser
+    # reached the page is added to every WebRTC answer by the stream relay
+    # (nginx forwards it as Remote-Dest), which stays right when DHCP gives
+    # the computer another address and when it has several network cards.
     default_candidates = []
-    # use internal candidate if it was discovered when running through the add-on
+    # set by the installer (the kit compose) or the add-on: advertised first
     internal_candidate = os.environ.get("FRIGATE_GO2RTC_WEBRTC_CANDIDATE_INTERNAL")
     if internal_candidate is not None:
         default_candidates.append(internal_candidate)
-    # should set default stun server so webrtc can work
-    default_candidates.append("stun:8555")
 
     go2rtc_config["webrtc"]["candidates"] = default_candidates
+
+# the browser asks no third-party STUN server with an empty list; go2rtc
+# defaults to STUN servers of third parties when the key is missing
+if go2rtc_config["webrtc"].get("ice_servers") is None:
+    go2rtc_config["webrtc"]["ice_servers"] = []
 
 if go2rtc_config.get("rtsp", {}).get("username") is not None:
     go2rtc_config["rtsp"]["username"] = substitute_frigate_vars(
@@ -193,9 +204,11 @@ if config.get("birdseye", {}).get("restream", False):
 
 # The run script removes the old file first. Exclusive create never follows a
 # link the go2rtc user planted in sticky /dev/shm. The config contains camera
-# credentials, so it is not world-readable.
+# credentials, so it is not world-readable. Tests redirect the path so that
+# parallel runs never share one file.
+output_path = os.environ.get("GO2RTC_CONFIG_FILE", "/dev/shm/go2rtc.yaml")
 fd = os.open(
-    "/dev/shm/go2rtc.yaml",
+    output_path,
     os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
     0o640,
 )

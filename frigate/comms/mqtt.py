@@ -16,6 +16,7 @@ from paho.mqtt.enums import CallbackAPIVersion
 from frigate.action_log.commands import CommandLog
 from frigate.comms.base_communicator import Communicator
 from frigate.config import FrigateConfig, birdseye_modes_to_mqtt_payload
+from frigate.const import PRODUCT_NAME
 
 if TYPE_CHECKING:
     from frigate.comms.dispatcher import Dispatcher
@@ -377,7 +378,7 @@ class MqttClient(Communicator):
                     break
         except Exception:
             logger.warning(
-                "MQTT is dormant and the broker could not be told Frigate is offline",
+                f"MQTT is dormant and the broker could not be told {PRODUCT_NAME} is offline",
                 exc_info=True,
             )
 
