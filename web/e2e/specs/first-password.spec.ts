@@ -8,6 +8,7 @@
 
 import { test, expect, type FrigateApp } from "../fixtures/frigate-test";
 import { adminProfile } from "../fixtures/mock-data/profile";
+import { PRODUCT_NAME } from "../../src/branding";
 
 const OLD = "0123456789abcdef0123456789abcdef";
 const NEW = "sunny-Harbor-92-lamp";
@@ -88,7 +89,12 @@ class FirstPasswordServer {
       if (body.password === "password1234") {
         return route.fulfill({
           status: 400,
-          json: { message: "Too easy", reason: "predictable" },
+          // the real text, which the interface also translates on its own
+          json: {
+            message:
+              "Password is too common; choose a less predictable password",
+            reason: "predictable",
+          },
         });
       }
       this.required = false;
@@ -143,6 +149,9 @@ test.describe("First password @high @mobile", () => {
     await page.getByRole("button", { name: "Login" }).click();
 
     await expect(title(frigateApp)).toBeVisible();
+    await expect(page.getByText(PRODUCT_NAME, { exact: true })).toBeVisible();
+    await expect(page.locator("main [data-product-mark]")).toBeVisible();
+    await expect(page.locator("body")).not.toContainText(/frigate/i);
     await expect(page).toHaveURL("/");
     await expect(page.locator("#pageRoot")).toHaveCount(0);
     await page.waitForLoadState("networkidle");
