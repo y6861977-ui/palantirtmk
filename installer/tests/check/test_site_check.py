@@ -358,6 +358,78 @@ class TestCheck(Base):
                 self.world.faults.clear()
                 self.assertEqual(self.check(fault)[title]["result"], "not_checked")
 
+    def test_answers_of_another_form(self) -> None:
+        """Nothing stops, and the camera with the good answers is still checked."""
+        streams = "Камера «sklad»: потоки"
+        gaps = "Камера «sklad»: запись без пропусков за 24 ч"
+        good = "Камера «Касса <1>»: запись без пропусков за 24 ч"
+        now = time.time()
+        stats, whole = self.world.stats(), {"start_time": now - 90000, "end_time": now}
+        for part, body, title in (
+            ("sklad/recordings/coverage", {"spans": [{"start_time": now}]}, gaps),
+            ("sklad/recordings/coverage", {"spans": [whole, None]}, gaps),
+            ("sklad/recordings/coverage", {"spans": [{**whole, "end_time": []}]}, gaps),
+            ("sklad/recordings/coverage", ["spans"], gaps),
+            ("sklad/recordings/summary", [], gaps),
+            ("sklad/recordings/summary", [{"hours": []}], gaps),
+            ("sklad/recordings/summary", [{"day": "2027-01-02"}], gaps),
+            ("sklad/recordings/summary", [None], gaps),
+            ("paths=camera:sklad", [None, None], streams),
+            ("paths=camera:sklad", [{"return_code": 0, "stdout": "x"}] * 2, streams),
+            ("/api/stats", {}, "Место и срок архива"),
+            ("/api/stats", {"service": None, "cameras": {}}, "Место и срок архива"),
+            (
+                "/api/stats",
+                {**stats, "service": {"storage": {"/dev/shm": 5}}},
+                "Процессор и память",
+            ),
+            ("/api/stats", {**stats, "cameras": []}, gaps),
+            ("/api/recordings/storage", {"sklad": 5}, "Место и срок архива"),
+            ("/api/recordings/storage", {"sklad": 5}, "Скорость диска записей"),
+            ("/api/action_log/status", {"check": None}, "Журнал действий"),
+            ("/api/config", {"cameras": None}, "Камеры и потоки"),
+            ("/api/config", {"cameras": {"sklad": None}}, "Запись и архив"),
+        ):
+            with self.subTest(part=part, body=body):
+                self.world.odd = {part: body}
+                rows = self.check()
+                self.assertEqual(rows[title]["result"], "not_checked", rows[title])
+                self.assertIn("Итог", self.page())
+                if "sklad" in part:
+                    self.assertEqual(rows[good]["result"], "passed")
+                self.assertEqual(self.results("failed"), [])
+
+    def test_damaged_notes(self) -> None:
+        self.check()
+        last = sc.read_json(f"{self.state}/last.json", {})
+        row = dict(last["rows"][0])
+        run = {"kind": "disk", "began": time.time(), "row": row}
+        for name, content, word in (
+            ("last", {"at": 5, "hours": 24}, "сохранённые результаты повреждены"),
+            ("last", {**last, "rows": [{}]}, "сохранённые результаты повреждены"),
+            ("last", {**last, "at": "x"}, "сохранённые результаты повреждены"),
+            (
+                "last",
+                {**last, "rows": [{**row, "result": "failed"}]},
+                "сохранённые результаты повреждены",
+            ),
+            ("last", [], "сохранённые результаты повреждены"),
+            ("tests", {"kind": "disk"}, "прошлых испытаний повреждена"),
+            ("tests", [run, {**run, "row": {}}], "прошлых испытаний повреждена"),
+            ("tests", [run, 5], "прошлых испытаний повреждена"),
+            ("answers", [], "никто не ответил"),
+            ("answers", {"live": 5, "ports": {"at": 5}}, "никто не ответил"),
+            ("answers", {"live": {"at": None, "value": True}}, "никто не ответил"),
+        ):
+            with self.subTest(name=name, content=content):
+                path = f"{self.state}/{name}.json"
+                held = sc.read_json(path, [])
+                sc.write_text(path, json.dumps(content))
+                self.run_tool("report")
+                self.assertIn(word, self.page())
+                self.assertNotIn("Все проверки пройдены", self.page())
+                sc.write_text(path, json.dumps(held))
+
     def test_start_without_sign_in(self) -> None:
         title = "Запуск без входа пользователя"
         boot = int(self.facts["BOOT_TIME"])
@@ -612,6 +684,49 @@ class TestBeforeAfter(Base):
         self.assertEqual(self.code, 1)
         self.run_tool("report")
         self.assertIn("начато и не закончено", self.page())
+
+    def test_damaged_state_before_a_test(self) -> None:
+        self.begin("disk", 7200)
+        path = f"{self.state}/before-disk.json"
+        whole = sc.read_json(path, {})
+        for key in ("at", "space", "cameras", "log"):
+            for content in (
+                {k: v for k, v in whole.items() if k != key},
+                {**whole, key: "x"},
+            ):
+                with self.subTest(key=key, there=key in content):
+                    sc.write_text(path, json.dumps(content))
+                    self.assertEqual(self.finish("disk"), {})
+                    self.assertEqual(self.code, 1)
+                    self.assertIn("повреждена. Начните снова", self.screen)
+        # without the clock the rest is still compared
+        sc.write_text(path, json.dumps({**whole, "clock": None}))
+        self.assertEqual(self.finish("disk")["result"], "not_checked")
+
+    def test_damaged_history_is_kept(self) -> None:
+        self.space(500_000, 0)
+        sc.write_text(f"{self.state}/tests.json", "{ not json")
+        self.begin("disk", 7200)
+        self.space(2_000, 499_000)
+        self.delete_oldest()
+        self.assertEqual(self.finish("disk")["result"], "passed")
+        self.assertIn("прошлых испытаний повреждена", self.page())
+
+    def test_answers_of_another_form(self) -> None:
+        for part, body in (
+            ("sklad/recordings/coverage", {"spans": [{}]}),
+            ("sklad/recordings/summary", [{}]),
+        ):
+            with self.subTest(part):
+                self.space(500_000, 0)
+                self.world.odd = {}
+                self.begin("disk", 7200)
+                self.space(2_000, 499_000)
+                self.delete_oldest()
+                self.world.odd = {part: body}
+                row = self.finish("disk")
+                self.assertEqual(row["problems"], [])
+                self.assertIn("Касса", " ".join(row["found"]))
 
     def test_after_without_before(self) -> None:
         self.assertEqual(self.finish("disk"), {})

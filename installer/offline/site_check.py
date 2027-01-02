@@ -21,8 +21,10 @@ import socket
 import ssl
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
+from functools import partial
 from typing import Any
 from urllib.parse import quote, urljoin
 
@@ -57,6 +59,8 @@ DISK_TEST_MB = 256
 MAX_WAL_MB = 100
 MAX_RTC_SECONDS = 60
 MAX_BACKUP_HOURS = 50
+# what an answer of an unexpected form leads to
+ODD = (AttributeError, IndexError, KeyError, OverflowError, TypeError, ValueError)
 OPEN_PORTS = (8971, 8555)
 CLOSED_PORTS = (5000, 8554)
 
@@ -182,6 +186,16 @@ class Row:
         return {**asdict(self), "result": self.result}
 
 
+def measured(number_: str, title: str, measure: Callable[[], Row]) -> Row:
+    """The row of a measurement; an answer nobody expected is "not checked"."""
+    try:
+        return measure()
+    except ODD:
+        row = Row(number_, title)
+        row.skip("программа ответила не так, как ожидалось")
+        return row
+
+
 # ---------------------------------------------------------------------------
 # small helpers
 # ---------------------------------------------------------------------------
@@ -211,7 +225,7 @@ def number(value: Any) -> float | None:
         return None
     try:
         result = float(value)
-    except ValueError:
+    except (OverflowError, ValueError):
         return None
     return result if math.isfinite(result) else None
 
@@ -223,6 +237,99 @@ def read_json(path: str, default: Any) -> Any:
             return json.load(file)
     except (OSError, ValueError):
         return default
+
+
+def is_moment(value: Any) -> bool:
+    """A time that can be printed."""
+    moment = number(value)
+    return moment is not None and 0 < moment < 1e10 and not isinstance(value, str)
+
+
+def is_row(value: Any) -> bool:
+    """A row as Row.as_dict() writes it."""
+    return (
+        isinstance(value, dict)
+        and all(isinstance(value.get(k), str) for k in ("number", "title", "who"))
+        and all(
+            isinstance(value.get(key), list)
+            and all(isinstance(text, str) for text in value[key])
+            for key in ("found", "problems", "advice", "skipped")
+        )
+        and isinstance(value.get("measured"), int)
+        and value.get("result") in WORDS
+        # a failure has to say what is wrong and what to do
+        and (value["result"] != FAILED or bool(value["problems"] and value["advice"]))
+    )
+
+
+def is_run(value: Any) -> bool:
+    """A finished test as finish_test() returns it."""
+    return (
+        isinstance(value, dict)
+        and value.get("kind") in TESTS
+        and is_moment(value.get("began"))
+        and is_row(value.get("row"))
+    )
+
+
+def read_last(state: str) -> dict[str, Any] | None:
+    """The last full check; empty if there was none, None if it is damaged."""
+    path = os.path.join(state, "last.json")
+    if not os.path.exists(path):
+        return {}
+    last = read_json(path, None)
+    if (
+        isinstance(last, dict)
+        and isinstance(last.get("rows"), list)
+        and all(is_row(row) for row in last["rows"])
+        and is_moment(last.get("at"))
+        and number(last.get("hours")) is not None
+    ):
+        return last
+    return None
+
+
+def read_runs(state: str) -> list[Any]:
+    """The finished tests; what is damaged stays in the list as it is."""
+    path = os.path.join(state, "tests.json")
+    runs = read_json(path, None if os.path.exists(path) else [])
+    return runs if isinstance(runs, list) else [runs]
+
+
+def read_answers(state: str) -> dict[str, Any]:
+    """The answers of the person; a damaged one counts as not given."""
+    answers = read_json(os.path.join(state, "answers.json"), {})
+    if not isinstance(answers, dict):
+        return {}
+    return {
+        key: held
+        for key, held in answers.items()
+        if isinstance(held, dict)
+        and is_moment(held.get("at"))
+        and isinstance(held.get("value"), dict if key == "ports" else bool)
+    }
+
+
+def read_pending(state: str, kind: str) -> dict[str, Any] | None:
+    """The state before a test, or None if it is missing or damaged."""
+    pending = read_json(os.path.join(state, f"before-{kind}.json"), None)
+    try:
+        space = pending["space"]
+        whole = (
+            is_moment(pending["at"])
+            and all(number(space[key]) is not None for key in ("free", "fill"))
+            and isinstance(pending["log"], int | None)
+            and bool(pending["cameras"])
+            and all(
+                isinstance(camera["title"], str)
+                and isinstance(camera["recording"], bool)
+                and (camera["oldest"] is None or is_moment(camera["oldest"]))
+                for camera in pending["cameras"].values()
+            )
+        )
+    except ODD:
+        return None
+    return pending if whole else None
 
 
 def write_text(path: str, text: str) -> None:
@@ -442,10 +549,12 @@ def coverage(
         )
         if not isinstance(content, dict) or not isinstance(content.get("spans"), list):
             return None
-        spans += [
-            (float(span["start_time"]), float(span["end_time"]))
-            for span in content["spans"]
-        ]
+        for span in content["spans"]:
+            held = span if isinstance(span, dict) else {}
+            begin, end = number(held.get("start_time")), number(held.get("end_time"))
+            if begin is None or end is None:
+                return None
+            spans.append((begin, end))
         after = until
     return spans
 
@@ -456,11 +565,14 @@ def hours_recorded(site: Site, camera: str) -> dict[float, float] | None:
     if not isinstance(days, list):
         return None
     hours = {}
-    for day in days:
-        midnight = datetime.fromisoformat(day["day"]).replace(tzinfo=UTC)
-        for hour in day.get("hours", []):
-            begin = midnight.timestamp() + int(hour["hour"]) * 3600
-            hours[begin] = number(hour.get("duration")) or 0.0
+    try:
+        for day in days:
+            midnight = datetime.fromisoformat(day["day"]).replace(tzinfo=UTC)
+            for hour in day["hours"]:
+                begin = midnight.timestamp() + int(hour["hour"]) * 3600
+                hours[begin] = float(hour["duration"])
+    except ODD:
+        return None
     return hours
 
 
@@ -583,6 +695,17 @@ class Look:
         return [value for value in found if value is not None]
 
 
+def read_config(site: Site) -> dict[str, Any] | None:
+    """The settings, or None if they do not name the cameras."""
+    config = site.get("/api/config")
+    cameras = config.get("cameras") if isinstance(config, dict) else None
+    if not isinstance(cameras, dict):
+        return None
+    if not all(isinstance(camera, dict) for camera in cameras.values()):
+        return None
+    return config
+
+
 def title_of(name: str, camera: dict[str, Any]) -> str:
     """The name people see."""
     return f"Камера «{camera.get('friendly_name') or name}»"
@@ -590,8 +713,8 @@ def title_of(name: str, camera: dict[str, Any]) -> str:
 
 def look(site: Site, seconds: int) -> Look | None:
     """Collect settings, and the load over some time."""
-    config = site.get("/api/config")
-    if not isinstance(config, dict):
+    config = read_config(site)
+    if config is None:
         return None
     say(f"Измеряю нагрузку и кадры, {seconds} секунд...")
     samples = []
@@ -773,8 +896,10 @@ def check_recording(
         return row, []
     first = min(begin for begin, _ in spans)
     started = after
+    if not known:
+        row.skip("программа не назвала, с какого времени есть архив")
     # no older video at all: the camera was added later, that is not a hole
-    if first - after > GAP_SECONDS and min(known) > after - 3600:
+    if first - after > GAP_SECONDS and min(known, default=after) > after - 3600:
         older = coverage(site, name, after - 7200, after)
         if older is None or not older:
             started = first
@@ -1319,8 +1444,8 @@ def begin_test(
     kind: str, site: Site, facts: dict[str, str], state: str, archive: str
 ) -> int:
     """Keep the state before a test and tell the person what to do."""
-    config = site.get("/api/config")
-    if not isinstance(config, dict):
+    config = read_config(site)
+    if config is None:
         say("Программа не ответила, испытание не начато.")
         return 1
     now = time.time()
@@ -1454,9 +1579,11 @@ def finish_test(
     human: bool | None,
 ) -> dict[str, Any] | None:
     """Compare with the state before; None if it is too early to judge."""
-    pending = read_json(os.path.join(state, f"before-{kind}.json"), None)
-    if not isinstance(pending, dict):
-        say(f"Сначала нужно: sudo ptmk check before {kind}")
+    pending = read_pending(state, kind)
+    if pending is None:
+        say(
+            f"Запись о начале испытания повреждена. Начните снова: sudo ptmk check before {kind}"
+        )
         return None
     now, at = time.time(), float(pending["at"])
     row = Row(TEST_NUMBERS[kind], TESTS[kind])
@@ -1633,9 +1760,13 @@ def judge_disk(row: Row, pending: dict[str, Any], space: dict[str, float]) -> No
     )
 
 
-def test_rows(runs: list[dict[str, Any]], pending: set[str]) -> list[Row]:
+def test_rows(runs: list[Any], pending: set[str]) -> list[Row]:
     """The rows of the before and after tests for the page."""
     rows = []
+    # a damaged note may have been a failure, so it is said where it belongs
+    lost = [run for run in runs if not is_run(run)]
+    kinds = [run.get("kind") if isinstance(run, dict) else None for run in lost]
+    runs = [run for run in runs if is_run(run)]
     for kind, title in TESTS.items():
         row = Row(TEST_NUMBERS[kind], title)
         mine = [run for run in runs if run.get("kind") == kind]
@@ -1656,6 +1787,8 @@ def test_rows(runs: list[dict[str, Any]], pending: set[str]) -> list[Row]:
         if len(mine) < need:
             text = f"проведено {len(mine)} из {need}" if mine else "не проводилось"
             row.skip(f"{text}, команда: sudo ptmk check before {kind}")
+        if any(of == kind or of not in TESTS for of in kinds):
+            row.skip("запись об одном из прошлых испытаний повреждена")
         if kind in pending:
             row.skip(f"начато и не закончено, команда: sudo ptmk check after {kind}")
         rows.append(row)
@@ -1796,9 +1929,8 @@ def page(
 
 def write_page(state: str, facts: dict[str, str]) -> int:
     """Put the kept results together; returns the number of failures."""
-    last = read_json(os.path.join(state, "last.json"), {})
-    runs = read_json(os.path.join(state, "tests.json"), [])
-    answers = read_json(os.path.join(state, "answers.json"), {})
+    last = read_last(state)
+    runs, answers = read_runs(state), read_answers(state)
     pending = {
         kind
         for kind in TESTS
@@ -1808,8 +1940,12 @@ def write_page(state: str, facts: dict[str, str]) -> int:
         rows = list(last["rows"])
     else:
         empty = Row("1", "Камеры, запись и компьютер")
-        empty.skip("не проверялись, команда: sudo ptmk check")
-        rows = [empty.as_dict()]
+        empty.skip(
+            "не проверялись, команда: sudo ptmk check"
+            if last is not None
+            else "сохранённые результаты повреждены, повторите: sudo ptmk check"
+        )
+        rows, last = [empty.as_dict()], {}
     rows += [row.as_dict() for row in check_ports(facts, answers)]
     rows += [row.as_dict() for row in test_rows(runs, pending)]
     rows += [row.as_dict() for row in person_rows(answers)]
@@ -1835,6 +1971,38 @@ def write_page(state: str, facts: dict[str, str]) -> int:
 # ---------------------------------------------------------------------------
 # commands
 # ---------------------------------------------------------------------------
+def camera_rows(
+    site: Site,
+    name: str,
+    camera: dict[str, Any],
+    seen: Look,
+    now: float,
+    hours: float,
+    facts: dict[str, str],
+) -> list[Row]:
+    """All rows of one camera; a strange answer about it stops nothing else."""
+    title = title_of(name, camera)
+    spans: list[tuple[float, float]] = []
+
+    def recording() -> Row:
+        row, found = check_recording(site, name, camera, seen, now, hours, facts)
+        spans.extend(found)
+        return row
+
+    return [
+        measured(
+            "1", f"{title}: потоки", partial(check_streams, site, name, camera)
+        ),
+        measured("1", f"{title}: кадры", partial(check_frames, name, camera, seen)),
+        measured("13", f"{title}: запись без пропусков за {hours:g} ч", recording),
+        measured(
+            "13",
+            f"{title}: архив открывается",
+            partial(check_archive, site, name, camera, spans),
+        ),
+    ]
+
+
 def full_check(
     site: Site,
     facts: dict[str, str],
@@ -1859,7 +2027,11 @@ def full_check(
     if seen is None:
         for title in ("Камеры и потоки", "Запись и архив", "Место и срок архива"):
             row = Row("1" if title.startswith("К") else "13", title)
-            row.skip("без входа администратора не измеряется")
+            row.skip(
+                "программа не отдала настройки камер"
+                if signed_in
+                else "без входа администратора не измеряется"
+            )
             rows.append(row)
     else:
         now = time.time()
@@ -1872,21 +2044,35 @@ def full_check(
         rows.append(check_count(seen, expected))
         for name, camera in seen.cameras.items():
             say(f"Проверяю: {title_of(name, camera)}")
-            rows.append(check_streams(site, name, camera))
-            rows.append(check_frames(name, camera, seen))
-            row, spans = check_recording(
-                site, name, camera, seen, now, hours, facts
-            )
-            rows += [row, check_archive(site, name, camera, spans)]
-        rows += [check_space(site, seen), check_load(seen)]
-        row, zone = check_action_log(site, args.log_wait)
+            rows += camera_rows(site, name, camera, seen, now, hours, facts)
+        rows += [
+            measured("13", "Место и срок архива", partial(check_space, site, seen)),
+            measured("13", "Процессор и память", partial(check_load, seen)),
+        ]
+        try:
+            row, zone = check_action_log(site, args.log_wait)
+        except ODD:
+            row = Row("акт", "Журнал действий")
+            row.skip("программа ответила не так, как ожидалось")
         rows.append(row)
-    rows.append(check_disk(args.archive, seen))
+    rows.append(
+        measured(
+            "13", "Скорость диска записей", partial(check_disk, args.archive, seen)
+        )
+    )
     rows.append(check_databases(facts))
     rows += check_clock(facts, zone, phone)
     rows.append(
-        check_start(
-            facts, site if seen else None, seen.cameras if seen else {}, time.time()
+        measured(
+            "4",
+            "Запуск без входа пользователя",
+            partial(
+                check_start,
+                facts,
+                site if seen else None,
+                seen.cameras if seen else {},
+                time.time(),
+            ),
         )
     )
     rows += [check_backup(facts), check_secrets(facts)]
@@ -1932,7 +2118,7 @@ def after(
     if run is None:
         return False
     path = os.path.join(args.state, "tests.json")
-    write_text(path, json.dumps([*read_json(path, []), run], ensure_ascii=False))
+    write_text(path, json.dumps([*read_runs(args.state), run], ensure_ascii=False))
     os.unlink(held)
     say()
     say(f"{TESTS[kind]}: {WORDS[run['row']['result']]}")
@@ -1967,7 +2153,7 @@ def main(argv: list[str] | None = None) -> int:
     facts = read_facts(os.path.join(args.state, "facts.env"))
     site = Site(args.host, args.port, not args.no_tls)
     answers_path = os.path.join(args.state, "answers.json")
-    answers = read_json(answers_path, {})
+    answers = read_answers(args.state)
     try:
         if args.command in ("before", "after") and not args.kind:
             say("Назовите испытание: power, disk, offline или zone.")

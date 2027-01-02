@@ -32,6 +32,8 @@ class World:
         }
         self.seen: list[str] = []
         self.unplayable: list[tuple[float, float]] = []
+        # answers of another form, by a part of the address
+        self.odd: dict[str, Any] = {}
 
     def has(self, fault: str) -> bool:
         """Is this fault switched on? They hit the camera "sklad" only."""
@@ -220,6 +222,9 @@ class Handler(BaseHTTPRequestHandler):
         words = path.strip("/").split("/")
         if path == "/api/profile":
             return self.answer({"username": USER, "role": world.role})
+        for part, body in world.odd.items():
+            if part in unquote(self.path):
+                return self.answer(body)
         if path == "/api/config":
             return self.answer(world.config())
         if path == "/api/stats":
