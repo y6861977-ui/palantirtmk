@@ -1,6 +1,7 @@
 """Sign-out, password, role, and deletion end the streams that are still open."""
 
 import base64
+import contextlib
 import os
 import socket
 import threading
@@ -206,7 +207,9 @@ def raw_ws_close_code(
     intermittently kills a test with an AttributeError inside ws4py, so these
     tests speak the handshake themselves. Raises AssertionError when the
     server leaves the connection open or answers with an unexpected status.
+    The timeout covers the whole call, however much data arrives.
     """
+    deadline = time.monotonic() + timeout
     key = base64.b64encode(os.urandom(16)).decode()
     lines = [
         f"GET {path} HTTP/1.1",
@@ -223,10 +226,13 @@ def raw_ws_close_code(
     sock = socket.create_connection(("127.0.0.1", port), timeout=timeout)
     try:
         sock.sendall("\r\n".join(lines).encode())
-        sock.settimeout(timeout)
         buffer = b""
         while True:
+            remaining = deadline - time.monotonic()
             try:
+                if remaining <= 0:
+                    raise TimeoutError
+                sock.settimeout(remaining)
                 chunk = sock.recv(4096)
             except TimeoutError:
                 raise AssertionError("the relay kept the connection open") from None
@@ -275,23 +281,68 @@ def raw_ws_close_code(
         sock.close()
 
 
+class TestRawClient(unittest.TestCase):
+    def test_the_timeout_covers_a_server_that_keeps_sending(self):
+        server = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(server.close)
+        stop = threading.Event()
+
+        def keep_sending():
+            connection, _ = server.accept()
+            with connection, contextlib.suppress(OSError):
+                connection.recv(4096)
+                connection.sendall(b"HTTP/1.1 101 Switching Protocols\r\n\r\n")
+                while not stop.wait(0.05):
+                    connection.sendall(b"\x82\x01v")
+
+        sender = threading.Thread(target=keep_sending, daemon=True)
+        sender.start()
+        # ends the sender even if the client never gives up
+        limit = threading.Timer(10, stop.set)
+        limit.start()
+        try:
+            with self.assertRaisesRegex(AssertionError, "kept the connection open"):
+                raw_ws_close_code(server.getsockname()[1], timeout=0.5)
+        finally:
+            limit.cancel()
+            stop.set()
+            sender.join(timeout=5)
+
+
 class TestCloseDuringConnect(unittest.TestCase):
-    """A session end that lands between register and connect still closes."""
+    """A session end closes both sides, also between register and connect."""
+
+    def _stop(self, server):
+        server.shutdown()
+        server.manager.stop()
+        server.manager.join(timeout=5)
+        server.server_close()
 
     def _start_upstream(self):
+        self.upstream_opened = opened = threading.Event()
+        self.upstream_closed = closed = threading.Event()
+
+        class Go2rtcSide(Ws4pyWebSocket):
+            def opened(self):
+                opened.set()
+
+            def closed(self, code, reason=None):
+                closed.set()
+
         upstream = make_server(
             "127.0.0.1",
             0,
             server_class=WSGIServer,
             handler_class=WebSocketWSGIRequestHandler,
-            app=WebSocketWSGIApplication(handler_cls=Ws4pyWebSocket),
+            app=WebSocketWSGIApplication(handler_cls=Go2rtcSide),
         )
         upstream.initialize_websockets_manager()
         threading.Thread(target=upstream.serve_forever, daemon=True).start()
+        self.addCleanup(self._stop, upstream)
         return upstream
 
-    def _start_relay(self, registry, upstream):
-        app = make_relay_app(f"http://127.0.0.1:{upstream.server_address[1]}", registry)
+    def _start_relay(self, registry, upstream_port):
+        app = make_relay_app(f"http://127.0.0.1:{upstream_port}", registry)
         WebSocketWSGIHandler.http_version = "1.1"
         relay = make_server(
             "127.0.0.1",
@@ -302,12 +353,13 @@ class TestCloseDuringConnect(unittest.TestCase):
         )
         relay.initialize_websockets_manager()
         threading.Thread(target=relay.serve_forever, daemon=True).start()
+        self.addCleanup(self._stop, relay)
         return relay
 
     def test_session_end_during_connect_closes_the_stream(self):
         registry = StreamRegistry()
         upstream = self._start_upstream()
-        relay = self._start_relay(registry, upstream)
+        relay = self._start_relay(registry, upstream.server_address[1])
 
         original_connect = stream_relay._Upstream.connect
 
@@ -316,25 +368,40 @@ class TestCloseDuringConnect(unittest.TestCase):
             registry.close_matching("alice", "s1")
             original_connect(upstream_ws)
 
-        try:
-            with patch.object(
-                stream_relay._Upstream, "connect", connect_after_ending_session
-            ):
-                code = raw_ws_close_code(
-                    relay.server_address[1],
-                    headers=(("Remote-User", "alice"), ("Remote-Session", "s1")),
-                )
-            self.assertEqual(
-                code, 4000, "the browser side must be told the session ended"
+        with patch.object(
+            stream_relay._Upstream, "connect", connect_after_ending_session
+        ):
+            code = raw_ws_close_code(
+                relay.server_address[1],
+                headers=(("Remote-User", "alice"), ("Remote-Session", "s1")),
             )
-            self.assertEqual(len(registry), 0)
-        finally:
-            relay.shutdown()
-            relay.manager.stop()
-            relay.manager.join(timeout=5)
-            upstream.shutdown()
-            upstream.manager.stop()
-            upstream.manager.join(timeout=5)
+        self.assertEqual(code, 4000, "the browser side must be told the session ended")
+        self.assertEqual(len(registry), 0)
+        self.assertTrue(
+            self.upstream_closed.wait(5),
+            "go2rtc kept its consumer after the session ended",
+        )
+
+    def test_session_end_after_connect_closes_both_sides(self):
+        registry = StreamRegistry()
+        upstream = self._start_upstream()
+        relay = self._start_relay(registry, upstream.server_address[1])
+
+        def end_session():
+            if self.upstream_opened.wait(5):
+                registry.close_matching("alice", "s1")
+
+        ender = threading.Thread(target=end_session, daemon=True)
+        ender.start()
+        code = raw_ws_close_code(
+            relay.server_address[1],
+            headers=(("Remote-User", "alice"), ("Remote-Session", "s1")),
+        )
+        ender.join(timeout=5)
+
+        self.assertEqual(code, 4000)
+        self.assertEqual(len(registry), 0)
+        self.assertTrue(self.upstream_closed.wait(5))
 
     def test_failed_connect_leaves_no_registration(self):
         registry = StreamRegistry()
@@ -344,31 +411,14 @@ class TestCloseDuringConnect(unittest.TestCase):
         dead_port = probe.getsockname()[1]
         probe.close()
 
-        app = make_relay_app(f"http://127.0.0.1:{dead_port}", registry)
-        WebSocketWSGIHandler.http_version = "1.1"
-        relay = make_server(
-            "127.0.0.1",
-            0,
-            server_class=WSGIServer,
-            handler_class=WebSocketWSGIRequestHandler,
-            app=app,
-        )
-        relay.initialize_websockets_manager()
-        threading.Thread(target=relay.serve_forever, daemon=True).start()
+        relay = self._start_relay(registry, dead_port)
 
-        try:
-            code = raw_ws_close_code(
-                relay.server_address[1],
-                headers=(("Remote-User", "alice"), ("Remote-Session", "s1")),
-            )
-            self.assertEqual(
-                code, 1011, "the browser side must be told the stream is gone"
-            )
-            self.assertEqual(len(registry), 0)
-        finally:
-            relay.shutdown()
-            relay.manager.stop()
-            relay.manager.join(timeout=5)
+        code = raw_ws_close_code(
+            relay.server_address[1],
+            headers=(("Remote-User", "alice"), ("Remote-Session", "s1")),
+        )
+        self.assertEqual(code, 1011, "the browser side must be told the stream is gone")
+        self.assertEqual(len(registry), 0)
 
 
 @patch.dict(os.environ, {JWT_SECRET_ENV_VAR: "test-secret"})

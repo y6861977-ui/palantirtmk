@@ -1647,7 +1647,7 @@ def auto_detect_hwaccel() -> str:
 
 
 async def get_video_properties(
-    ffmpeg, url: str, get_duration: bool = False
+    ffmpeg, url: str, get_duration: bool = False, timeout: float = 6
 ) -> dict[str, Any]:
     async def probe_with_ffprobe(
         url: str,
@@ -1688,7 +1688,7 @@ async def get_video_properties(
                 *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
             )
             try:
-                stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=6)
+                stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
             except TimeoutError:
                 logger.info(
                     "ffprobe timed out while probing %s (transport=%s)",
@@ -1742,7 +1742,15 @@ async def get_video_properties(
                 audio_rate,
                 audio_codec,
             )
-        except (json.JSONDecodeError, ValueError, KeyError, sp.SubprocessError):
+        except (
+            json.JSONDecodeError,
+            ValueError,
+            KeyError,
+            sp.SubprocessError,
+            # a ffprobe that is missing or may not be started
+            FileNotFoundError,
+            PermissionError,
+        ):
             return False, 0, 0, None, None, -1, None, None, None
         finally:
             # callers run in a per-cycle event loop, and an ffprobe still

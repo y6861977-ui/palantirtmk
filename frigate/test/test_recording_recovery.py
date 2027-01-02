@@ -85,6 +85,9 @@ class RecoveryTestCase(unittest.TestCase):
 
         self.enterContext(patch.object(recover, "MIN_REST", 0))
         self.enterContext(patch.object(recover, "REST_FACTOR", 0))
+        # a busy machine must not change what the tests see
+        self.enterContext(patch.object(recover, "PROBE_TIMEOUT", 300))
+        self.enterContext(patch.object(recover, "LONG_PROBE_TIMEOUT", 300))
         self.stop_event = threading.Event()
         self.addCleanup(archive_unsearched.clear)
         # whole hours keep a few segments in one folder
@@ -540,6 +543,115 @@ class TestDamagedFiles(RecoveryTestCase):
         self.assertFalse(check(moov))
         self.assertFalse(check(moov + b"\0\0\0\x08mdat\0"))
         self.assertFalse(check(moov + b"\0\0\0\x01mdat"))
+
+
+class TestSlowProbe(RecoveryTestCase):
+    """ffprobe gives no answer, and its stand-in knows neither codec nor sound."""
+
+    def setUp(self):
+        super().setUp()
+        self.probed: list[tuple[str, float]] = []
+
+    def answer(self, *silent: str, patience: float = float("inf")):
+        """Let ffprobe stay silent about some files, unless it gets enough time."""
+        silent_files = {os.stat(path).st_ino for path in silent}
+
+        async def probe(ffmpeg, url, get_duration=False, timeout=6):
+            silence = os.stat(url).st_ino in silent_files and timeout < patience
+            self.probed.append((url, timeout))
+            return {
+                "has_valid_video": True,
+                "duration": SEGMENT_LENGTH,
+                "video_codec": None if silence else "h264",
+                "has_audio": None if silence else True,
+                "audio_rate": None if silence else 16000,
+                "audio_codec": None if silence else "aac",
+            }
+
+        def run(cmd, **kwargs):
+            if os.stat(cmd[-1]).st_ino in silent_files:
+                raise sp.TimeoutExpired("ffprobe", 30)
+            return sp.CompletedProcess(cmd, 0, b"video\n", b"")
+
+        self.enterContext(patch.object(recover, "PROBE_TIMEOUT", 6))
+        self.enterContext(patch.object(recover, "LONG_PROBE_TIMEOUT", 30))
+        self.enterContext(patch.object(recover, "get_video_properties", probe))
+        self.enterContext(patch.object(recover.sp, "run", run))
+
+    def test_gets_more_time(self):
+        path = self.add_file(self.now - DAY)
+        self.answer(path, patience=30)
+
+        self.assertEqual(self.recovery().recover().recovered, 1)
+
+        row = Recordings.get()
+        self.assertEqual(
+            (row.video_codec, row.has_audio, row.audio_rate, row.audio_codec),
+            ("h264", True, 16000, "aac"),
+        )
+        self.assertEqual([timeout for _, timeout in self.probed], [6, 30])
+
+    def test_waits_for_the_next_run(self):
+        slow = self.add_file(self.now - DAY)
+        other = self.add_file(self.now - 2 * DAY)
+
+        # the newest file comes first, so only the listed recording can show
+        # that ffprobe works
+        listed = self.add_file(self.now - HOUR * 2)
+        self.add_row(self.now - HOUR * 2)
+
+        with self.subTest("no answer"):
+            self.answer(slow)
+            result = self.recovery().recover()
+            self.assertEqual((result.recovered, result.left), (1, 1))
+            self.assertEqual(self.listed(), {listed, other})
+            self.assertTrue(os.path.exists(slow))
+
+        with self.subTest("answer in the next run"):
+            self.answer()
+            self.assertEqual(self.recovery().recover().recovered, 1)
+            self.assertEqual(Recordings.get(path=slow).video_codec, "h264")
+
+    def test_broken_ffprobe_does_not_keep_the_archive_away(self):
+        listed = self.add_file(self.now - HOUR * 2)
+        self.add_row(self.now - HOUR * 2)
+        lost = [self.add_file(self.now - i * DAY) for i in (1, 2, 3)]
+        self.answer(listed, *lost)
+
+        result = self.recovery().recover()
+
+        self.assertEqual((result.recovered, result.left), (3, 0))
+        self.assertEqual(self.listed(), {listed, *lost})
+        # the long wait is not repeated for every file
+        self.assertEqual([timeout for _, timeout in self.probed], [6, 30, 6, 6])
+
+    def test_ffprobe_recovers_during_the_run(self):
+        # without a listed recording, nothing shows that ffprobe works
+        first, second, third = (self.add_file(self.now - i * DAY) for i in (1, 2, 3))
+        self.answer(first, third)
+
+        result = self.recovery().recover()
+
+        self.assertEqual((result.recovered, result.left), (2, 1))
+        self.assertEqual(self.listed(), {first, second})
+        self.assertEqual(Recordings.get(path=second).video_codec, "h264")
+
+    def test_missing_ffprobe(self):
+        path = self.add_file(self.now - DAY)
+        recovery = self.recovery()
+        nowhere = os.path.join(self.tmp, "ffprobe")
+        recovery.config_holder.config.ffmpeg.ffprobe_path = nowhere
+
+        with (
+            patch.object(recover, "FFPROBE_PATH", nowhere),
+            patch.object(media, "FFPROBE_PATH", nowhere),
+        ):
+            self.assertEqual(recovery.recover().recovered, 1)
+
+        row = Recordings.get(path=path)
+        self.assertAlmostEqual(row.duration, SEGMENT_LENGTH, delta=0.2)
+        self.assertIsNone(row.video_codec)
+        self.assertIsNone(row.has_audio)
 
 
 class TestLimits(RecoveryTestCase):

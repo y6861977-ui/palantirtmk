@@ -73,6 +73,7 @@ from frigate.jobs.export import reap_stale_exports
 from frigate.jobs.motion_search import stop_all_motion_search_jobs
 from frigate.log import _stop_logging
 from frigate.models import (
+    DeletedPeriod,
     Event,
     Export,
     Notice,
@@ -101,6 +102,7 @@ from frigate.output.output import OutputProcess
 from frigate.ptz.autotrack import PtzAutoTracker
 from frigate.ptz.onvif import OnvifController
 from frigate.record.cleanup import RecordingCleanup
+from frigate.record.deleted_periods import DeletedPeriodRecorder, install_recorder
 from frigate.record.export import migrate_exports
 from frigate.record.maintainer import RECORDING_STOP_LIMIT
 from frigate.record.record import RecordProcess
@@ -394,6 +396,7 @@ class FrigateApp:
             load_vec_extension=True,
         )
         models = [
+            DeletedPeriod,
             Event,
             Export,
             Notice,
@@ -620,6 +623,11 @@ class FrigateApp:
         self.record_cleanup = RecordingCleanup(self.config, self.stop_event)
         self.record_cleanup.start()
 
+    def start_deleted_period_recorder(self) -> None:
+        self.deleted_period_recorder = DeletedPeriodRecorder(self.config)
+        self.deleted_period_recorder.start()
+        install_recorder(self.deleted_period_recorder)
+
     def start_recording_recovery(self) -> None:
         self.recording_recovery = RecordingRecovery(self.config_holder, self.stop_event)
         self.recording_recovery.start()
@@ -831,6 +839,7 @@ class FrigateApp:
         self.start_detected_frames_processor()
         self.start_camera_processor()
         self.start_audio_processor()
+        self.start_deleted_period_recorder()
         self.start_storage_maintainer()
         self.start_stats_emitter()
         self.start_analytics_reporter()
@@ -961,6 +970,7 @@ class FrigateApp:
         self.analytics_reporter.join(timeout=5)
         self.frigate_watchdog.join()
         self.camera_maintainer.join()
+        self.deleted_period_recorder.stop()
         self.db.stop()
 
         self.command_log.close()

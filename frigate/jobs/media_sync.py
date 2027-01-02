@@ -3,11 +3,13 @@
 import logging
 import os
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import cast
 
 from frigate.comms.inter_process import InterProcessRequestor
+from frigate.config import CameraConfig
 from frigate.const import CONFIG_DIR, UPDATE_JOB_STATE
 from frigate.jobs.job import Job
 from frigate.jobs.manager import (
@@ -24,7 +26,11 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class MediaSyncJob(Job):
-    """In-memory job state for media sync operations."""
+    """In-memory job state for media sync operations.
+
+    The state is broadcast to WebSocket subscribers and served by the status
+    routes, so it must stay JSON-serializable and hold no camera settings.
+    """
 
     job_type: str = "media_sync"
     dry_run: bool = False
@@ -36,9 +42,16 @@ class MediaSyncJob(Job):
 class MediaSyncRunner(threading.Thread):
     """Thread-based runner for media sync jobs."""
 
-    def __init__(self, job: MediaSyncJob) -> None:
+    def __init__(
+        self,
+        job: MediaSyncJob,
+        cameras: Mapping[str, CameraConfig] | None = None,
+    ) -> None:
         super().__init__(daemon=True, name="media_sync")
         self.job = job
+        # camera configs decide which deleted recordings are remembered; they
+        # stay off the job, whose dictionary goes to every subscriber
+        self.cameras = cameras
         self.requestor = InterProcessRequestor()
 
     def run(self) -> None:
@@ -61,6 +74,7 @@ class MediaSyncRunner(threading.Thread):
                 dry_run=self.job.dry_run,
                 media_types=self.job.media_types,
                 force=self.job.force,
+                cameras=self.cameras,
             )
 
             # Write verbose report if requested
@@ -113,6 +127,7 @@ def start_media_sync_job(
     media_types: list[str] | None = None,
     force: bool = False,
     verbose: bool = False,
+    cameras: Mapping[str, CameraConfig] | None = None,
 ) -> str | None:
     """Start a new media sync job if none is currently running.
 
@@ -137,8 +152,9 @@ def start_media_sync_job(
     logger.debug(f"Creating new media sync job: {job.id}")
     set_current_job(job)
 
-    # Start the background runner
-    runner = MediaSyncRunner(job)
+    # Start the background runner; the camera configs go to the runner only,
+    # never to the job state that subscribers and the status routes receive
+    runner = MediaSyncRunner(job, cameras)
     runner.start()
 
     return job.id

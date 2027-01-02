@@ -9,6 +9,7 @@ import time
 from collections.abc import Iterable
 from multiprocessing.synchronize import Event as MpEvent
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 from peewee import SQL, Case, PeeweeException, fn
@@ -28,6 +29,11 @@ from frigate.const import (
 from frigate.db.rows import iterate_and_close
 from frigate.models import Event, Recordings
 from frigate.notices.settings_copies import check_settings_copies
+from frigate.record.deleted_periods import (
+    DeletionReason,
+    is_deleted_early,
+    note_deleted,
+)
 from frigate.record.pending import pending_entries
 from frigate.record.retention_estimate import (
     SECONDS_PER_DAY,
@@ -411,6 +417,9 @@ class StorageMaintainer(threading.Thread):
                 Recordings.end_time,
                 Recordings.segment_size,
                 Recordings.path,
+                Recordings.motion,
+                Recordings.objects,
+                Recordings.dBFS,
             )
             .order_by(Recordings.start_time.asc())
             .namedtuples()
@@ -440,10 +449,12 @@ class StorageMaintainer(threading.Thread):
         # an open query would hide newer recordings from the next cleanup
         recordings.close()
 
+        deleted_waiting: list[dict[str, Any]] = []
+
         if deleted_segments_size < hourly_bandwidth:
             # with a full settings disk, all newer recordings wait for an entry
             deleted_segments_size += pending_entries.delete_oldest(
-                hourly_bandwidth - deleted_segments_size
+                hourly_bandwidth - deleted_segments_size, deleted_waiting
             )
 
         if delete_error is not None:
@@ -461,6 +472,14 @@ class StorageMaintainer(threading.Thread):
         else:
             logger.info(f"Cleaned up {deleted_segments_size:.2f} MB of recordings")
             self.retention_unmet = False
+
+        try:
+            self._note_early_deletions(
+                deleted_recordings + [SimpleNamespace(**r) for r in deleted_waiting]
+            )
+        except Exception:
+            # an explanation for users is not worth a failed cleanup
+            logger.exception("Unable to note early deletions")
 
         logger.debug(f"Expiring {len(deleted_recordings)} recordings")
         # delete up to 100,000 at a time
@@ -535,6 +554,31 @@ class StorageMaintainer(threading.Thread):
             # the files are gone; a database that refuses the delete must not
             # kill the maintainer thread
             logger.error(f"Unable to remove deleted recordings from the database: {e}")
+
+    def _note_early_deletions(self, recordings: list[Any]) -> None:
+        """Remember the deleted recordings that retention still wanted to keep."""
+        now = time.time()
+        others_fill_disk = (
+            self.early_cleanups_paused
+            and self.early_cleanups[-1] > time.monotonic() - EARLY_CLEANUP_WINDOW
+        )
+        reason = (
+            DeletionReason.disk_filled_by_others
+            if others_fill_disk
+            else DeletionReason.disk_full
+        )
+
+        for recording in recordings:
+            camera = self.config.cameras.get(recording.camera)
+
+            if camera is not None and is_deleted_early(camera, recording, now):
+                note_deleted(
+                    reason,
+                    recording.camera,
+                    recording.stream_type,
+                    recording.start_time,
+                    recording.end_time,
+                )
 
     def _check_settings_disk(self) -> None:
         """Report a full settings disk and save what waited for its space."""

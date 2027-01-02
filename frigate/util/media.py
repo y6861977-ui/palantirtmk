@@ -6,12 +6,13 @@ import datetime
 import errno
 import logging
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from peewee import DatabaseError, chunked
 
+from frigate.config import CameraConfig
 from frigate.const import (
     CLIPS_DIR,
     DEFAULT_FFMPEG_VERSION,
@@ -27,6 +28,7 @@ from frigate.models import (
     RecordingsToDelete,
     ReviewSegment,
 )
+from frigate.record.deleted_periods import DeletionReason, note_if_deleted_early
 from frigate.record.pending import (
     PENDING_FILE,
     archive_unsearched,
@@ -115,7 +117,10 @@ def remove_empty_directories(root: Path, paths: Iterable[Path]) -> None:
 
 
 def sync_recordings(
-    limited: bool = False, dry_run: bool = False, force: bool = False
+    limited: bool = False,
+    dry_run: bool = False,
+    force: bool = False,
+    cameras: Mapping[str, CameraConfig] | None = None,
 ) -> SyncResult:
     """Sync recordings between the database and disk using the SyncResult format."""
 
@@ -130,12 +135,21 @@ def sync_recordings(
         ).astimezone(datetime.UTC) - datetime.timedelta(hours=36)
 
         # Gather DB recordings to inspect
+        recordings_query = Recordings.select(
+            Recordings.id,
+            Recordings.path,
+            Recordings.camera,
+            Recordings.stream_type,
+            Recordings.start_time,
+            Recordings.end_time,
+            Recordings.motion,
+            Recordings.objects,
+            Recordings.dBFS,
+        )
         if limited:
-            recordings_query = Recordings.select(Recordings.id, Recordings.path).where(
+            recordings_query = recordings_query.where(
                 Recordings.start_time >= check_point.timestamp()
             )
-        else:
-            recordings_query = Recordings.select(Recordings.id, Recordings.path)
 
         recordings_count = recordings_query.count()
         page_size = 1000
@@ -146,7 +160,11 @@ def sync_recordings(
             for recording in recordings_query.paginate(page, page_size):
                 if not os.path.exists(recording.path):
                     recordings_to_delete.append(
-                        {"id": recording.id, "path": recording.path}
+                        {
+                            "id": recording.id,
+                            "path": recording.path,
+                            "recording": recording,
+                        }
                     )
 
         result.orphans_found += len(recordings_to_delete)
@@ -202,6 +220,14 @@ def sync_recordings(
                 result.error = str(e)
                 result.aborted = True
                 return result
+
+            missing = [r["recording"] for r in recordings_to_delete]
+
+            # in order, neighbors share a note at once
+            for recording in sorted(missing, key=lambda r: r.start_time):
+                note_if_deleted_early(
+                    DeletionReason.files_missing, cameras or {}, recording
+                )
 
         if result.aborted:
             logger.warning("Recording DB sync aborted; skipping file cleanup.")
@@ -908,7 +934,10 @@ def write_orphan_report(
 
 
 def sync_all_media(
-    dry_run: bool = False, media_types: list[str] = ["all"], force: bool = False
+    dry_run: bool = False,
+    media_types: list[str] = ["all"],
+    force: bool = False,
+    cameras: Mapping[str, CameraConfig] | None = None,
 ) -> MediaSyncResults:
     """Sync specified media types with the database.
 
@@ -946,7 +975,9 @@ def sync_all_media(
         results.exports = sync_exports(dry_run=dry_run, force=force)
 
     if sync_all or "recordings" in media_types:
-        results.recordings = sync_recordings(dry_run=dry_run, force=force)
+        results.recordings = sync_recordings(
+            dry_run=dry_run, force=force, cameras=cameras
+        )
 
     logger.info(
         f"Media sync complete: checked {results.total_files_checked} files, "
@@ -958,7 +989,9 @@ def sync_all_media(
     return results
 
 
-async def get_playback_index(path: str) -> tuple[list[int] | None, float | None]:
+async def get_playback_index(
+    path: str, timeout: float = 5
+) -> tuple[list[int] | None, float | None]:
     """Get the video keyframe offsets (ms from segment start) and audio length of an mp4.
 
     Runs at record time so playback never needs to probe. The audio length
@@ -981,8 +1014,8 @@ async def get_playback_index(path: str) -> tuple[list[int] | None, float | None]
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
-    except (TimeoutError, FileNotFoundError):
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except (TimeoutError, FileNotFoundError, PermissionError):
         if proc is not None and proc.returncode is None:
             with contextlib.suppress(ProcessLookupError):
                 proc.kill()
