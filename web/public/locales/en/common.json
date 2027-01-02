@@ -297,7 +297,16 @@
       "title": "Save",
       "error": {
         "title": "Failed to save config changes: {{errorMessage}}",
-        "noMessage": "Failed to save config changes"
+        "noMessage": "Failed to save config changes",
+        "restrictedModels": {
+          "message": "Not allowed: {{features}}. The license of these models forbids commercial use or is unclear. If you have permission to use them, first set allow_restricted_models: true in config.yml.",
+          "features": {
+            "semantic_search": "smart search with the model jinav2",
+            "face_recognition": "face recognition",
+            "bird": "bird classification",
+            "lpr": "license plate recognition"
+          }
+        }
       },
       "success": "Successfully saved config changes."
     }

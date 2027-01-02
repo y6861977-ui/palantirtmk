@@ -134,6 +134,36 @@ _KINDS = (
         counts_repeats=False,
         lasting=True,
     ),
+    # features switched off at startup because their models have a
+    # non-commercial or unclear licence and are not expressly allowed
+    NoticeKind(
+        "restricted_semantic_search_disabled",
+        NoticeSeverity.warning,
+        "system",
+        link="/settings",
+        counts_repeats=False,
+    ),
+    NoticeKind(
+        "restricted_face_recognition_disabled",
+        NoticeSeverity.warning,
+        "system",
+        link="/settings",
+        counts_repeats=False,
+    ),
+    NoticeKind(
+        "restricted_bird_disabled",
+        NoticeSeverity.warning,
+        "system",
+        link="/settings",
+        counts_repeats=False,
+    ),
+    NoticeKind(
+        "restricted_lpr_disabled",
+        NoticeSeverity.warning,
+        "system",
+        link="/settings",
+        counts_repeats=False,
+    ),
     NoticeKind(
         "object_processing_behind",
         NoticeSeverity.warning,

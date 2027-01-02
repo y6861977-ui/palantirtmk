@@ -10,6 +10,7 @@ import {
   isRedirectingToLogin,
   setRedirectingToLogin,
 } from "./auth-redirect";
+import "./restricted-models";
 
 axios.defaults.baseURL = `${baseUrl}api/`;
 axios.interceptors.response.use(undefined, (error: unknown) => {
