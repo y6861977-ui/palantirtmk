@@ -29,6 +29,7 @@ from frigate.const import (
     EXPORT_STAGING_DIR,
     MAX_PLAYLIST_SECONDS,
     PREVIEW_FRAME_TYPE,
+    PRODUCT_NAME,
     STREAM_TYPE_MAIN,
     STREAM_TYPE_SUB,
 )
@@ -1313,7 +1314,7 @@ class RecordingExporter(threading.Thread):
             ).split(" ")
 
         # add metadata
-        title = f"Frigate Recording for {self.camera}, {self.get_datetime_from_timestamp(self.start_time)} - {self.get_datetime_from_timestamp(self.end_time)}"
+        title = f"{PRODUCT_NAME} Recording for {self.camera}, {self.get_datetime_from_timestamp(self.start_time)} - {self.get_datetime_from_timestamp(self.end_time)}"
         creation_time = datetime.datetime.fromtimestamp(
             self.start_time, tz=datetime.UTC
         ).strftime("%Y-%m-%dT%H:%M:%S.%fZ")

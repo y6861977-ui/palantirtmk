@@ -5,11 +5,12 @@ internal static class Program
     [STAThread]
     private static void Main()
     {
-        // One window per user session: launching the shortcut again just focuses
-        // the existing program instead of opening a second copy.
-        using var mutex = new Mutex(true, "Palantirmk.Client.SingleInstance", out var createdNew);
+        // One window per user session: launching the shortcut again shows the
+        // running window, even from the tray, instead of opening a second copy.
+        using var mutex = new Mutex(true, RunningInstance.MutexName, out var createdNew);
         if (!createdNew)
         {
+            RunningInstance.Show(TimeSpan.FromSeconds(10));
             return;
         }
 

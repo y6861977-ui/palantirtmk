@@ -40,6 +40,7 @@ ENV CCACHE_DIR /root/.ccache
 ENV CCACHE_MAXSIZE 2G
 
 RUN --mount=type=bind,source=docker/main/build_nginx.sh,target=/deps/build_nginx.sh \
+    --mount=type=bind,source=licenses/nginx-vod-module/palantirtmk.patch,target=/deps/nginx-vod-module.patch \
     /deps/build_nginx.sh
 
 FROM wget AS sqlite-vec
@@ -385,6 +386,9 @@ RUN npm run build \
     && mv dist/BASE_PATH/monacoeditorwork/* dist/assets/ \
     && rm -rf dist/BASE_PATH
 
+COPY licenses/texts/npm /license-texts
+RUN node scripts/collect-licenses.mjs /licenses /license-texts
+
 # Collect final files in a single layer
 FROM scratch AS rootfs
 
@@ -392,6 +396,14 @@ WORKDIR /opt/frigate/
 COPY frigate frigate/
 COPY migrations migrations/
 COPY --from=web-build /work/dist/ web/
+COPY LICENSE ./
+COPY licenses/ licenses/
+COPY --from=web-build /licenses/ licenses/npm/
+# The page a user opens to get the licenses and the source, see licenses/README.md
+COPY licenses/web/ web/licenses/
+COPY LICENSE web/licenses/LICENSE.txt
+COPY licenses/texts/AGPL-3.0.txt licenses/texts/GPL-3.0.txt web/licenses/
+COPY --from=nginx /sources/ web/licenses/source/
 
 # Frigate final container
 FROM deps AS frigate
@@ -399,6 +411,9 @@ FROM deps AS frigate
 WORKDIR /opt/frigate/
 COPY --from=rootfs / /
 ENV FRIGATE_IMAGE_VARIANT=standard
+
+# License texts of what is installed in this image
+RUN python3 /opt/frigate/licenses/collect.py installed
 
 # Pre-compile bytecode so a read-only rootfs doesn't force re-parsing the
 # source tree on every boot (pip-installed packages are already compiled)
