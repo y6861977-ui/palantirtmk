@@ -3041,7 +3041,7 @@ cameras:
     ffmpeg:
       inputs:
         - path: rtsp://127.0.0.1:1/x
-          roles: [detect]
+          roles: [detect, record]
     detect:
       enabled: false
       width: 640
@@ -3243,6 +3243,9 @@ _FOOTAGE = """
 import os, sqlite3, time
 folder = "/media/frigate/recordings/acceptance"
 os.makedirs(folder, exist_ok=True)
+# the program has its own user and must be able to delete the files
+owner = os.stat("/media/frigate/recordings")
+os.chown(folder, owner.st_uid, owner.st_gid)
 log = sqlite3.connect("/config/frigate.db", timeout=30)
 known = {row[1] for row in log.execute("PRAGMA table_info(recordings)")}
 first = int(time.time()) - 7 * 3600
@@ -3250,6 +3253,7 @@ for number in range(30):
     path = f"{folder}/{number:02}.mp4"
     with open(path, "wb") as file:
         file.write(bytes(2**20))
+    os.chown(path, owner.st_uid, owner.st_gid)
     begin = first + number * 600
     row = dict(
         id=f"{begin}.0-accept", camera="acceptance", path=path, start_time=begin,
