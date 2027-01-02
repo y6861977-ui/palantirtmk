@@ -501,8 +501,8 @@ Apple devices running the Safari browser may fail to playback h.265 recordings. 
 Recordings can lie on the disk without being listed: after the system disk was lost, after an older copy of the database was put back, or after a power cut at the wrong moment. Frigate looks for them ten minutes after it starts and then once a day, slowly and in the background.
 
 - Sound files are listed again, and the retention settings apply to them from then on. Frigate no longer knows whether they show motion or an alert, so it keeps them for the longest of the configured periods (continuous, motion, alerts and detections). Alerts and tracked objects themselves are not restored.
-- Damaged files are deleted once they are older than a day, and each one is named in the log.
-- Files that can't be checked for another reason, and files with other names, are left alone.
+- Files that hold no readable video are deleted once they are older than a day, and each one is named in the log.
+- Files that are cut off but still play up to there, files that can't be checked for another reason, and files with other names are left alone. Nothing deletes them later, so remove them yourself if you don't need them.
 - If the folder holds video of a camera that is neither in the configuration nor in the database, the disk may belong to another system. Frigate then changes nothing and shows a notice on the Health page. A camera that has the same name in both systems can't be told apart.
 
 A large archive takes days. If the disk is almost full, the oldest recordings are listed first, so that the storage cleanup can delete them instead of newer ones.

@@ -365,7 +365,6 @@ class TestDamagedFiles(RecoveryTestCase):
         return {
             "empty": b"",
             "zeros": bytes(len(self.sound)),
-            "cut off": self.sound[:-100],
             "no index": self.sound[: index - 4],
             "broken index": bytes(broken_index),
         }
@@ -383,6 +382,50 @@ class TestDamagedFiles(RecoveryTestCase):
                 self.assertEqual((result.deleted, result.left), (1, 0))
                 self.assertFalse(os.path.exists(path))
                 self.assertIn(path, logs.output[0])
+
+    def test_usable_video_is_never_deleted(self):
+        self.add_file(self.now - DAY)
+        audio = os.path.join(self.tmp, "audio.mp4")
+        sp.run(
+            [
+                REMUX_FFMPEG_PATH,
+                *("-loglevel", "error", "-i", self.sample, "-vn", "-c", "copy", audio),
+            ],
+            check=True,
+        )
+        with open(audio, "rb") as f:
+            only_audio = f.read()
+
+        contents = {
+            "cut off": self.sound[:-100],
+            "zeros behind the end": self.sound + bytes(4096),
+            "only audio": only_audio,
+        }
+
+        for i, (name, content) in enumerate(contents.items()):
+            with self.subTest(name):
+                path = self.add_file(self.now - 9 * DAY + i, content=content)
+                result = self.recovery().recover()
+                self.assertEqual((result.deleted, result.left), (0, i + 1))
+                self.assertTrue(os.path.exists(path))
+
+    def test_bad_sector_is_not_taken_for_damage(self):
+        self.add_file(self.now - DAY)
+        path = self.add_file(self.now - 2 * DAY, content=self.damaged()["broken index"])
+        pread = os.pread
+
+        def bad_sector(fd, length, offset):
+            if offset + length > self.sound.index(b"moov") + 100 and length > 16:
+                raise OSError(errno.EIO, "")
+            return pread(fd, length, offset)
+
+        with patch.object(recover.os, "pread", bad_sector):
+            try:
+                self.recovery().recover()
+            except OSError as e:
+                self.assertEqual(e.errno, errno.EIO)
+
+        self.assertTrue(os.path.exists(path))
 
     def test_kept_for_a_day(self):
         for i, content in enumerate(self.damaged().values()):

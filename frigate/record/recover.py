@@ -65,6 +65,7 @@ MIN_REST = 0.02  # seconds
 # until they have rows, the storage cleanup can only delete newer recordings
 LOW_SPACE = 0.05
 
+READ_SIZE = 2**20  # bytes
 QUERY_BATCH = 500  # paths looked up at once
 INSERT_BATCH = 50  # rows
 NAMED_CAMERAS = 5  # unknown cameras named in the notice
@@ -164,7 +165,11 @@ def ffprobe_finds_video(path: str) -> bool | None:
         return None
 
     if result.returncode == 0:
-        return b"video" in result.stdout
+        if b"video" in result.stdout:
+            return True
+
+        # no track at all and no complaint: the index is there but worthless
+        return None if result.stdout or result.stderr else False
 
     # any other message can be about the disk, the memory or the rights
     return False if b"Invalid data found" in result.stderr else None
@@ -279,8 +284,8 @@ class RecordingRecovery(threading.Thread):
 
         if result.left:
             logger.warning(
-                f"{result.left} files in the recordings folder could not be "
-                f"checked and were left alone, e.g. {result.left_example}"
+                f"{result.left} files in the recordings folder are incomplete or "
+                f"could not be checked and were left alone, e.g. {result.left_example}"
             )
 
     def _known_cameras(self) -> set[str]:
@@ -550,8 +555,13 @@ class RecordingRecovery(threading.Thread):
             os.close(fd)
 
     def _check(self, fd: int, fd_path: str) -> tuple[Verdict, dict[str, Any]]:
-        if not has_whole_mp4_structure(fd):
+        if os.fstat(fd).st_size == 0:
             return Verdict.damaged, {}
+
+        if not has_whole_mp4_structure(fd):
+            # a video that was cut off still plays up to there, and one with
+            # something behind its end plays as a whole
+            return self._check_damage(fd, fd_path), {}
 
         properties = asyncio.run(
             get_video_properties(
@@ -571,10 +581,21 @@ class RecordingRecovery(threading.Thread):
             return Verdict.sound, properties
 
         # a busy or broken system looks the same as a damaged file up to here
-        if ffprobe_finds_video(fd_path) is False and self._does_ffprobe_work():
-            return Verdict.damaged, {}
+        return self._check_damage(fd, fd_path), {}
 
-        return Verdict.unclear, {}
+    def _check_damage(self, fd: int, fd_path: str) -> Verdict:
+        """Whether a file certainly holds no video that anybody could watch."""
+        # ffprobe calls a file invalid that a bad sector keeps it from reading,
+        # here the same sector raises an error
+        offset = 0
+
+        while chunk := os.pread(fd, READ_SIZE, offset):
+            offset += len(chunk)
+
+        if ffprobe_finds_video(fd_path) is False and self._does_ffprobe_work():
+            return Verdict.damaged
+
+        return Verdict.unclear
 
     def _does_ffprobe_work(self) -> bool:
         """Whether ffprobe finds the video of a recording known to be sound."""
