@@ -44,6 +44,7 @@ from frigate.const import (
 )
 from frigate.models import Recordings
 from frigate.notices import raise_notice, resolve_notice
+from frigate.record.pending import pending_paths
 from frigate.util.media import FFPROBE_PATH, get_playback_index
 from frigate.util.services import get_video_properties
 
@@ -428,13 +429,8 @@ class RecordingRecovery(threading.Thread):
 
             for names in chunked(sorted(self._file_names(fd)), QUERY_BATCH):
                 paths = {f"{self.record_dir}/{folder}/{name}": name for name in names}
-                rows = (
-                    Recordings.select(Recordings.path)
-                    .where(Recordings.path.in_(list(paths)))
-                    .tuples()
-                )
-                listed = {path for (path,) in cast(Iterable[tuple[str]], rows)}
-                missing += [n for path, n in paths.items() if path not in listed]
+                lost = self._without_entry(paths)
+                missing += [name for path, name in paths.items() if path in lost]
 
             if self._rest(time.monotonic() - started, low_space):
                 return False
@@ -450,6 +446,31 @@ class RecordingRecovery(threading.Thread):
                     return False
 
         return True
+
+    @staticmethod
+    def _without_entry(paths: Iterable[str]) -> set[str]:
+        """The paths that have no row and do not wait for one either.
+
+        With a full settings disk, the rows of new recordings wait in a file. A
+        row can move from there to the database at any time, so the database is
+        asked again after that file was read.
+        """
+        lost = set(paths)
+
+        for waiting in (set, pending_paths):
+            lost -= waiting()
+
+            if not lost:
+                break
+
+            rows = (
+                Recordings.select(Recordings.path)
+                .where(Recordings.path.in_(list(lost)))
+                .tuples()
+            )
+            lost -= {path for (path,) in cast(Iterable[tuple[str]], rows)}
+
+        return lost
 
     def _recover_file(
         self,
@@ -519,7 +540,11 @@ class RecordingRecovery(threading.Thread):
                 )
             elif verdict == Verdict.unclear:
                 self._leave(path, result)
-            elif age >= DAMAGED_AGE and self._is_unchanged(folder_fd, name, info):
+            elif (
+                age >= DAMAGED_AGE
+                and self._without_entry([path])
+                and self._is_unchanged(folder_fd, name, info)
+            ):
                 self._delete_damaged(folder_fd, name, path, info.st_size, result)
         finally:
             os.close(fd)
@@ -631,12 +656,16 @@ class RecordingRecovery(threading.Thread):
         return name_time
 
     def _store_rows(self, result: RecoveryResult) -> None:
-        if not self._rows:
-            return
-
-        Recordings.insert_many(self._rows).on_conflict_ignore().execute()
-        result.recovered += len(self._rows)
+        # the rows waited for their batch, so some files may be gone or listed
+        lost = self._without_entry(row["path"] for row in self._rows)
+        rows = [
+            r for r in self._rows if r["path"] in lost and os.path.exists(r["path"])
+        ]
         self._rows = []
+
+        if rows:
+            Recordings.insert_many(rows).on_conflict_ignore().execute()
+            result.recovered += len(rows)
 
     @staticmethod
     def _is_unchanged(folder_fd: int, name: str, before: os.stat_result) -> bool:

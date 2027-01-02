@@ -2,6 +2,7 @@
 
 import datetime
 import errno
+import json
 import os
 import shutil
 import subprocess as sp
@@ -17,6 +18,7 @@ from frigate.config import FrigateConfig
 from frigate.models import Previews, Recordings, ReviewSegment, UserReviewStatus
 from frigate.record import recover
 from frigate.record.cleanup import RecordingCleanup
+from frigate.record.pending import PendingEntries
 from frigate.record.recover import RecordingRecovery, has_whole_mp4_structure
 from frigate.util.media import REMUX_FFMPEG_PATH
 
@@ -270,6 +272,89 @@ class TestSoundFiles(RecoveryTestCase):
             self.recovery().recover()
 
         self.assertTrue(os.path.exists(path))
+
+
+class TestWaitingEntries(RecoveryTestCase):
+    """With a full settings disk, rows wait in a file, see record/pending.py."""
+
+    def setUp(self):
+        super().setUp()
+        self.journal = os.path.join(self.record_dir, ".pending_entries.jsonl")
+        self.pending = PendingEntries(self.journal)
+        self.enterContext(patch.object(recover, "pending_paths", self.pending.paths))
+
+    def wait(self, start: float) -> None:
+        row = {
+            "id": f"{start}-waits",
+            "camera": "front",
+            "path": self.path_of(start),
+            "start_time": start,
+            "end_time": start + SEGMENT_LENGTH,
+            "duration": SEGMENT_LENGTH,
+            "motion": 7,
+        }
+        with open(self.journal, "a") as f:
+            f.write(json.dumps({"table": "recordings", "row": row}) + "\n")
+
+    def test_waiting_files_are_neither_listed_nor_deleted(self):
+        sound = self.add_file(self.now - 2 * DAY)
+        damaged = self.add_file(self.now - 2 * DAY + 5, content=b"")
+        lost = self.add_file(self.now - 2 * DAY + 10)
+        self.wait(self.now - 2 * DAY)
+        self.wait(self.now - 2 * DAY + 5)
+
+        result = self.recovery().recover()
+
+        self.assertEqual((result.recovered, result.deleted, result.left), (1, 0, 0))
+        self.assertEqual(self.listed(), {lost})
+        self.assertTrue(os.path.exists(damaged))
+
+        # the waiting row is stored with what it knows about the recording
+        self.assertTrue(self.pending.store_all())
+        self.assertEqual(Recordings.get(Recordings.path == sound).motion, 7)
+        self.assertEqual(Recordings.select().count(), 3)
+
+    def test_row_stored_while_the_waiting_ones_are_read(self):
+        start = self.now - 2 * DAY
+        path = self.add_file(start, content=b"")
+
+        def stored_just_before():
+            if not self.listed():
+                self.add_row(start)
+            return set()
+
+        with patch.object(recover, "pending_paths", stored_just_before):
+            self.assertEqual(self.recovery().recover().deleted, 0)
+
+        self.assertTrue(os.path.exists(path))
+
+    def test_row_that_appears_during_the_check(self):
+        start = self.now - 2 * DAY
+        path = self.add_file(start, content=b"")
+        recovery = self.recovery()
+
+        def check(fd, fd_path):
+            self.wait(start)
+            return recover.Verdict.damaged, {}
+
+        with patch.object(recovery, "_check", check):
+            self.assertEqual(recovery.recover().deleted, 0)
+
+        self.assertTrue(os.path.exists(path))
+
+    def test_file_deleted_before_its_row_is_stored(self):
+        path = self.add_file(self.now - 2 * DAY)
+        recovery = self.recovery()
+        add_row = recovery._add_row
+
+        def add_and_delete(*args):
+            add_row(*args)
+            os.unlink(path)
+
+        recovery._add_row = add_and_delete
+
+        self.assertEqual(recovery.recover().recovered, 0)
+        self.assertEqual(self.listed(), set())
 
 
 class TestDamagedFiles(RecoveryTestCase):
