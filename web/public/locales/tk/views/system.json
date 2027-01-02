@@ -81,7 +81,8 @@
         "bird_classification": "Guş tanamak",
         "license_plates": "Awtoulag belgisini tanamak",
         "audio_transcription": "Ýazgylardaky sesi teksde öwürmek",
-        "live_transcription": "Göni ýaýlymdaky sesi teksde öwürmek"
+        "live_transcription": "Göni ýaýlymdaky sesi teksde öwürmek",
+        "{{feature}}": "{{feature}}"
       },
       "reasons": {
         "disk_full": "Disk doldy, täze wideo saklanmaýar. Diskden artykmaç faýllary pozuň ýa-da saklanyş möhletini azaldyň",

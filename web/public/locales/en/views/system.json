@@ -81,7 +81,8 @@
         "bird_classification": "Bird recognition",
         "license_plates": "License plate recognition",
         "audio_transcription": "Transcription of recordings",
-        "live_transcription": "Live transcription"
+        "live_transcription": "Live transcription",
+        "{{feature}}": "{{feature}}"
       },
       "reasons": {
         "disk_full": "The disk is full, new video is not saved. Remove other files from the disk or reduce the retention days",
@@ -89,7 +90,11 @@
         "disk_missing": "The disk for recordings is not connected. Video is saved to the system disk for now, where space is limited. Check the cable and power of the disk, then restart the computer",
         "disk_error": "The disk does not respond, new video is not saved. Check the cable and power of the disk, then restart the computer. If that does not help, replace the disk",
         "system_disk_reserve": "The disk for recordings is not connected and the system disk is almost full, so new video is not saved. Check the cable and power of the disk, then restart the computer",
-        "other": "New video cannot be saved to the disk. Restart the computer, and if that does not help, contact whoever installed the system"
+        "other": "New video cannot be saved to the disk. Restart the computer, and if that does not help, contact whoever installed the system",
+        "restricted_semantic_search_disabled": "Smart search is switched off: the licence of its model jina-clip-v2 does not allow commercial use. The index and the settings are kept. Choose the model jinav1, or, with permission for this model, set allow_restricted_models to true in config.yml and restart",
+        "restricted_face_recognition_disabled": "Face recognition is switched off: the licence of its models forbids commercial use or is unclear. The face library and the settings are kept. With permission for these models, set allow_restricted_models to true in config.yml and restart",
+        "restricted_bird_disabled": "Bird classification is switched off: the licence of its model is unclear. The settings are kept. With permission for this model, set allow_restricted_models to true in config.yml and restart",
+        "restricted_lpr_disabled": "License plate recognition is switched off: the licence of its model is unclear. The plates found so far and the settings are kept. With permission for this model, set allow_restricted_models to true in config.yml and restart"
       },
       "streamPrefix": "Stream {{index}}: {{message}}",
       "streamPrefixRestream": "Stream {{index}} (via go2rtc): {{message}}",

@@ -16,6 +16,8 @@ from frigate.test.const import TEST_DB, TEST_DB_CLEANUPS
 
 CONFIG = {
     "mqtt": {"host": "mqtt", "enabled": True},
+    # feature tests exercise restricted enrichments without the policy
+    "allow_restricted_models": True,
     "genai": {
         "local": {
             "provider": "ollama",
