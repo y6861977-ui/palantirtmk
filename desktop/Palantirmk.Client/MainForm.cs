@@ -1,5 +1,3 @@
-using System.ComponentModel;
-using System.Diagnostics;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -14,6 +12,8 @@ public sealed class MainForm : Form
     private static readonly Color ErrorColor = Color.FromArgb(197, 59, 59);
     private static readonly Color AccentColor = Color.FromArgb(46, 125, 91);
 
+    private static readonly TimeSpan DownloadStartDelay = TimeSpan.FromSeconds(2);
+
     private readonly WebView2 _webView = new();
     private readonly Panel _errorPanel = new();
     private readonly Label _errorTitle = new();
@@ -25,7 +25,11 @@ public sealed class MainForm : Form
     private bool _exiting;
     private bool _fullScreen;
     private Rectangle _normalBounds;
-    private string? _certificateErrorUri;
+    private bool _certificateRejected;
+    private bool _pageShown;
+    private ulong _navigationId;
+    private ulong? _blockedNavigationId;
+    private ulong? _downloadNavigationId;
     private bool _trayHintShown;
     private bool _webViewAvailable;
 
@@ -33,7 +37,7 @@ public sealed class MainForm : Form
     {
         _config = ClientConfig.Load();
 
-        Text = "Palantirmk — Видеонаблюдение";
+        Text = RunningInstance.WindowTitle;
         Width = 1366;
         Height = 820;
         MinimumSize = new Size(800, 600);
@@ -201,6 +205,9 @@ public sealed class MainForm : Form
         core.Settings.IsZoomControlEnabled = true;
 
         core.ServerCertificateErrorDetected += OnServerCertificateError;
+        core.NavigationStarting += OnNavigationStarting;
+        core.FrameNavigationStarting += OnFrameNavigationStarting;
+        core.LaunchingExternalUriScheme += OnLaunchingExternalUriScheme;
         core.NewWindowRequested += OnNewWindowRequested;
         core.DownloadStarting += OnDownloadStarting;
         core.PermissionRequested += OnPermissionRequested;
@@ -263,7 +270,7 @@ public sealed class MainForm : Form
             return;
         }
 
-        _certificateErrorUri = null;
+        _pageShown = false;
         HideError();
         _webView.CoreWebView2.Navigate(_config.ServerUrl);
     }
@@ -302,57 +309,137 @@ public sealed class MainForm : Form
             return;
         }
 
-        _certificateErrorUri = e.RequestUri;
+        // A picture or a frame from another site must not look like a changed
+        // server certificate.
+        _certificateRejected |= NavigationPolicy.IsServerAddress(e.RequestUri, _config.ServerUrl);
         e.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
     }
 
-    private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
+    /// <summary>
+    /// Keeps the window on the configured server. Redirects raise this event too,
+    /// with the same navigation id.
+    /// </summary>
+    private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
-        if (e.IsSuccess)
+        _navigationId = e.NavigationId;
+        _certificateRejected = false;
+
+        var action = NavigationPolicy.Classify(e.Uri, _config.ServerUrl);
+        if (action == LinkAction.OpenInside)
         {
-            HideError();
             return;
         }
 
-        if (_certificateErrorUri is not null)
+        e.Cancel = true;
+        _blockedNavigationId = e.NavigationId;
+        if (action == LinkAction.OpenInBrowser)
         {
-            ShowError(
-                "Сертификат сервера изменился",
-                $"Клиент доверяет только сохранённому сертификату сервера {_config.ServerUrl}. "
-                + "Если мини-ПК переустановили или сменили сертификат, откройте «Изменить адрес сервера» "
-                + "и подтвердите новый сертификат.");
-            return;
+            ExternalBrowser.Open(e.Uri);
+        }
+    }
+
+    private void OnFrameNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
+    {
+        e.Cancel = !NavigationPolicy.IsFrameAllowed(e.Uri, _config.ServerUrl);
+    }
+
+    private static void OnLaunchingExternalUriScheme(
+        object? sender, CoreWebView2LaunchingExternalUriSchemeEventArgs e)
+    {
+        // Without this WebView2 offers to start the program behind the link.
+        e.Cancel = true;
+    }
+
+    private async void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
+    {
+        var facts = new NavigationFacts(
+            e.IsSuccess,
+            e.HttpStatusCode,
+            IsLatest: e.NavigationId == _navigationId,
+            Canceled: e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled,
+            Aborted: e.WebErrorStatus == CoreWebView2WebErrorStatus.ConnectionAborted,
+            BecameDownload: e.NavigationId == _downloadNavigationId,
+            BlockedByClient: e.NavigationId == _blockedNavigationId,
+            CertificateRejected: _certificateRejected,
+            PageAlreadyShown: _pageShown);
+        var outcome = NavigationPolicy.Explain(facts);
+        if (outcome == NavigationOutcome.MaybeDownload)
+        {
+            await Task.Delay(DownloadStartDelay);
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            outcome = NavigationPolicy.Explain(facts with
+            {
+                IsLatest = e.NavigationId == _navigationId,
+                BecameDownload = e.NavigationId == _downloadNavigationId,
+                WaitedForDownload = true,
+            });
         }
 
-        ShowError(
-            "Нет связи с сервером",
-            $"Не удалось открыть {_config.ServerUrl}. Проверьте, что мини-ПК включён, "
-            + "сеть в порядке, и нажмите «Повторить».");
+        switch (outcome)
+        {
+            case NavigationOutcome.Loaded:
+                _pageShown = true;
+                HideError();
+                return;
+
+            case NavigationOutcome.Ignored:
+                return;
+
+            case NavigationOutcome.CertificateChanged:
+                ShowError(
+                    "Сертификат сервера изменился",
+                    $"Клиент доверяет только сохранённому сертификату сервера {_config.ServerUrl}. "
+                    + "Если мини-ПК переустановили или сменили сертификат, откройте «Изменить адрес сервера» "
+                    + "и подтвердите новый сертификат.");
+                break;
+
+            case NavigationOutcome.ServerError:
+                ShowError(
+                    "Сервер ответил ошибкой",
+                    $"Сервер {_config.ServerUrl} на связи, но не открыл страницу (код {e.HttpStatusCode}). "
+                    + "Если мини-ПК только что включили, подождите минуту и нажмите «Повторить».");
+                break;
+
+            case NavigationOutcome.LeftServer:
+                ShowError(
+                    "Сервер направил на другой адрес",
+                    $"Вместо страницы {_config.ServerUrl} сервер предложил другой адрес. "
+                    + "Внутри этого окна открывается только сам сервер. Проверьте адрес сервера.");
+                break;
+
+            default:
+                ShowError(
+                    "Нет связи с сервером",
+                    $"Не удалось открыть {_config.ServerUrl}. Проверьте, что мини-ПК включён, "
+                    + "сеть в порядке, и нажмите «Повторить».");
+                break;
+        }
+
+        _pageShown = false;
     }
 
     private void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
     {
         e.Handled = true;
-        if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var target)
-            && Uri.TryCreate(_config.ServerUrl, UriKind.Absolute, out var server)
-            && target.Scheme == server.Scheme
-            && string.Equals(target.Authority, server.Authority, StringComparison.OrdinalIgnoreCase))
+        switch (NavigationPolicy.Classify(e.Uri, _config.ServerUrl))
         {
-            _webView.CoreWebView2.Navigate(e.Uri);
-            return;
-        }
+            case LinkAction.OpenInside:
+                _webView.CoreWebView2.Navigate(e.Uri);
+                break;
 
-        try
-        {
-            Process.Start(new ProcessStartInfo(e.Uri) { UseShellExecute = true });
-        }
-        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
-        {
+            case LinkAction.OpenInBrowser:
+                ExternalBrowser.Open(e.Uri);
+                break;
         }
     }
 
     private void OnDownloadStarting(object? sender, CoreWebView2DownloadStartingEventArgs e)
     {
+        _downloadNavigationId = _navigationId;
         var suggested = Path.GetFileName(e.ResultFilePath);
         if (string.IsNullOrWhiteSpace(suggested))
         {
@@ -495,16 +582,35 @@ public sealed class MainForm : Form
         }
     }
 
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == RunningInstance.ShowMessage)
+        {
+            RestoreWindow();
+            return;
+        }
+
+        base.WndProc(ref m);
+    }
+
     private void RestoreWindow()
     {
+        // While a dialog is open it is the only window that takes input.
+        var dialog = Application.OpenForms.Cast<Form>().LastOrDefault(form => form.Modal);
+        if (dialog is not null && !Visible)
+        {
+            dialog.Activate();
+            return;
+        }
+
         Show();
         if (WindowState == FormWindowState.Minimized)
         {
-            WindowState = FormWindowState.Normal;
+            RunningInstance.Unminimize(Handle);
         }
 
-        Activate();
         BringToFront();
+        (dialog ?? this).Activate();
     }
 
     private void OnFormClosing(object? sender, FormClosingEventArgs e)
