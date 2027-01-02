@@ -19,9 +19,13 @@ from frigate.config import FrigateConfig
 from frigate.models import (
     DeletedPeriod,
     Event,
+    Previews,
     Recordings,
     RecordingsToDelete,
+    Regions,
     ReviewSegment,
+    Timeline,
+    Trigger,
 )
 from frigate.record import deleted_periods
 from frigate.record.deleted_periods import (
@@ -294,12 +298,14 @@ class TestRecorder(DeletedPeriodTestCase):
         note_deleted(FULL, "yard", "main", 0, 10)
         self.recorder.flush()
 
-        # the other tables of the camera do not matter here
-        with self.assertLogs("frigate.util.camera_cleanup", "ERROR"):
+        # every table of the camera, or the rest stays bound to what an earlier
+        # test left behind
+        with (
+            self.db.bind_ctx([Previews, Regions, Timeline, Trigger]),
+            self.assertNoLogs("frigate.util.camera_cleanup", "ERROR"),
+        ):
             cleanup_camera_db("door")
 
-        # the queue database may still be writing
-        self.db.stop()
         self.assertEqual([row[0] for row in self.rows()], ["yard"])
 
 

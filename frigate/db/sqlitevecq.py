@@ -4,7 +4,7 @@ import threading
 from typing import Any
 
 import regex
-from peewee import DatabaseError
+from peewee import DatabaseError, OperationalError
 from playhouse.sqliteq import SqliteQueueDatabase
 
 logger = logging.getLogger(__name__)
@@ -63,6 +63,24 @@ class SqliteVecQueueDatabase(SqliteQueueDatabase):
                 return False
 
         conn.create_function("REGEXP", 2, regexp)
+
+    def execute_sql(
+        self, sql: str, params: Any = None, timeout: float | None = None
+    ) -> Any:
+        """Refuse a write once the database is stopped.
+
+        SqliteQueueDatabase would queue it for a writer thread that is gone,
+        and the caller would wait for the result for ever. stop() queues its
+        own request under the same lock, so a write is either ahead of it and
+        carried out, or refused here.
+        """
+        if sql.lower().startswith("select"):
+            return super().execute_sql(sql, params, timeout)
+
+        with self._qlock:
+            if self._is_stopped:
+                raise OperationalError("The database is stopped")
+            return super().execute_sql(sql, params, timeout)
 
     def execute_write(self, sql: str, params: Any = None) -> None:
         """Run a write and wait for it, so that failures are raised here.
