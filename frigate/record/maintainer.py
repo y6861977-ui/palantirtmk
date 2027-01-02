@@ -13,7 +13,7 @@ import time
 from collections import defaultdict
 from multiprocessing.synchronize import Event as MpEvent
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import psutil
@@ -33,6 +33,7 @@ from frigate.config.camera.updater import (
 from frigate.const import (
     CACHE_DIR,
     CACHE_SEGMENT_FORMAT,
+    ENTRIES_WAITING,
     FAST_QUEUE_TIMEOUT,
     INSERT_MANY_RECORDINGS,
     MAX_SEGMENT_DURATION,
@@ -205,6 +206,10 @@ class RecordingMaintainer(threading.Thread):
     # move_files replaces this per cycle: an asyncio primitive binds to the
     # first event loop that contends it, and every cycle runs in a new loop
     probe_semaphore = asyncio.Semaphore(MAX_CONCURRENT_SEGMENT_PROBES)
+
+    # the database cannot store new review items at the moment, so a segment
+    # without one may still belong to an alert
+    entries_waiting = False
 
     # the sweep that runs is the last one before the exit
     final_sweep = False
@@ -763,8 +768,9 @@ class RecordingMaintainer(threading.Thread):
             if result is not None:
                 recordings_to_insert.append(result)
 
-        # fire and forget recordings entries
-        self.requestor.send_data(INSERT_MANY_RECORDINGS, recordings_to_insert)
+        # the main process keeps entries that can't be stored
+        answer = self.requestor.send_data(INSERT_MANY_RECORDINGS, recordings_to_insert)
+        self.entries_waiting = answer == ENTRIES_WAITING
 
     def _expire_stale_recordings_info(
         self, grouped_recordings: defaultdict[tuple[str, str], list[dict[str, Any]]]
@@ -1057,6 +1063,29 @@ class RecordingMaintainer(threading.Thread):
             ).astimezone(datetime.UTC)
 
             if end_time < retain_cutoff:
+                if self.entries_waiting:
+                    if segment_stats is None:
+                        segment_stats = self.segment_stats(camera, start_time, end_time)
+
+                    # the retention cleanup removes it later if no alert or
+                    # detection belongs to it
+                    if not segment_stats.should_discard_segment(RetainModeEnum.motion):
+                        return await self.move_segment(
+                            camera,
+                            stream_type,
+                            start_time,
+                            end_time,
+                            duration,
+                            cache_path,
+                            segment_stats,
+                            has_audio,
+                            audio_rate,
+                            audio_codec,
+                            video_codec,
+                            keyframes,
+                            audio_duration,
+                        )
+
                 self.drop_segment(cache_path)
 
         return None
@@ -1341,10 +1370,11 @@ class RecordingMaintainer(threading.Thread):
         return None
 
     def _read_detections(self, run_start: float) -> None:
-        """Take over the detection data that has arrived since the last cycle."""
+        """Empty the queue of what was detected in the frames."""
         stale_frame_count = 0
         stale_frame_count_threshold = 10
-        # empty the object recordings info queue
+        failed = 0
+
         while True:
             result = self.detection_subscriber.check_for_update(
                 timeout=FAST_QUEUE_TIMEOUT
@@ -1358,57 +1388,73 @@ class RecordingMaintainer(threading.Thread):
             if not topic or not data:
                 break
 
-            if topic == DetectionTypeEnum.video.value:
-                (
-                    camera,
-                    _,
-                    frame_time,
-                    current_tracked_objects,
-                    motion_boxes,
-                    regions,
-                ) = data
+            try:
+                frame_time = self._keep_detection(topic, data)
+            except Exception:
+                # one message for all of them, there are several per second
+                if not failed:
+                    logger.exception("Unable to use a detection for recording")
 
-                camera_config = self.config.cameras.get(camera)
-
-                if camera_config is not None and camera_config.record.enabled:
-                    self.object_recordings_info[camera].append(
-                        (
-                            frame_time,
-                            current_tracked_objects,
-                            motion_boxes,
-                            regions,
-                        )
-                    )
-            elif topic == DetectionTypeEnum.audio.value:
-                (
-                    camera,
-                    frame_time,
-                    dBFS,
-                    audio_detections,
-                ) = data
-
-                camera_config = self.config.cameras.get(camera)
-
-                if camera_config is not None and camera_config.record.enabled:
-                    self.audio_recordings_info[camera].append(
-                        (
-                            frame_time,
-                            dBFS,
-                            audio_detections,
-                        )
-                    )
-            elif (
-                topic == DetectionTypeEnum.api.value
-                or topic == DetectionTypeEnum.lpr.value
-                or topic == DetectionTypeEnum.classification_state.value
-            ):
+                failed += 1
                 continue
 
-            if frame_time < run_start - stale_frame_count_threshold:
+            if (
+                frame_time is not None
+                and frame_time < run_start - stale_frame_count_threshold
+            ):
                 stale_frame_count += 1
+
+        if failed > 1:
+            logger.error(f"Unable to use {failed} detections for recording")
 
         if stale_frame_count > 0:
             logger.debug(f"Found {stale_frame_count} old frames.")
+
+    def _keep_detection(self, topic: str, data: Any) -> float | None:
+        """Keep a detection for its segment. Returns the time of its frame."""
+        if topic == DetectionTypeEnum.video.value:
+            (
+                camera,
+                _,
+                frame_time,
+                current_tracked_objects,
+                motion_boxes,
+                regions,
+            ) = data
+
+            camera_config = self.config.cameras.get(camera)
+
+            if camera_config is not None and camera_config.record.enabled:
+                self.object_recordings_info[camera].append(
+                    (
+                        frame_time,
+                        current_tracked_objects,
+                        motion_boxes,
+                        regions,
+                    )
+                )
+        elif topic == DetectionTypeEnum.audio.value:
+            (
+                camera,
+                frame_time,
+                dBFS,
+                audio_detections,
+            ) = data
+
+            camera_config = self.config.cameras.get(camera)
+
+            if camera_config is not None and camera_config.record.enabled:
+                self.audio_recordings_info[camera].append(
+                    (
+                        frame_time,
+                        dBFS,
+                        audio_detections,
+                    )
+                )
+        else:
+            return None
+
+        return cast(float, frame_time)
 
     def _store_last_segments(self) -> None:
         """Store what is in the cache at the stop, it is gone with the container.
@@ -1424,6 +1470,10 @@ class RecordingMaintainer(threading.Thread):
 
         try:
             self._read_detections(datetime.datetime.now().timestamp())
+        except Exception:
+            logger.exception("Unable to read the detections for recording")
+
+        try:
             time_left = FINAL_SWEEP_LIMIT - (time.monotonic() - started)
             asyncio.run(self.move_files(time_limit=max(1, time_left)))
             logger.info(
@@ -1442,11 +1492,18 @@ class RecordingMaintainer(threading.Thread):
 
             run_start = datetime.datetime.now().timestamp()
 
-            # check if there is an updated config
-            self.config_subscriber.check_for_updates()
-            self._clear_errors_of_idle_cameras()
+            # one error must never end this thread, and with it all recording
+            try:
+                # check if there is an updated config
+                self.config_subscriber.check_for_updates()
+                self._clear_errors_of_idle_cameras()
+            except Exception:
+                logger.exception("Unable to update the settings for recording")
 
-            self._read_detections(run_start)
+            try:
+                self._read_detections(run_start)
+            except Exception:
+                logger.exception("Unable to read the detections for recording")
 
             try:
                 asyncio.run(self.move_files())

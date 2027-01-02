@@ -125,6 +125,15 @@ _KINDS = (
         counts_repeats=False,
         lasting=True,
     ),
+    # the disk with the database and the settings has no space left
+    NoticeKind(
+        "settings_disk_full",
+        NoticeSeverity.error,
+        "system",
+        link="/system#storage",
+        counts_repeats=False,
+        lasting=True,
+    ),
     # recordings of one camera are not reaching the archive disk
     NoticeKind(
         "recording_failed",

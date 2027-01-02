@@ -1,6 +1,7 @@
 """Handle storage retention and usage."""
 
 import logging
+import os
 import shutil
 import sqlite3
 import threading
@@ -27,6 +28,7 @@ from frigate.const import (
 from frigate.db.rows import iterate_and_close
 from frigate.models import Event, Recordings
 from frigate.notices.settings_copies import check_settings_copies
+from frigate.record.pending import pending_entries
 from frigate.record.retention_estimate import (
     SECONDS_PER_DAY,
     StreamRetention,
@@ -60,6 +62,11 @@ RETENTION_WARNING_MARGIN = 1.1
 EARLY_DELETION_WINDOW = 86400  # seconds
 
 
+# the settings disk counts as full below this. The database takes its space in
+# steps, so writes can fail shortly before the last byte
+SETTINGS_DISK_MIN_FREE = 50 * 2**20  # bytes
+
+
 def _display_gb(size_mb: float) -> float:
     """GB for a notice, coarse enough not to change with every segment."""
     size_gb = size_mb / 1024
@@ -91,6 +98,9 @@ class StorageMaintainer(threading.Thread):
         # when the latest early cleanups ran, and whether they hit the limit
         self.early_cleanups: list[float] = []
         self.early_cleanups_paused = False
+
+        # rows whose files are deleted while the database refused to delete them
+        self._undeleted_rows: list[str] = []
         self.config_subscriber = CameraConfigUpdateSubscriber(
             self.config,
             self.config.cameras,
@@ -388,7 +398,7 @@ class StorageMaintainer(threading.Thread):
     def reduce_storage_consumption(self) -> None:
         """Remove oldest hour of recordings."""
         logger.debug("Starting storage cleanup.")
-        deleted_segments_size = 0
+        deleted_segments_size = 0.0
         hourly_bandwidth = self.expected_hourly_bandwidth()
 
         recordings = iterate_and_close(
@@ -428,6 +438,12 @@ class StorageMaintainer(threading.Thread):
 
         # an open query would hide newer recordings from the next cleanup
         recordings.close()
+
+        if deleted_segments_size < hourly_bandwidth:
+            # with a full settings disk, all newer recordings wait for an entry
+            deleted_segments_size += pending_entries.delete_oldest(
+                hourly_bandwidth - deleted_segments_size
+            )
 
         if delete_error is not None:
             logger.error(
@@ -501,17 +517,48 @@ class StorageMaintainer(threading.Thread):
                 except DATABASE_ERRORS as e:
                     logger.error(f"Unable to update events of deleted recordings: {e}")
 
-        deleted_recordings_list = [r.id for r in deleted_recordings]
+        self._undeleted_rows.extend(r.id for r in deleted_recordings)
+        self._delete_rows()
+
+    def _delete_rows(self) -> None:
+        """Remove the rows of deleted files, those of earlier failures included."""
+        max_deletes = 100000
+
         try:
-            for i in range(0, len(deleted_recordings_list), max_deletes):
+            while self._undeleted_rows:
                 Recordings.delete().where(
-                    Recordings.id << deleted_recordings_list[i : i + max_deletes]
+                    Recordings.id << self._undeleted_rows[:max_deletes]
                 ).execute()
+                del self._undeleted_rows[:max_deletes]
         except DATABASE_ERRORS as e:
             # the files are gone; a database that refuses the delete must not
-            # kill the maintainer thread. the rows are revisited next cycle:
-            # their files are already missing, so they cost one pass each
+            # kill the maintainer thread
             logger.error(f"Unable to remove deleted recordings from the database: {e}")
+
+    def _check_settings_disk(self) -> None:
+        """Report a full settings disk and save what waited for its space."""
+        folder = os.path.dirname(self.config.database.path)
+
+        try:
+            usage = shutil.disk_usage(folder)
+            # on a shared disk the cleanup of recordings makes room by itself
+            shared = os.stat(folder).st_dev == os.stat(RECORD_DIR).st_dev
+        except OSError as e:
+            logger.warning(f"Unable to read the free space of {folder}: {e}")
+            return
+
+        if usage.free < SETTINGS_DISK_MIN_FREE and not shared:
+            notices.raise_notice("settings_disk_full")
+        elif usage.free >= 2 * SETTINGS_DISK_MIN_FREE or shared:
+            notices.resolve_notice("settings_disk_full")
+
+        try:
+            pending_entries.store()
+        except DATABASE_ERRORS as e:
+            logger.error(f"Unable to store entries of video files: {e}")
+
+        if self._undeleted_rows and usage.free >= SETTINGS_DISK_MIN_FREE:
+            self._delete_rows()
 
     def run(self) -> None:
         """Clean up storage every 5 minutes, or at once if the disk is nearly full."""
@@ -529,6 +576,7 @@ class StorageMaintainer(threading.Thread):
         notices.resolve_notice("storage_filled_by_others")
 
         while True:
+            self._check_settings_disk()
             self._end_early_cleanup_pause()
             nearly_full = self._is_nearly_full()
 
