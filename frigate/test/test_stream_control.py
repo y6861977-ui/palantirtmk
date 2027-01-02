@@ -420,6 +420,49 @@ class TestCloseDuringConnect(unittest.TestCase):
         self.assertEqual(code, 1011, "the browser side must be told the stream is gone")
         self.assertEqual(len(registry), 0)
 
+    def test_hanging_go2rtc_closes_both_sides(self):
+        registry = StreamRegistry()
+        # takes the connection and the request, but never answers
+        hanging = socket.create_server(("127.0.0.1", 0))
+        relay = self._start_relay(registry, hanging.getsockname()[1])
+        # before the relay is stopped, which waits for a pending connect
+        self.addCleanup(hanging.close)
+
+        with patch.object(stream_relay, "CONNECT_TIMEOUT_SECONDS", 0.5):
+            code = raw_ws_close_code(
+                relay.server_address[1],
+                headers=(("Remote-User", "alice"), ("Remote-Session", "s1")),
+            )
+        self.assertEqual(code, 1011, "the browser side must be told the stream is gone")
+        self.assertEqual(len(registry), 0)
+
+        connection, _ = hanging.accept()
+        with connection:
+            connection.settimeout(5)
+            while connection.recv(4096):
+                pass
+
+    def test_connect_limit_does_not_end_a_silent_stream(self):
+        registry = StreamRegistry()
+        upstream = self._start_upstream()
+        relay = self._start_relay(registry, upstream.server_address[1])
+
+        def end_session():
+            if self.upstream_opened.wait(5):
+                time.sleep(1)
+                registry.close_matching("alice", "s1")
+
+        ender = threading.Thread(target=end_session, daemon=True)
+        ender.start()
+        with patch.object(stream_relay, "CONNECT_TIMEOUT_SECONDS", 0.3):
+            code = raw_ws_close_code(
+                relay.server_address[1],
+                headers=(("Remote-User", "alice"), ("Remote-Session", "s1")),
+            )
+        ender.join(timeout=5)
+
+        self.assertEqual(code, 4000, "the stream ended before its session")
+
 
 @patch.dict(os.environ, {JWT_SECRET_ENV_VAR: "test-secret"})
 class TestAuthEndsStreams(SessionTestCase):
