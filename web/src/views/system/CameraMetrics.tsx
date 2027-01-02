@@ -302,12 +302,10 @@ export default function CameraMetrics({
           <div className="rounded-lg bg-background_alt p-2.5 md:rounded-2xl">
             <div className="mb-5">{t("cameras.framesAndDetections")}</div>
             <CameraLineGraph
-              graphId="overall-stats"
               unit=""
               dataLabels={["camera", "detect", "skipped"]}
               updateTimes={updateTimes}
               data={overallFpsSeries}
-              isActive={isActive}
             />
           </div>
         ) : (
@@ -384,14 +382,12 @@ export default function CameraMetrics({
                           <div className="rounded-lg bg-background_alt p-2.5 md:rounded-2xl">
                             <div className="mb-5">CPU</div>
                             <CameraLineGraph
-                              graphId={`${camera.name}-cpu`}
                               unit="%"
                               dataLabels={["ffmpeg", "capture", "detect"]}
                               updateTimes={updateTimes}
                               data={Object.values(
                                 cameraCpuSeries[camera.name] || {},
                               )}
-                              isActive={isActive}
                             />
                           </div>
                         ) : (
@@ -403,14 +399,12 @@ export default function CameraMetrics({
                               {t("cameras.framesAndDetections")}
                             </div>
                             <CameraLineGraph
-                              graphId={`${camera.name}-dps`}
                               unit=""
                               dataLabels={["camera", "detect", "skipped"]}
                               updateTimes={updateTimes}
                               data={Object.values(
                                 cameraFpsSeries[camera.name] || {},
                               )}
-                              isActive={isActive}
                             />
                           </div>
                         ) : (

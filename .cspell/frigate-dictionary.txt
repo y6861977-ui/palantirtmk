@@ -8,7 +8,6 @@ amdgpu
 analyzeduration
 Annke
 anyascii
-apexcharts
 Aqara
 arange
 argmax
@@ -296,6 +295,7 @@ Unifi
 unixepoch
 unraid
 unreviewed
+uplot
 userdata
 usermod
 uvicorn

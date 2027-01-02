@@ -231,24 +231,20 @@ export default function EnrichmentMetrics({
                     {group.speedSeries && (
                       <ThresholdBarGraph
                         key={`${group.categoryName}-speed`}
-                        graphId={`${group.categoryName}-inference`}
                         name={t("enrichments.averageInf")}
                         unit={group.unit}
                         threshold={group.speedSeries.metrics}
                         updateTimes={updateTimes}
                         data={[group.speedSeries]}
-                        isActive={isActive}
                       />
                     )}
                     {group.eventsSeries && (
                       <EventsPerSecondsLineGraph
                         key={`${group.categoryName}-events`}
-                        graphId={`${group.categoryName}-fps`}
                         unit=""
                         name={t("enrichments.infPerSecond")}
                         updateTimes={updateTimes}
                         data={[group.eventsSeries]}
-                        isActive={isActive}
                       />
                     )}
                   </div>
