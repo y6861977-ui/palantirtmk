@@ -403,7 +403,29 @@ class CameraWatchdog(threading.Thread):
                 updates = self._check_config_updates()
 
                 # a start that failed half way is repeated from the beginning
-                if self.start_incomplete and self.config.enabled:
+                if self.start_incomplete:
+                    now = time.monotonic()
+
+                    if not self.config.enabled:
+                        # switched off before a start succeeded: stop what did
+                        # start, so a camera that is off does not go on recording
+                        self.stop_all_ffmpeg()
+                        self.start_incomplete = False
+                        self.record_enable_time = None
+
+                        # update camera status
+                        self.detect_status.send("disabled", now)
+                        self.record_status[STREAM_TYPE_MAIN].send("disabled", now)
+                        # cameras without a sub stream never get a record_sub topic
+                        if self.config.record.sub.enabled:
+                            self.record_status[STREAM_TYPE_SUB].send("disabled", now)
+                        self.was_enabled = False
+                        continue
+
+                    # every start so far has failed, so the camera is not healthy
+                    self.detect_status.send("offline", now)
+                    self.camera_fps.value = 0
+
                     if time.monotonic() - last_restart_time >= self.sleeptime:
                         last_restart_time = time.monotonic()
                         self.stop_all_ffmpeg()
@@ -542,8 +564,10 @@ class CameraWatchdog(threading.Thread):
                         self.logger.error(
                             f"Ffmpeg process crashed unexpectedly for {self.config.name}."
                         )
-                        self.reset_capture_thread(terminate=False)
+                        # before the restart: an error here must not lose the
+                        # interval, or the restart is repeated every second
                         last_restart_time = now
+                        self.reset_capture_thread(terminate=False)
                 elif self.camera_fps.value >= (self.config.detect.fps + 10):
                     self.fps_overflow_count += 1
 
@@ -557,8 +581,8 @@ class CameraWatchdog(threading.Thread):
                         self.logger.info(
                             f"{self.config.name} exceeded fps limit. Exiting ffmpeg..."
                         )
-                        self.reset_capture_thread()
                         last_restart_time = now
+                        self.reset_capture_thread()
                 elif self._no_frames_received(now):
                     self.detect_status.send("offline", now)
                     self.camera_fps.value = 0
@@ -566,8 +590,8 @@ class CameraWatchdog(threading.Thread):
                         self.logger.info(
                             f"No frames received from {self.config.name} in 20 seconds. Exiting ffmpeg..."
                         )
-                        self.reset_capture_thread()
                         last_restart_time = now
+                        self.reset_capture_thread()
                 else:
                     # process is running normally
                     self.detect_status.send("online", now)
@@ -597,6 +621,7 @@ class CameraWatchdog(threading.Thread):
                             self.logger.error(
                                 f"{stale_reason} for {self.config.name} ({stale_stream}) in the last {self.record_stale_threshold[stale_stream]}s. Restarting the ffmpeg record process..."
                             )
+                            last_restart_time = now
                             p["process"] = start_or_restart_ffmpeg(
                                 p["cmd"],
                                 self.logger,
@@ -626,13 +651,13 @@ class CameraWatchdog(threading.Thread):
                     self._send_roles_offline(p["roles"], now)
 
                     if can_restart:
+                        last_restart_time = now
                         p["process"] = start_or_restart_ffmpeg(
                             p["cmd"],
                             self.logger,
                             p["logpipe"],
                             ffmpeg_process=p["process"],
                         )
-                        last_restart_time = now
 
                 for stream_type in self.detect_process_record_streams:
                     if not self.config.record.stream_enabled(stream_type):
@@ -651,8 +676,8 @@ class CameraWatchdog(threading.Thread):
                             f"{stale_reason} for {self.config.name} ({stream_type}, shared with detect) in the last {self.record_stale_threshold[stream_type]}s. Restarting ffmpeg..."
                         )
                         self.record_status[stream_type].send("offline", now)
-                        self.reset_capture_thread()
                         last_restart_time = now
+                        self.reset_capture_thread()
                         # the restart covers every stream this process records
                         break
 

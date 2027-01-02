@@ -1,6 +1,7 @@
 """One bad step must not end a loop that runs as long as Frigate does."""
 
 import asyncio
+import itertools
 import logging
 import multiprocessing as mp
 import os
@@ -20,6 +21,7 @@ from frigate.comms.inter_process import InterProcessCommunicator
 from frigate.comms.mqtt import MqttClient, QueuedPublish
 from frigate.comms.webpush import WebPushClient
 from frigate.config import FrigateConfig
+from frigate.const import STREAM_TYPE_MAIN, STREAM_TYPE_SUB
 from frigate.embeddings.maintainer import EmbeddingMaintainer
 from frigate.events.audio import AudioEventMaintainer, AudioProcessor
 from frigate.events.maintainer import EventProcessor
@@ -663,6 +665,141 @@ class TestCameraProcesses(LoopTestCase):
         ):
             processor.run()
         self.assertEqual(self.calls[:4], ["bad", "good", "bad", "good"])
+
+
+class TickingStop(threading.Event):
+    """A stop event that stops after a number of 1 s loop waits.
+
+    The short waits of a LoopGuard pause pass through, so the number of ticks
+    is exact however many errors happen in between.
+    """
+
+    def __init__(self, ticks: int, on_tick: dict[int, Any] | None = None) -> None:
+        super().__init__()
+        self.left = ticks
+        self.tick = 0
+        self.on_tick = on_tick or {}
+
+    def wait(self, timeout: float | None = None) -> bool:
+        if timeout is not None and timeout >= 1 and not self.is_set():
+            self.tick += 1
+            action = self.on_tick.get(self.tick)
+            if action is not None:
+                action()
+            self.left -= 1
+            if self.left <= 0:
+                self.set()
+        return self.is_set()
+
+
+class TestWatchdogFailedStarts(LoopTestCase):
+    """The state of a camera must stay visible while its start keeps failing."""
+
+    def _run(
+        self,
+        ticks: int,
+        starts: Any,
+        camera_enabled: bool = True,
+        on_tick: dict[int, Any] | None = None,
+        configure: Any = None,
+    ) -> Any:
+        watchdog = build_watchdog()
+        self.stop = TickingStop(ticks, on_tick)
+        watchdog.stop_event = self.stop
+        watchdog.config.enabled = camera_enabled
+        watchdog.was_enabled = camera_enabled
+        watchdog.segment_subscriber.check_for_update.return_value = (None, None)
+        watchdog.camera_fps.value = 5.0
+        watchdog._no_frames_received = MagicMock(return_value=False)
+        watchdog._check_config_updates = MagicMock(return_value={})
+        if configure is not None:
+            configure(watchdog)
+        clock = itertools.count(0, 1)
+        with (
+            patch("frigate.video.ffmpeg.start_or_restart_ffmpeg", side_effect=starts),
+            patch("frigate.video.ffmpeg.CameraCaptureRunner"),
+            patch("frigate.video.ffmpeg.LogPipe"),
+            patch("frigate.video.ffmpeg.stop_ffmpeg"),
+            patch("frigate.video.ffmpeg.time") as mock_time,
+            self.assertLogs("watchdog.front_door", "ERROR"),
+        ):
+            mock_time.monotonic.side_effect = lambda: next(clock)
+            watchdog.run()
+        return watchdog
+
+    @staticmethod
+    def _start_then_fail(processes: list[Any]) -> Any:
+        """One ffmpeg starts, every further start fails."""
+
+        def start(*_: Any, **__: Any) -> Any:
+            if processes:
+                raise OSError("no memory")
+            process = MagicMock()
+            processes.append(process)
+            return process
+
+        return start
+
+    def test_a_camera_switched_off_mid_start_stops(self) -> None:
+        """An off switch before a start succeeded stops what did start.
+
+        The camera was off at startup, so was_enabled is still False when the
+        start fails half way, and the later switch-off is not a change.
+        """
+        processes: list[Any] = []
+        holder: dict[str, Any] = {}
+
+        def enable(watchdog: Any) -> None:
+            watchdog.config.enabled = True
+
+        def disable(watchdog: Any) -> None:
+            watchdog.config.enabled = False
+
+        watchdog = self._run(
+            6,
+            self._start_then_fail(processes),
+            camera_enabled=False,
+            on_tick={2: lambda: enable(holder["watchdog"]), 4: lambda: disable(holder["watchdog"])},
+            configure=lambda w: holder.update(watchdog=w),
+        )
+        self.assertFalse(watchdog.start_incomplete)
+        self.assertIsNone(watchdog.ffmpeg_detect_process)
+        self.assertEqual(watchdog.ffmpeg_other_processes, [])
+        self.assertEqual(watchdog.detect_status.last_status, "disabled")
+        self.assertEqual(
+            watchdog.record_status[STREAM_TYPE_MAIN].last_status, "disabled"
+        )
+        self.assertEqual(watchdog.record_status[STREAM_TYPE_SUB].last_status, "disabled")
+        self.assertTrue(all(process.terminate.called for process in processes))
+
+    def test_a_camera_that_cannot_start_looks_offline(self) -> None:
+        def start(*_: Any, **__: Any) -> None:
+            raise OSError("no memory")
+
+        watchdog = self._run(3, start)
+
+        self.assertEqual(watchdog.detect_status.last_status, "offline")
+        self.assertEqual(watchdog.camera_fps.value, 0)
+
+    def test_a_failed_restart_keeps_its_interval(self) -> None:
+        def break_restarts(watchdog: Any) -> None:
+            watchdog.reset_capture_thread = MagicMock(
+                side_effect=RuntimeError("restart fails")
+            )
+            start_detect = watchdog.start_ffmpeg_detect
+
+            def dead_capture_thread() -> None:
+                start_detect()
+                watchdog.capture_thread.is_alive.return_value = False
+
+            watchdog.start_ffmpeg_detect = dead_capture_thread
+
+        watchdog = self._run(
+            25, lambda *_, **__: MagicMock(), configure=break_restarts
+        )
+
+        # with retry_interval 10 s and 1 s ticks: at tick 10 and at tick 20
+        self.assertEqual(watchdog.reset_capture_thread.call_count, 2)
 
 
 class Worker(FrigateProcess):
