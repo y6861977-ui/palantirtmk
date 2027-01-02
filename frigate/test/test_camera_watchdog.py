@@ -1,6 +1,7 @@
 """Tests for per stream recording health tracking in the camera watchdog."""
 
 import subprocess as sp
+import sys
 import unittest
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, call, patch
@@ -120,6 +121,28 @@ class TestCameraWatchdogStop(unittest.TestCase):
         process.communicate.assert_not_called()
         stop_ffmpeg.assert_not_called()
         self.assertIsNone(watchdog.ffmpeg_detect_process)
+
+    def test_a_recording_ffmpeg_gets_one_signal(self):
+        """ffmpeg drops the segment it is finishing when it gets a second one."""
+        watchdog = self._build_stopping_watchdog(capture_reading=False)
+        script = (
+            "import signal, time\n"
+            "signals = []\n"
+            "signal.signal(signal.SIGTERM, lambda *_: signals.append(1))\n"
+            "print('ready', flush=True)\n"
+            "end = time.monotonic() + 1.5\n"
+            "while time.monotonic() < end: time.sleep(0.05)\n"
+            "raise SystemExit(len(signals))\n"
+        )
+        process = sp.Popen([sys.executable, "-c", script], stdout=sp.PIPE)
+        self.addCleanup(process.stdout.close)
+        process.stdout.readline()
+        watchdog.ffmpeg_other_processes = [{"process": process, "logpipe": MagicMock()}]
+
+        watchdog.stop_all_ffmpeg()
+
+        self.assertEqual(process.returncode, 1)
+        self.assertEqual(watchdog.ffmpeg_other_processes, [])
 
     def test_live_capture_thread_kills_ffmpeg_that_ignores_sigterm(self):
         watchdog = self._build_stopping_watchdog(capture_reading=True)

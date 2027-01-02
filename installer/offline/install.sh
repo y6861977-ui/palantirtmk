@@ -637,12 +637,19 @@ settings_tool() {
     "${opts[@]}" "$image" - "$@" < "$SCRIPT_DIR/settings.py"
 }
 
-# LOG of a settings folder: none, damaged or <last number>:<hash>:<schema>
+# LOG of a settings folder: none, damaged, <last number>:<hash>:<schema> or
+# unknown when the check itself could not run (Docker does not answer)
 log_of() { # log_of <config folder> <image>
-  local out
-  out=$(settings_tool "$2" -v "$1:/check" -- check /check 2>/dev/null) || true
+  local out rc=0
+  out=$(settings_tool "$2" -v "$1:/check" -- check /check 2>/dev/null) || rc=$?
   out=$(sed -n 's/^LOG=//p' <<<"$out")
-  printf '%s\n' "${out:-damaged}"
+  if [ -n "$out" ]; then
+    printf '%s\n' "$out"
+  elif [ "$rc" -eq 0 ]; then
+    printf 'none\n'
+  else
+    printf 'unknown\n'
+  fi
 }
 
 # does the action log in this folder continue the other one? (log_of <...>)
@@ -661,6 +668,10 @@ keep_newest_log() {
   local other="$1" used="$2" image="$3" prefer="$4" a b beside
   a=$(log_of "$other" "$image")
   b=$(log_of "$used" "$image")
+  # inside the installer the check is verified working before this point, so
+  # "unknown" (Docker hiccup) reads as "damaged": never change a log on a guess
+  [ "$a" != unknown ] || a=damaged
+  [ "$b" != unknown ] || b=damaged
   # a damaged file is a log too; the program puts it aside and says so
   if log_empty "$a"; then return 0; fi
   if ! log_empty "$b"; then
@@ -1505,6 +1516,9 @@ ask_old_settings() {
   say "  В ней камеры, пользователи с паролями, список записей и журнал действий."
   if [ "$log" = none ]; then
     say "  Журнала действий в этой копии нет, он начнётся заново."
+  elif [ "$log" = damaged ]; then
+    say "  Журнал действий в этой копии повреждён. Он вернётся как есть; при первом"
+    say "  запуске программа положит его рядом и начнёт новый, с отметкой о разрыве."
   else
     say "  Журнал действий вернётся вместе с ними, по день и час копии. Того, что"
     say "  было записано в него позже, в копии нет, и программа отметит это в журнале."
@@ -1824,26 +1838,38 @@ update_system() {
   show_address
 }
 
-# free the space of a version that neither runs nor is needed for a rollback
+# free the space of a version that neither runs nor is needed for a rollback.
+# Only an image the installer brought itself is dropped: its name must be
+# palantirtmk and its checksum marker must be ours
 drop_image() {
   [ -n "$1" ] && [ "$1" != "$(state INSTALLED_IMAGE)" ] && [ "$1" != "$(state PREVIOUS_IMAGE)" ] || return 0
-  docker rmi "$1" >/dev/null 2>&1 || true
-  rm -f "$PTMK_ROOT/images/${1//[\/:]/_}"
+  case "$1" in palantirtmk:*|*/palantirtmk:*) ;; *) return 0 ;; esac
+  [ -f "$PTMK_ROOT/images/${1//[\/:]/_}" ] || return 0
+  # the marker goes only with the image: Docker refuses a removal while a
+  # container uses the image, and the marker must stay then
+  docker rmi "$1" >/dev/null 2>&1 && rm -f "$PTMK_ROOT/images/${1//[\/:]/_}"
+  return 0
 }
 
 # drop the image of an abandoned try (a broken update that was rolled back or
 # given up): it is reloaded from the kit when it is needed again. Never the
-# running image, never the one a rollback would return to
+# running image, never the one a rollback would return to, never an image of
+# another program on this computer
 remove_stray_images() {
-  local keep image
+  local keep image mark
   [ -f "$ENV_FILE" ] || return 0
   keep=$(printf '%s\n' "$(state INSTALLED_IMAGE)" "$(state PREVIOUS_IMAGE)" "$(value "$ENV_FILE" PTMK_IMAGE)")
   while read -r image; do
     [ -n "$image" ] || continue
     grep -qxF "$image" <<<"$keep" && continue
-    docker rmi "$image" >/dev/null 2>&1 || true
-    rm -f "$PTMK_ROOT/images/${image//[\/:]/_}"
+    case "$image" in palantirtmk:*|*/palantirtmk:*) ;; *) continue ;; esac
+    mark="$PTMK_ROOT/images/${image//[\/:]/_}"
+    [ -f "$mark" ] || continue
+    # the marker goes only with the image: Docker refuses a removal while a
+    # container uses the image, and the marker must stay then
+    docker rmi "$image" >/dev/null 2>&1 && rm -f "$mark"
   done < <(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -v '^<none>:' || true)
+  return 0
 }
 
 cmd_rollback() {
@@ -1864,6 +1890,7 @@ cmd_rollback() {
   if [ ! -e "$CONFIG_DIR" ] && [ -n "$now" ] && [ -d "$now/config" ]; then mv -T "$now/config" "$CONFIG_DIR"; fi
   log_then="$COPY_LOG"
   log_now=$(log_of "$CONFIG_DIR" "$image")
+  [ "$log_now" != unknown ] || log_now=damaged
 
   say "Вернётся версия ${image#*:} и её настройки, пользователи и камеры на момент обновления."
   say "Записи, сделанные после обновления, останутся на диске, но в программе видны не будут."
@@ -1947,10 +1974,13 @@ cmd_status() {
   show_second || ok=no
   if [ -f "$ENV_FILE" ] && [ -d "$CONFIG_DIR" ]; then
     live_log=$(log_of "$CONFIG_DIR" "$(value "$ENV_FILE" PTMK_IMAGE)")
-    if [ "$live_log" = damaged ]; then
-      ok=no
-      say "  журнал действий: ПОВРЕЖДЁН на этом компьютере. Камеры записывают, но сохранение и удаление видео и изменение настроек недоступны. Позвоните в поддержку"
-    fi
+    case "$live_log" in
+      damaged)
+        ok=no
+        say "  журнал действий: ПОВРЕЖДЁН на этом компьютере. Камеры записывают, но сохранение и удаление видео и изменение настроек недоступны. Позвоните в поддержку" ;;
+      unknown)
+        say "  журнал действий: проверить не удалось (Docker не отвечает), состояние неизвестно" ;;
+    esac
   fi
   if grep -qxF "$(state ADDRESS)" <<<"$(ip -4 -o addr show scope global | awk '{ split($4, a, "/"); print a[1] }')"; then
     say "  адрес:         https://$(state ADDRESS):8971"
@@ -1998,7 +2028,9 @@ cmd_uninstall() {
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   docker network rm palantirtmk_default >/dev/null 2>&1 || true
   local image
-  for image in $images; do docker rmi "$image" >/dev/null 2>&1 || true; done
+  for image in $images; do
+    case "$image" in palantirtmk:*|*/palantirtmk:*) docker rmi "$image" >/dev/null 2>&1 || true ;; esac
+  done
   remove_stray_images
   rm -f /etc/systemd/system/ptmk{,-backup}.service /etc/systemd/system/ptmk-backup.timer /usr/local/bin/ptmk
   edit_fstab

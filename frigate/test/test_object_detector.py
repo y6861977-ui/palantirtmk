@@ -176,6 +176,15 @@ class TestRemoteObjectDetector(unittest.TestCase):
 
         self.assertEqual([r[0] for r in results], ["car", "person"])
 
+    def test_a_stop_ends_the_wait_for_a_detector_that_is_gone(self):
+        detector = self._build_detector({0: "person"}, [[0, 0.9, 0, 0, 1, 1]] * 20)
+        detector.detector_subscriber.check_for_update.return_value = None
+        # set while the detector is asked
+        detector.stop_event.is_set.side_effect = [False, False, True]
+
+        self.assertEqual(detector.detect(np.zeros((1, 320, 320, 3), np.uint8)), [])
+        self.assertEqual(detector.detector_subscriber.check_for_update.call_count, 2)
+
     def test_skips_class_ids_the_labelmap_does_not_name(self):
         # a labelmap that names fewer classes than the model emits
         rows = [[7, 0.9, 0.1, 0.2, 0.3, 0.4], [0, 0.8, 0.5, 0.6, 0.7, 0.8]] + [

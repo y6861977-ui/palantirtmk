@@ -27,6 +27,7 @@ from frigate.data_processing.common.face.recognizer import (
 )
 from frigate.types import TrackedObjectUpdateTypesEnum
 from frigate.util.builtin import EventsPerSecond, InferenceSpeed
+from frigate.util.downloader import load_all
 from frigate.util.file import trim_oldest_files
 from frigate.util.image import area, write_image
 from frigate.util.path import safe_join, sanitize_path_component
@@ -60,7 +61,7 @@ class FaceRealTimeProcessor(RealTimeProcessorApi):
         self.faces_per_second = EventsPerSecond()
         self.inference_speed = InferenceSpeed(self.metrics.face_rec_speed)
 
-        self.face_detector = FaceDetector(on_ready=self.faces_per_second.start)
+        self.face_detector = FaceDetector()
 
         self.label_map: dict[int, str] = {}
 
@@ -69,6 +70,8 @@ class FaceRealTimeProcessor(RealTimeProcessorApi):
         else:
             self.recognizer = ArcFaceRecognizer(self.config, self.face_detector)
 
+        load_all(self.face_detector.load, self.recognizer.load)
+        self.faces_per_second.start()
         self.recognizer.build()
 
     CONFIG_UPDATE_TOPIC = "config/face_recognition"

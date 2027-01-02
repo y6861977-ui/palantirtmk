@@ -27,6 +27,7 @@ from frigate.db.sqlitevecq import SqliteVecQueueDatabase
 from frigate.models import Event, Trigger
 from frigate.types import ModelStatusTypesEnum
 from frigate.util.builtin import EventsPerSecond, InferenceSpeed, serialize
+from frigate.util.downloader import load_all
 from frigate.util.file import get_event_thumbnail_bytes
 
 from .genai_embedding import GenAIEmbedding
@@ -80,6 +81,7 @@ class Embeddings:
         self.config = config
         self.db = db
         self.metrics = metrics
+        self.genai_manager = genai_manager
         self.requestor = InterProcessRequestor()
 
         self.image_inference_speed = InferenceSpeed(self.metrics.image_embeddings_speed)
@@ -107,12 +109,19 @@ class Embeddings:
                 },
             )
 
-        model_cfg = self.config.semantic_search.model
+    def load_models(self) -> None:
+        """Load the models, or connect the GenAI provider that is used instead.
+
+        Raises ModelUnavailableError when files are missing or damaged. Can be
+        called again then.
+        """
+        config = self.config
+        model_cfg = config.semantic_search.model
 
         if not isinstance(model_cfg, SemanticSearchModelEnum):
             # GenAI provider
             embeddings_client = (
-                genai_manager.embeddings_client if genai_manager else None
+                self.genai_manager.embeddings_client if self.genai_manager else None
             )
             if not embeddings_client:
                 raise ValueError(
@@ -141,6 +150,7 @@ class Embeddings:
             self.vision_embedding = lambda input_data: self.embedding(
                 input_data, embedding_type="vision"
             )
+            self.embedding.load()
         else:
             # Default to jinav1
             self.text_embedding = JinaV1TextEmbedding(
@@ -154,6 +164,7 @@ class Embeddings:
                 device=config.semantic_search.device
                 or ("GPU" if config.semantic_search.model_size == "large" else "CPU"),
             )
+            load_all(self.text_embedding.load, self.vision_embedding.load)
 
     def update_stats(self) -> None:
         self.metrics.image_embeddings_eps.value = self.image_eps.eps()
