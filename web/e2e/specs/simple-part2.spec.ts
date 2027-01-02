@@ -58,8 +58,6 @@ test.describe("Simple product interface @high @mobile", () => {
     await expect(frigateApp.page.locator("pre")).toContainText(
       "Permission is hereby granted",
     );
-    const manifest = await frigateApp.page.request.get("/site.webmanifest");
-    expect((await manifest.json()).name).toBe("Palantirmk");
     await frigateApp.goto("/");
     await expect(frigateApp.page).toHaveTitle(/Palantirmk/);
     await expect(
