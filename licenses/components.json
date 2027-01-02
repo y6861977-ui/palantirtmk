@@ -1,0 +1,583 @@
+[
+  {
+    "id": "nginx",
+    "name": "nginx",
+    "version": "1.30.9",
+    "license": "BSD-2-Clause",
+    "where": "/usr/local/nginx",
+    "source": "https://nginx.org/download/nginx-1.30.9.tar.gz",
+    "texts": [
+      "nginx.txt"
+    ],
+    "share_source": true,
+    "archives": [
+      "https://nginx.org/download/nginx-1.30.9.tar.gz"
+    ],
+    "pinned": [
+      {
+        "file": "docker/main/build_nginx.sh",
+        "text": "NGINX_VERSION=\"1.30.9\""
+      }
+    ],
+    "note": "Linked into one program with nginx-vod-module, so its source is part of the AGPL source."
+  },
+  {
+    "id": "nginx-vod-module",
+    "name": "nginx-vod-module",
+    "version": "v1.11.3 with nginx-vod-module/palantirtmk.patch",
+    "license": "AGPL-3.0-only",
+    "where": "/usr/local/nginx/sbin/nginx",
+    "source": "https://github.com/dio-az/nginx-vod-module/tree/b499c0d2e28f8744ceefc2d2fbabef5c1c603fc3",
+    "texts": [
+      "AGPL-3.0.txt"
+    ],
+    "share_source": true,
+    "archives": [
+      "https://github.com/dio-az/nginx-vod-module/archive/refs/tags/v1.11.3.tar.gz"
+    ],
+    "pinned": [
+      {
+        "file": "docker/main/build_nginx.sh",
+        "text": "VOD_MODULE_VERSION=\"v1.11.3\""
+      }
+    ],
+    "note": "Modified by us, so every user must be offered the source. It is in the image at /licenses/source/nginx-source.tar.gz."
+  },
+  {
+    "id": "ngx_devel_kit",
+    "name": "ngx_devel_kit",
+    "version": "v0.3.3",
+    "license": "BSD-3-Clause",
+    "where": "/usr/local/nginx/sbin/nginx",
+    "source": "https://github.com/vision5/ngx_devel_kit/tree/91e30eb05085e7f9762f130cbb883a0e753cf74d",
+    "texts": [
+      "ngx_devel_kit.txt"
+    ],
+    "share_source": true,
+    "archives": [
+      "https://github.com/vision5/ngx_devel_kit/archive/refs/tags/v0.3.3.tar.gz"
+    ],
+    "pinned": [
+      {
+        "file": "docker/main/build_nginx.sh",
+        "text": "NGX_DEVEL_KIT_VERSION=\"v0.3.3\""
+      }
+    ]
+  },
+  {
+    "id": "set-misc-nginx-module",
+    "name": "set-misc-nginx-module",
+    "version": "v0.33",
+    "license": "BSD-2-Clause",
+    "where": "/usr/local/nginx/sbin/nginx",
+    "source": "https://github.com/openresty/set-misc-nginx-module/tree/31c4ad67bb9e392a734e4e58ea8048e24012311f",
+    "texts": [
+      "set-misc-nginx-module.txt"
+    ],
+    "share_source": true,
+    "archives": [
+      "https://github.com/openresty/set-misc-nginx-module/archive/refs/tags/v0.33.tar.gz"
+    ],
+    "pinned": [
+      {
+        "file": "docker/main/build_nginx.sh",
+        "text": "SET_MISC_MODULE_VERSION=\"v0.33\""
+      }
+    ]
+  },
+  {
+    "id": "ffmpeg-5.1",
+    "name": "FFmpeg 5.1",
+    "version": "n5.1-2-g915ef932a3",
+    "license": "GPL-3.0-or-later",
+    "where": "/usr/lib/ffmpeg/5.0/bin",
+    "source": "https://github.com/FFmpeg/FFmpeg/tree/915ef932a3cd4679fa58d6c514992d90e5fa6930",
+    "texts": [
+      "GPL-3.0.txt",
+      "ffmpeg.txt"
+    ],
+    "share_source": true,
+    "source_incomplete": true,
+    "archives": [
+      "https://github.com/FFmpeg/FFmpeg/archive/915ef932a3cd4679fa58d6c514992d90e5fa6930.tar.gz"
+    ],
+    "pinned": [
+      {
+        "file": "docker/main/install_deps.sh",
+        "text": "autobuild-2022-07-31-12-37"
+      },
+      {
+        "file": "docker/main/install_deps.sh",
+        "text": "n5.1-2-g915ef932a3"
+      }
+    ],
+    "note": "Prebuilt by NickM-27/FFmpeg-Builds, release autobuild-2022-07-31-12-37. Only the source of FFmpeg itself is listed here. The libraries inside the file (x264, x265, OpenSSL and others) and the scripts that built it are still missing: the scripts published under the same tag are older than the file."
+  },
+  {
+    "id": "ffmpeg-7.0",
+    "name": "FFmpeg 7.0",
+    "version": "n7.0.2-18-g3e6cec1286",
+    "license": "GPL-3.0-or-later",
+    "where": "/usr/lib/ffmpeg/7.0/bin",
+    "source": "https://github.com/FFmpeg/FFmpeg/tree/3e6cec12865d53ebdb5e5bf344ebfc4f4b9ccb85",
+    "texts": [
+      "GPL-3.0.txt",
+      "ffmpeg.txt"
+    ],
+    "share_source": true,
+    "source_incomplete": true,
+    "archives": [
+      "https://github.com/FFmpeg/FFmpeg/archive/3e6cec12865d53ebdb5e5bf344ebfc4f4b9ccb85.tar.gz"
+    ],
+    "pinned": [
+      {
+        "file": "docker/main/install_deps.sh",
+        "text": "autobuild-2024-09-19-12-51"
+      },
+      {
+        "file": "docker/main/install_deps.sh",
+        "text": "n7.0.2-18-g3e6cec1286"
+      }
+    ],
+    "note": "Prebuilt by NickM-27/FFmpeg-Builds, release autobuild-2024-09-19-12-51. Only the source of FFmpeg itself is listed here. The libraries inside the file (x264, x265, OpenSSL and others) and the scripts that built it are still missing: the scripts published under the same tag are older than the file."
+  },
+  {
+    "id": "ffmpeg-8.1",
+    "name": "FFmpeg 8.1",
+    "version": "n8.1.1-9-g58d4114d36",
+    "license": "GPL-3.0-or-later",
+    "where": "/usr/lib/ffmpeg/8.0/bin",
+    "source": "https://github.com/FFmpeg/FFmpeg/tree/58d4114d36f22118c94f3e402c5c658d1790a5ee",
+    "texts": [
+      "GPL-3.0.txt",
+      "ffmpeg.txt"
+    ],
+    "share_source": true,
+    "source_incomplete": true,
+    "archives": [
+      "https://github.com/FFmpeg/FFmpeg/archive/58d4114d36f22118c94f3e402c5c658d1790a5ee.tar.gz"
+    ],
+    "pinned": [
+      {
+        "file": "docker/main/install_deps.sh",
+        "text": "autobuild-2026-06-02-14-20"
+      },
+      {
+        "file": "docker/main/install_deps.sh",
+        "text": "n8.1.1-9-g58d4114d36"
+      }
+    ],
+    "note": "Prebuilt by NickM-27/FFmpeg-Builds, release autobuild-2026-06-02-14-20. Only the source of FFmpeg itself is listed here. The libraries inside the file (x264, x265, OpenSSL and others) and the scripts that built it are still missing: the scripts published under the same tag are older than the file."
+  },
+  {
+    "id": "libusb",
+    "name": "libusb",
+    "version": "1.0.26",
+    "license": "LGPL-2.1-or-later",
+    "where": "/usr/local/lib",
+    "source": "https://github.com/libusb/libusb/tree/v1.0.26",
+    "texts": [
+      "LGPL-2.1.txt"
+    ],
+    "share_source": true,
+    "archives": [
+      "https://github.com/libusb/libusb/archive/v1.0.26.zip"
+    ],
+    "pinned": [
+      {
+        "file": "docker/main/Dockerfile",
+        "text": "libusb/archive/v1.0.26.zip"
+      }
+    ]
+  },
+  {
+    "id": "heic-to",
+    "name": "heic-to with libheif and libde265",
+    "version": "1.6.7, libheif 1.23.7, libde265 1.0.15",
+    "license": "LGPL-3.0-or-later",
+    "where": "/opt/frigate/web/assets",
+    "source": "https://github.com/hoppergee/heic-to/tree/v1.6.7",
+    "texts": [
+      "heic-to.txt",
+      "LGPL-3.0.txt",
+      "GPL-3.0.txt"
+    ],
+    "share_source": true,
+    "archives": [
+      "https://github.com/hoppergee/heic-to/archive/refs/tags/v1.6.7.tar.gz",
+      "https://github.com/strukturag/libheif/archive/refs/tags/v1.23.7.tar.gz",
+      "https://github.com/strukturag/libde265/releases/download/v1.0.15/libde265-1.0.15.tar.gz"
+    ],
+    "pinned": [
+      {
+        "file": "web/package-lock.json",
+        "text": "heic-to-1.6.7.tgz"
+      }
+    ],
+    "note": "The libde265 version is the default of the libheif build script."
+  },
+  {
+    "id": "geos",
+    "name": "GEOS inside the shapely package",
+    "version": "3.14.1",
+    "license": "LGPL-2.1-or-later",
+    "python_packages": {
+      "shapely": "2.2.0"
+    },
+    "where": "shapely.libs in the Python packages",
+    "source": "https://libgeos.org",
+    "texts": [
+      "LGPL-2.1.txt"
+    ],
+    "share_source": true,
+    "archives": [
+      "https://download.osgeo.org/geos/geos-3.14.1.tar.bz2"
+    ],
+    "note": "Version seen in the package on 2026-12-30."
+  },
+  {
+    "id": "soxr",
+    "name": "libsoxr inside the soxr package",
+    "version": "0.1.3-28-g88eeb1a, soxr 1.2.0",
+    "license": "LGPL-2.1-or-later",
+    "python_packages": {
+      "soxr": "1.2.0"
+    },
+    "where": "soxr in the Python packages",
+    "source": "https://github.com/dofuuz/python-soxr",
+    "texts": [
+      "LGPL-2.1.txt"
+    ],
+    "share_source": true,
+    "source_incomplete": true,
+    "note": "The source archive of the soxr package on PyPI contains libsoxr. Version seen on 2026-12-30."
+  },
+  {
+    "id": "opencv-libraries",
+    "name": "FFmpeg and Qt inside the OpenCV packages",
+    "version": "libavcodec 59.37.100, Qt 5.15.16",
+    "license": "LGPL-2.1-or-later, LGPL-3.0-only (Qt)",
+    "python_packages": {
+      "opencv-python-headless": "4.11.0.86",
+      "opencv-contrib-python": "4.11.0.86"
+    },
+    "where": "opencv_*.libs in the Python packages",
+    "source": "https://github.com/opencv/opencv-python",
+    "texts": [
+      "LGPL-2.1.txt",
+      "LGPL-3.0.txt",
+      "GPL-3.0.txt"
+    ],
+    "share_source": true,
+    "source_incomplete": true,
+    "note": "Exact source still to be collected. Versions seen in the package on 2026-12-30."
+  },
+  {
+    "id": "pyav-libraries",
+    "name": "FFmpeg, x264 and x265 inside the av package",
+    "version": "libavcodec 62.28.103, av 18.1.1",
+    "license": "GPL-3.0-or-later",
+    "python_packages": {
+      "av": "18.1.1"
+    },
+    "where": "av.libs in the Python packages",
+    "source": "https://github.com/PyAV-Org/pyav-ffmpeg",
+    "texts": [
+      "GPL-3.0.txt"
+    ],
+    "share_source": true,
+    "source_incomplete": true,
+    "note": "Loaded into our own process when speech transcription is on, unlike the FFmpeg program, which runs separately. Exact source still to be collected. Versions seen on 2026-12-30."
+  },
+  {
+    "id": "go2rtc",
+    "name": "go2rtc",
+    "version": "1.10.0",
+    "license": "MIT",
+    "where": "/usr/local/go2rtc/bin",
+    "source": "https://github.com/AlexxIT/go2rtc/tree/v1.10.0",
+    "texts": [
+      "go2rtc.txt"
+    ],
+    "share_source": false,
+    "pinned": [
+      {
+        "file": "docker/main/install_go2rtc.sh",
+        "text": "go2rtc_version=\"1.10.0\""
+      }
+    ],
+    "note": "The licenses of the Go modules inside the program are not collected yet."
+  },
+  {
+    "id": "sqlite-vec",
+    "name": "sqlite-vec",
+    "version": "0.1.9",
+    "license": "MIT OR Apache-2.0",
+    "where": "/usr/local/lib/vec0.so",
+    "source": "https://github.com/asg017/sqlite-vec/tree/v0.1.9",
+    "texts": [
+      "sqlite-vec.txt"
+    ],
+    "share_source": false,
+    "pinned": [
+      {
+        "file": "docker/main/build_sqlite_vec.sh",
+        "text": "SQLITE_VEC_VERSION=\"0.1.9\""
+      }
+    ]
+  },
+  {
+    "id": "s6-overlay",
+    "name": "s6-overlay",
+    "version": "3.2.1.0",
+    "license": "ISC",
+    "where": "/init, /package",
+    "source": "https://github.com/just-containers/s6-overlay/tree/v3.2.1.0",
+    "texts": [
+      "s6-overlay.txt"
+    ],
+    "share_source": false,
+    "pinned": [
+      {
+        "file": "docker/main/install_s6_overlay.sh",
+        "text": "s6_version=\"3.2.1.0\""
+      }
+    ]
+  },
+  {
+    "id": "tempio",
+    "name": "tempio",
+    "version": "2021.09.0",
+    "license": "Apache-2.0",
+    "where": "/usr/local/tempio/bin",
+    "source": "https://github.com/home-assistant/tempio/tree/2021.09.0",
+    "texts": [
+      "Apache-2.0.txt"
+    ],
+    "share_source": false,
+    "pinned": [
+      {
+        "file": "docker/main/install_tempio.sh",
+        "text": "tempio_version=\"2021.09.0\""
+      }
+    ]
+  },
+  {
+    "id": "yq",
+    "name": "yq",
+    "version": "4.48.2",
+    "license": "MIT",
+    "where": "/usr/local/bin/yq",
+    "source": "https://github.com/mikefarah/yq/tree/v4.48.2",
+    "texts": [
+      "yq.txt"
+    ],
+    "share_source": false,
+    "pinned": [
+      {
+        "file": "docker/main/install_deps.sh",
+        "text": "yq/releases/download/v4.48.2"
+      }
+    ]
+  },
+  {
+    "id": "libedgetpu",
+    "name": "libedgetpu",
+    "version": "16.0TF2.17.1-1",
+    "license": "Apache-2.0",
+    "where": "/usr/lib",
+    "source": "https://github.com/feranick/libedgetpu/tree/16.0TF2.17.1-1",
+    "texts": [
+      "Apache-2.0.txt"
+    ],
+    "share_source": false,
+    "pinned": [
+      {
+        "file": "docker/main/install_deps.sh",
+        "text": "libedgetpu/releases/download/16.0TF2.17.1-1"
+      }
+    ]
+  },
+  {
+    "id": "intel-media-driver",
+    "name": "Intel media driver",
+    "version": "25.2.6",
+    "license": "MIT AND BSD-3-Clause",
+    "where": "/usr/lib/x86_64-linux-gnu/dri",
+    "source": "https://github.com/intel/media-driver/tree/intel-media-25.2.6",
+    "texts": [
+      "intel-media-driver.txt"
+    ],
+    "share_source": false,
+    "pinned": [
+      {
+        "file": "docker/main/build_intel_media_driver.sh",
+        "text": "\"intel-media-25.2.6\""
+      }
+    ]
+  },
+  {
+    "id": "intel-gmmlib",
+    "name": "Intel gmmlib",
+    "version": "22.7.2 and 22.9.0",
+    "license": "MIT",
+    "where": "/usr/lib/x86_64-linux-gnu",
+    "source": "https://github.com/intel/gmmlib",
+    "texts": [
+      "intel-gmmlib.txt"
+    ],
+    "share_source": false,
+    "pinned": [
+      {
+        "file": "docker/main/build_intel_media_driver.sh",
+        "text": "\"intel-gmmlib-22.7.2\""
+      },
+      {
+        "file": "docker/main/install_deps.sh",
+        "text": "libigdgmm12_22.9.0_amd64.deb"
+      }
+    ]
+  },
+  {
+    "id": "intel-compute-runtime",
+    "name": "Intel compute runtime",
+    "version": "26.14.37833.4 and 24.35.30872.36",
+    "license": "MIT",
+    "where": "/usr/lib/x86_64-linux-gnu",
+    "source": "https://github.com/intel/compute-runtime",
+    "texts": [
+      "intel-compute-runtime.txt"
+    ],
+    "share_source": false,
+    "pinned": [
+      {
+        "file": "docker/main/install_deps.sh",
+        "text": "download/26.14.37833.4/"
+      },
+      {
+        "file": "docker/main/install_deps.sh",
+        "text": "download/24.35.30872.36/"
+      }
+    ]
+  },
+  {
+    "id": "intel-graphics-compiler",
+    "name": "Intel graphics compiler",
+    "version": "2.32.7 and 1.0.17537.24",
+    "license": "MIT, with LLVM under Apache-2.0",
+    "debian_packages": [
+      "intel-igc-core",
+      "intel-igc-core-2",
+      "intel-igc-opencl",
+      "intel-igc-opencl-2"
+    ],
+    "where": "/usr/local/lib",
+    "source": "https://github.com/intel/intel-graphics-compiler",
+    "texts": [
+      "intel-graphics-compiler.txt"
+    ],
+    "share_source": false,
+    "pinned": [
+      {
+        "file": "docker/main/install_deps.sh",
+        "text": "download/v2.32.7/"
+      },
+      {
+        "file": "docker/main/install_deps.sh",
+        "text": "download/igc-1.0.17537.24/"
+      }
+    ]
+  },
+  {
+    "id": "level-zero",
+    "name": "oneAPI Level Zero",
+    "version": "1.28.2",
+    "license": "MIT",
+    "debian_packages": [
+      "level-zero"
+    ],
+    "where": "/usr/lib/x86_64-linux-gnu",
+    "source": "https://github.com/oneapi-src/level-zero/tree/v1.28.2",
+    "texts": [
+      "level-zero.txt"
+    ],
+    "share_source": false,
+    "pinned": [
+      {
+        "file": "docker/main/install_deps.sh",
+        "text": "level-zero/releases/download/v1.28.2/"
+      }
+    ]
+  },
+  {
+    "id": "intel-npu-driver",
+    "name": "Intel NPU driver",
+    "version": "1.19.0",
+    "license": "MIT",
+    "debian_packages": [
+      "intel-driver-compiler-npu",
+      "intel-level-zero-npu"
+    ],
+    "where": "/usr/lib/x86_64-linux-gnu",
+    "source": "https://github.com/intel/linux-npu-driver/tree/v1.19.0",
+    "texts": [
+      "intel-npu-driver.txt"
+    ],
+    "share_source": false,
+    "pinned": [
+      {
+        "file": "docker/main/install_deps.sh",
+        "text": "linux-npu-driver/releases/download/v1.19.0/"
+      }
+    ]
+  },
+  {
+    "id": "intel-npu-firmware",
+    "name": "Intel NPU firmware",
+    "version": "1.19.0",
+    "license": "Intel firmware license, unchanged copies only",
+    "debian_packages": [
+      "intel-fw-npu"
+    ],
+    "where": "/lib/firmware",
+    "source": "https://github.com/intel/linux-npu-driver/tree/v1.19.0/firmware",
+    "texts": [
+      "intel-npu-firmware.txt"
+    ],
+    "share_source": false,
+    "pinned": [
+      {
+        "file": "docker/main/install_deps.sh",
+        "text": "intel-fw-npu_1.19.0"
+      }
+    ]
+  },
+  {
+    "id": "inter-font",
+    "name": "Inter font",
+    "version": "as in web/src/assets/fonts",
+    "license": "OFL-1.1",
+    "where": "/opt/frigate/web/assets",
+    "source": "https://github.com/rsms/inter",
+    "texts": [
+      "inter-font.txt"
+    ],
+    "share_source": false
+  },
+  {
+    "id": "react-icons",
+    "name": "Icon sets inside react-icons",
+    "version": "see npm/react-icons@*",
+    "license": "MIT, ISC, Apache-2.0, MPL-2.0, CC-BY-4.0 (Font Awesome, VS Code Icons), CC-BY-3.0 (Game Icons)",
+    "where": "/opt/frigate/web/assets",
+    "source": "https://github.com/react-icons/react-icons",
+    "texts": [
+      "CC-BY-4.0.txt",
+      "CC-BY-3.0.txt",
+      "MPL-2.0.txt",
+      "Apache-2.0.txt"
+    ],
+    "share_source": false,
+    "note": "The authors are named in the LICENSE file of the package. The icons are used without changes."
+  }
+]

@@ -89,6 +89,24 @@ class CustomStateClassificationProcessor(DeferredRealtimeProcessorApi):
         self.tensor_input_details = self.interpreter.get_input_details()
         self.tensor_output_details = self.interpreter.get_output_details()
         self.labelmap = load_labels(labelmap_path, prefill=0, indexed=False)
+        # model.tflite and labelmap.txt are replaced one after the other, so a
+        # crash in between can leave a new model beside the old names; loading
+        # that pair would name classes wrongly or fail on every classification
+        try:
+            num_outputs = int(self.tensor_output_details[0]["shape"][-1])
+        except (IndexError, KeyError, TypeError, ValueError):
+            num_outputs = -1
+        if num_outputs != len(self.labelmap):
+            logger.error(
+                f"{self.model_config.name}: model.tflite has {num_outputs} classes "
+                f"but labelmap.txt has {len(self.labelmap)}, they do not belong "
+                "together; the model is not loaded. Retrain the model."
+            )
+            self.interpreter = None
+            self.tensor_input_details = None
+            self.tensor_output_details = None
+            self.labelmap = {}
+            return
         self._forget_unknown_states()
         self.classifications_per_second.start()
 
@@ -461,6 +479,24 @@ class CustomObjectClassificationProcessor(DeferredRealtimeProcessorApi):
         self.tensor_input_details = self.interpreter.get_input_details()
         self.tensor_output_details = self.interpreter.get_output_details()
         self.labelmap = load_labels(labelmap_path, prefill=0, indexed=False)
+        # model.tflite and labelmap.txt are replaced one after the other, so a
+        # crash in between can leave a new model beside the old names; loading
+        # that pair would name classes wrongly or fail on every classification
+        try:
+            num_outputs = int(self.tensor_output_details[0]["shape"][-1])
+        except (IndexError, KeyError, TypeError, ValueError):
+            num_outputs = -1
+        if num_outputs != len(self.labelmap):
+            logger.error(
+                f"{self.model_config.name}: model.tflite has {num_outputs} classes "
+                f"but labelmap.txt has {len(self.labelmap)}, they do not belong "
+                "together; the model is not loaded. Retrain the model."
+            )
+            self.interpreter = None
+            self.tensor_input_details = None
+            self.tensor_output_details = None
+            self.labelmap = {}
+            return
 
     def __update_metrics(self, duration: float) -> None:
         self.classifications_per_second.update()

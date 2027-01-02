@@ -1,0 +1,5 @@
+# The build applies the patch inside Linux, so it must keep its line endings
+*.patch text eol=lf
+*.txt text eol=lf
+*.py text eol=lf
+*.json text eol=lf

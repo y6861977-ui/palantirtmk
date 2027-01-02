@@ -53,6 +53,11 @@ public static class ServerProbe
             Path = "/",
             Query = "",
             Fragment = "",
+            // Credentials in the address bring nothing here and break the
+            // later requests, so an accidental "https://user:pass@host" input
+            // must not end up stored in the settings.
+            UserName = "",
+            Password = "",
         };
 
         if (!hasExplicitPort)

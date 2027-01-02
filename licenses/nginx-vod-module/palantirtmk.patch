@@ -1,0 +1,25 @@
+--- a/vod/avc_hevc_parser.c
++++ b/vod/avc_hevc_parser.c
+@@ -2,6 +2,10 @@
+ 
+ bool_t
+ avc_hevc_parser_rbsp_trailing_bits(bit_reader_state_t* reader) {
++	// Modified for palantirtmk: skip the check of the trailing bits, see
++	// https://github.com/blakeblackshear/frigate/issues/4572
++	return TRUE;
++
+ 	uint32_t one_bit;
+ 
+ 	if (reader->stream.eof_reached) {
+--- a/vod/media_set.h
++++ b/vod/media_set.h
+@@ -14,7 +14,8 @@
+ 
+ #define MAX_NOTIFICATIONS (1024)
+ #define MAX_CLOSED_CAPTIONS (67)
+-#define MAX_CLIPS (128)
++// Modified for palantirtmk: raised from 128 so that a long recording fits
++#define MAX_CLIPS (1080)
+ #define MAX_CLIPS_PER_REQUEST (16)
+ #define MAX_SEQUENCES (64)
+ #define MAX_SEQUENCE_IDS (4)

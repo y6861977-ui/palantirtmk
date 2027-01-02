@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from peewee import SqliteDatabase
 
+from frigate.comms.detections_updater import DetectionTypeEnum
 from frigate.config import FrigateConfig
 from frigate.const import INSERT_MANY_RECORDINGS
 from frigate.models import Recordings
@@ -103,6 +104,68 @@ async def _validate_segment(
                 "stream_type": "main",
             },
         )
+
+
+class TestRecordingNeverEnds(unittest.TestCase):
+    """One error must not end the thread that stores all recordings."""
+
+    CYCLES = 2
+
+    def _run(self, **broken) -> MagicMock:
+        maintainer = RecordingMaintainer.__new__(RecordingMaintainer)
+        maintainer.config = MagicMock(cameras={"cam": MagicMock()})
+        maintainer.object_recordings_info = defaultdict(list)
+        maintainer.audio_recordings_info = defaultdict(list)
+        maintainer.recording_errors = {}
+        maintainer.failing_since = {}
+        maintainer.requestor = MagicMock()
+        maintainer.config_subscriber = MagicMock()
+        maintainer.detection_subscriber = MagicMock()
+        maintainer.detection_subscriber.check_for_update.return_value = None
+        maintainer.recordings_publisher = MagicMock()
+        maintainer.move_files = AsyncMock()
+        maintainer.stop_event = MagicMock()
+        maintainer.stop_event.is_set.return_value = False
+        maintainer.stop_event.wait.side_effect = [False] * self.CYCLES + [True]
+        maintainer._store_last_segments = MagicMock()
+
+        for name, error in broken.items():
+            owner, _, method = name.rpartition("__")
+            target = getattr(maintainer, owner) if owner else maintainer
+            setattr(target, method, MagicMock(side_effect=error))
+
+        with self.assertLogs("frigate.record.maintainer", "ERROR"):
+            maintainer.run()
+
+        self.assertEqual(maintainer.move_files.call_count, self.CYCLES)
+        maintainer._store_last_segments.assert_called_once_with()
+        return maintainer
+
+    def test_errors_of_every_step(self):
+        for step in (
+            "config_subscriber__check_for_updates",
+            "_clear_errors_of_idle_cameras",
+            "detection_subscriber__check_for_update",
+            "move_files",
+        ):
+            with self.subTest(step):
+                self._run(**{step: ValueError("broken")})
+
+    def test_a_broken_detection_does_not_cost_the_next_one(self):
+        video = DetectionTypeEnum.video.value
+        good = (video, ("cam", None, 1.0, [], [], []))
+
+        maintainer = self._run(
+            detection_subscriber__check_for_update=[
+                (video, ("too", "short")),
+                good,
+                None,
+                good,
+                None,
+            ]
+        )
+
+        self.assertEqual(len(maintainer.object_recordings_info["cam"]), 2)
 
 
 class TestParseCacheSegmentName(unittest.TestCase):
@@ -216,6 +279,53 @@ class TestValidateAndMoveSubSegment(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(call_args[0], "test_cam")
         self.assertEqual(call_args[1], "sub")
         maintainer.drop_segment.assert_not_called()
+
+    async def _validate_without_review(self, entries_waiting, motion):
+        camera_config = MagicMock()
+        camera_config.record.enabled = True
+        camera_config.record.event_pre_capture = 5
+        camera_config.record.continuous.days = 0
+        camera_config.record.motion.days = 0
+        camera_config.detect.width = 1280
+        camera_config.detect.height = 720
+
+        maintainer = self._build_maintainer(camera_config)
+        maintainer.entries_waiting = entries_waiting
+        now = datetime.datetime.now(datetime.UTC)
+        cache_path = "/tmp/cache/test_cam@20260610143022+0000.mp4"
+        maintainer.end_time_cache = {
+            cache_path: (
+                now - datetime.timedelta(seconds=10),
+                *(10.0, None, None, None, None, None, None),
+            )
+        }
+        frame = (now - datetime.timedelta(seconds=15)).timestamp()
+        maintainer.object_recordings_info["test_cam"] = [
+            (frame, [], motion, []),
+            (now.timestamp(), [], [], []),
+        ]
+        await maintainer.validate_and_move_segment(
+            "test_cam",
+            reviews=[],
+            recording={
+                "start_time": now,
+                "cache_path": cache_path,
+                "stream_type": "main",
+            },
+        )
+        return maintainer
+
+    async def test_motion_is_kept_while_review_items_cannot_be_stored(self):
+        maintainer = await self._validate_without_review(True, [(0, 0, 9, 9)])
+        maintainer.move_segment.assert_awaited_once()
+        maintainer.drop_segment.assert_not_called()
+
+    async def test_segment_without_motion_or_review_is_dropped(self):
+        for waiting, motion in ((True, []), (False, [(0, 0, 9, 9)])):
+            with self.subTest(waiting=waiting):
+                maintainer = await self._validate_without_review(waiting, motion)
+                maintainer.move_segment.assert_not_awaited()
+                maintainer.drop_segment.assert_called_once()
 
 
 class TestSegmentAudioPresence(unittest.IsolatedAsyncioTestCase):

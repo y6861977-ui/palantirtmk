@@ -7,6 +7,7 @@ Amcrest
 amdgpu
 analyzeduration
 Annke
+anyascii
 apexcharts
 Aqara
 arange
@@ -291,7 +292,6 @@ udev
 udevadm
 ultrafast
 unichip
-unidecode
 Unifi
 unixepoch
 unraid
