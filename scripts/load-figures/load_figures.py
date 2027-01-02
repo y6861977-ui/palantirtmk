@@ -174,11 +174,33 @@ def obstacle(starting: bool) -> str | None:
     return None
 
 
-def wait_for_room(limit: float) -> None:
+def asked_to_stop(work: Path) -> bool:
+    """Anybody can end the series by putting a file named stop there."""
+    return (work / "stop").exists()
+
+
+def only_one(work: Path) -> Any:
+    """Keep a second copy from removing the containers of the first one.
+
+    Windows drops the lock with the process, so a killed series leaves nothing.
+    """
+    import msvcrt
+
+    lock = (work / "running").open("w")
+    try:
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        sys.exit("a measurement is running already")
+    return lock
+
+
+def wait_for_room(limit: float, work: Path) -> None:
     end = time.time() + limit * 60
     told = None
 
     while True:
+        if asked_to_stop(work):
+            raise StopRunError("asked to stop")
         try:
             # asks Docker itself too, its system can run while it does not
             docker("version")
@@ -198,8 +220,9 @@ def wait_for_room(limit: float) -> None:
 class Watch(threading.Thread):
     """Writes down how busy the computer is, and tells when to stop."""
 
-    def __init__(self, file: Path) -> None:
+    def __init__(self, file: Path, work: Path) -> None:
         super().__init__(daemon=True)
+        self.work = work
         self.file = file
         self.reason: str | None = None
         self.ended = threading.Event()
@@ -210,6 +233,9 @@ class Watch(threading.Thread):
 
         with self.file.open("w", encoding="utf-8") as out:
             while not self.ended.wait(20):
+                if asked_to_stop(self.work):
+                    self.reason = "asked to stop"
+                    return
                 try:
                     now = processor_times()
                     idle, total = now[0] - before[0], now[1] - before[1]
@@ -503,11 +529,25 @@ def wait_until_recording(watch: Watch, cameras: int) -> None:
     raise StopRunError("not all cameras deliver pictures")
 
 
+def result_folder(options: argparse.Namespace, cameras: int) -> Path:
+    label = f"{cameras:02}-{options.detector}-{options.minutes:g}min"
+    return options.work / "results" / label
+
+
+def finished(folder: Path, commit: str) -> bool:
+    """Whether an earlier series measured this to the end, with the same sources."""
+    try:
+        result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return result.get("ended") == "complete" and result.get("commit") == commit
+
+
 def measure(options: argparse.Namespace, cameras: int, commit: str) -> None:
     work: Path = options.work
-    label = f"{cameras:02}-{options.detector}-{options.minutes:g}min"
-    folder = work / "results" / label
-    wait_for_room(options.patience)
+    folder = result_folder(options, cameras)
+    label = folder.name
+    wait_for_room(options.patience, work)
     clean_up(options.image, work)
     shutil.rmtree(folder, ignore_errors=True)
     write_configs(folder, cameras, options.detector, options.bitrate)
@@ -519,7 +559,7 @@ def measure(options: argparse.Namespace, cameras: int, commit: str) -> None:
     }
     common = ("--network", NETWORK, "--log-opt", "max-size=5m", "--log-opt")
     common = (*common, "max-file=1", "-v", f"{HERE.as_posix()}:/load:ro")
-    watch = Watch(folder / "computer.jsonl")
+    watch = Watch(folder / "computer.jsonl", work)
     collector = None
     result: dict[str, Any] = {
         "cameras": cameras,
@@ -747,6 +787,9 @@ def main() -> None:
     parser.add_argument("--image", default="palantirtmk:test")
     parser.add_argument("--ref", default="origin/main")
     parser.add_argument("--patience", type=float, default=60, help="minutes to wait")
+    parser.add_argument(
+        "--attempts", type=int, default=2, help="tries for each number of cameras"
+    )
     parser.add_argument("--table", action="store_true", help="only print the figures")
     options = parser.parse_args()
     options.work = options.work.resolve()
@@ -761,15 +804,32 @@ def main() -> None:
 
     options.work.mkdir(parents=True, exist_ok=True)
     os.environ["MSYS_NO_PATHCONV"] = "1"
-    wait_for_room(options.patience)
+    lock = only_one(options.work)  # noqa: F841, held until the end
+    try:
+        wait_for_room(options.patience, options.work)
+    except StopRunError as e:
+        sys.exit(str(e))
     commit = export_sources(options.work, options.ref)
     make_clips(options.work, options.clips.resolve(), options.image, options.bitrate)
 
+    missing = []
+
     for cameras in options.cameras:
-        try:
-            measure(options, cameras, commit)
-        except StopRunError as e:
-            say(f"{cameras} cameras: not measured, {e}")
+        folder = result_folder(options, cameras)
+        for _ in range(options.attempts):
+            if finished(folder, commit) or asked_to_stop(options.work):
+                break
+            try:
+                measure(options, cameras, commit)
+            except StopRunError as e:
+                say(f"{cameras} cameras: not measured, {e}")
+        if finished(folder, commit):
+            say(f"{folder.name}: complete")
+        else:
+            missing.append(folder.name)
+
+    if missing:
+        sys.exit(f"not complete: {', '.join(missing)}; the same command goes on")
 
 
 if __name__ == "__main__":
