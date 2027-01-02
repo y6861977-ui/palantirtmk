@@ -92,7 +92,7 @@ class FirstPasswordServer {
           // the real text, which the interface also translates on its own
           json: {
             message:
-              "Password is too common; choose a less predictable password",
+              "Password is too common or simple; choose a less predictable password",
             reason: "predictable",
           },
         });
