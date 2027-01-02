@@ -477,6 +477,9 @@ check "nothing was changed" test "$before" = "$(find $R/config $A -type f -exec 
 bad_line() { says "$1" "НЕ ПРОЙДЕНО  $2"; }
 echo 'tcp LISTEN 0 128 0.0.0.0:5000 0.0.0.0:*' > /fake/ports; looks; bad_line "open 5000" "Закрытые порты, на самом сервере: открыты наружу: 5000"
 echo 'tcp LISTEN 0 128 127.0.0.1:5000 0.0.0.0:*' > /fake/ports; looks; silent "5000 only for this computer" "НЕ ПРОЙДЕНО  Закрытые порты"; rm /fake/ports
+echo 'tcp6 LISTEN 0 128 [::]:5000 [::]:*' > /fake/ports; looks; bad_line "open 5000 over IPv6" "Закрытые порты, на самом сервере: открыты наружу: 5000"
+echo 'tcp LISTEN 0 128 *:8554 *:*' > /fake/ports; looks; bad_line "open 8554 on every address" "Закрытые порты, на самом сервере: открыты наружу: 8554"
+echo 'tcp6 LISTEN 0 128 [::1]:5000 [::]:*' > /fake/ports; looks; silent "5000 over IPv6 only for this computer" "НЕ ПРОЙДЕНО  Закрытые порты"; rm /fake/ports
 echo '8554/tcp -> 0.0.0.0:18554' > /fake/published; looks; bad_line "8554 under another number" "Закрытые порты, на самом сервере: открыты наружу: 8554"; rm /fake/published
 echo 'rtsp://admin:geheim@192.168.1.64/1' >> /fake/docker/logs; looks; bad_line "password in the log" "Пароли камер не попадают в журнал программы: строк с открытым паролем: 1"; silent "and not shown" geheim
 echo 'rtsp://*:*@192.168.1.64/1 http://cam/flv?user=a&password=*' > /fake/docker/logs; looks; silent "masked ones are fine" "НЕ ПРОЙДЕНО  Пароли"
