@@ -157,8 +157,11 @@ class TestMaintainer(unittest.IsolatedAsyncioTestCase):
         maintainer.end_time_cache = {
             cache_path: (end_time, 10.0, None, None, None, None, None, None)
         }
-        # Single processed frame well past end_time with no motion/objects.
-        maintainer.object_recordings_info["test_cam"] = [(now.timestamp(), [], [], [])]
+        # Detection watched the segment and is well past end_time, without
+        # motion or objects.
+        maintainer.object_recordings_info["test_cam"] = [
+            (start_time.timestamp() + second, [], [], []) for second in range(21)
+        ]
         maintainer.audio_recordings_info["test_cam"] = []
 
         maintainer.drop_segment = MagicMock()

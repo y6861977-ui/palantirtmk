@@ -69,6 +69,11 @@ SEGMENT_CHAIN_DRIFT_LIMIT_S = 0.5
 # segments get discarded as corrupt and the record watchdog restarts ffmpeg
 MAX_CONCURRENT_SEGMENT_PROBES = 4
 
+# a segment with a longer stretch without a processed frame was not watched, so
+# finding no motion in it proves nothing. Cameras send at least one frame a
+# second, and this is over half of a usual segment
+MAX_UNSEEN_STRETCH = 6  # seconds
+
 
 def parse_cache_segment_name(basename: str) -> tuple[str, str, str] | None:
     """Parse a cache segment basename into (camera, stream_type, date).
@@ -135,12 +140,19 @@ def segment_path_time(cache_path: str) -> datetime.datetime | None:
 
 
 class SegmentInfo:
+    """What was detected during a segment.
+
+    The counts are None when detection did not watch the segment. They are
+    stored as NULL, like those of recovered recordings (see recover.py), and the
+    cleanup then keeps the recording as long as any other of its stream.
+    """
+
     def __init__(
         self,
-        motion_count: int,
-        active_object_count: int,
-        region_count: int,
-        average_dBFS: int,
+        motion_count: int | None,
+        active_object_count: int | None,
+        region_count: int | None,
+        average_dBFS: int | None,
         motion_heatmap: dict[str, int] | None = None,
     ) -> None:
         self.motion_count = motion_count
@@ -149,7 +161,15 @@ class SegmentInfo:
         self.average_dBFS = average_dBFS
         self.motion_heatmap = motion_heatmap
 
+    @property
+    def is_unknown(self) -> bool:
+        return self.motion_count is None or self.active_object_count is None
+
     def should_discard_segment(self, retain_mode: RetainModeEnum) -> bool:
+        # it may show what the mode wants to keep
+        if self.motion_count is None or self.active_object_count is None:
+            return False
+
         keep = False
 
         # all mode should never discard
@@ -633,20 +653,31 @@ class RecordingMaintainer(threading.Thread):
                     self.end_time_cache.pop(cache_path, None)
                 grouped_recordings[key] = grouped_recordings[key][-keep_count:]
 
-            # see if detection has failed and unprocessed segments need to be deleted
+            # see if detection has failed: without its data the segments are
+            # stored as unknown, so that its failure does not cost the video
             unprocessed_segment_count = (
                 len(grouped_recordings[key]) - processed_segment_count
             )
             if unprocessed_segment_count > keep_count:
-                logger.warning(
-                    f"Too many unprocessed recording segments in cache for {camera}. This likely indicates an issue with the detect stream, keeping the {keep_count} most recent segments out of {unprocessed_segment_count} and discarding the rest..."
-                )
-                to_remove = grouped_recordings[key][:-keep_count]
+                # those that could not be stored either (the disk may be failing
+                # too) must not fill the cache
+                to_remove = grouped_recordings[key][: -2 * keep_count]
                 for rec in to_remove:
-                    cache_path = rec["cache_path"]
-                    Path(cache_path).unlink(missing_ok=True)
-                    self.end_time_cache.pop(cache_path, None)
-                grouped_recordings[key] = grouped_recordings[key][-keep_count:]
+                    self.drop_segment(rec["cache_path"])
+                grouped_recordings[key] = grouped_recordings[key][-2 * keep_count :]
+
+                overdue = grouped_recordings[key][:-keep_count]
+                for rec in overdue:
+                    rec["detection_overdue"] = True
+
+                logger.warning(
+                    f"Too many unprocessed recording segments in cache for {camera}. This likely indicates an issue with the detect stream, storing {len(overdue)} of {unprocessed_segment_count} segments without knowing what they show..."
+                )
+
+                if to_remove:
+                    logger.error(
+                        f"Discarding {len(to_remove)} recording segments of {camera} that could not be stored in time"
+                    )
 
         # frame stats are shared per camera across stream types, so trimming
         # to one stream's oldest cache would pop frames the other still needs
@@ -936,14 +967,39 @@ class RecordingMaintainer(threading.Thread):
 
         # ensure delayed segment info does not lead to lost segments, every
         # retention decision below depends on complete stats for the segment
-        if (
-            not self.final_sweep
-            and datetime.datetime.fromtimestamp(
+        is_incomplete = (
+            datetime.datetime.fromtimestamp(
                 most_recently_processed_frame_time
             ).astimezone(datetime.UTC)
             < end_time
-        ):
+        )
+        detection_overdue = is_incomplete and recording.get("detection_overdue", False)
+
+        if is_incomplete and not self.final_sweep and not detection_overdue:
             return None
+
+        segment_stats = self.segment_stats(
+            camera, start_time, end_time, detection_overdue
+        )
+
+        # nobody knows what it shows, and without detection there is no review
+        # item that would ask for it, so it is stored whatever the settings keep
+        if segment_stats.is_unknown:
+            return await self.move_segment(
+                camera,
+                stream_type,
+                start_time,
+                end_time,
+                duration,
+                cache_path,
+                segment_stats,
+                has_audio,
+                audio_rate,
+                audio_codec,
+                video_codec,
+                keyframes,
+                audio_duration,
+            )
 
         record_config = self.config.cameras[camera].record
 
@@ -960,7 +1016,6 @@ class RecordingMaintainer(threading.Thread):
             alerts_retain_mode = record_config.alerts.retain.mode
             detections_retain_mode = record_config.detections.retain.mode
 
-        segment_stats: SegmentInfo | None = None
         highest = None
 
         if continuous_days > 0:
@@ -975,7 +1030,6 @@ class RecordingMaintainer(threading.Thread):
             record_mode = (
                 RetainModeEnum.all if highest == "continuous" else RetainModeEnum.motion
             )
-            segment_stats = self.segment_stats(camera, start_time, end_time)
 
             # Here we only check if we should move the segment based on non-object recording retention
             # we will always want to check for overlapping review items below before dropping the segment
@@ -1027,9 +1081,6 @@ class RecordingMaintainer(threading.Thread):
                 )
 
         if modes:
-            if segment_stats is None:
-                segment_stats = self.segment_stats(camera, start_time, end_time)
-
             # keep the segment if any overlapping review item's mode keeps it
             if any(not segment_stats.should_discard_segment(m) for m in modes):
                 # move from cache to recordings immediately
@@ -1062,11 +1113,9 @@ class RecordingMaintainer(threading.Thread):
                 most_recently_processed_frame_time - record_config.event_pre_capture
             ).astimezone(datetime.UTC)
 
-            if end_time < retain_cutoff:
+            # once detection has failed, no later review item can ask for it
+            if end_time < retain_cutoff or recording.get("detection_overdue"):
                 if self.entries_waiting:
-                    if segment_stats is None:
-                        segment_stats = self.segment_stats(camera, start_time, end_time)
-
                     # the retention cleanup removes it later if no alert or
                     # detection belongs to it
                     if not segment_stats.should_discard_segment(RetainModeEnum.motion):
@@ -1144,8 +1193,23 @@ class RecordingMaintainer(threading.Thread):
         return {str(k): v for k, v in counts.items()}
 
     def segment_stats(
-        self, camera: str, start_time: datetime.datetime, end_time: datetime.datetime
+        self,
+        camera: str,
+        start_time: datetime.datetime,
+        end_time: datetime.datetime,
+        detection_overdue: bool = False,
     ) -> SegmentInfo:
+        """Sum up what was detected during a segment.
+
+        Args:
+            camera: Camera of the segment.
+            start_time: Start of the segment.
+            end_time: End of the segment.
+            detection_overdue: Whether the missing detections are not waited for
+                any more, so that the segment counts as not watched.
+        """
+        last_seen = start_time.timestamp()
+        unseen_stretch = 0.0
         video_frame_count = 0
         active_count = 0
         region_count = 0
@@ -1161,6 +1225,8 @@ class RecordingMaintainer(threading.Thread):
                 continue
 
             video_frame_count += 1
+            unseen_stretch = max(unseen_stretch, frame[0] - last_seen)
+            last_seen = frame[0]
             active_count += len(
                 [
                     o
@@ -1190,6 +1256,20 @@ class RecordingMaintainer(threading.Thread):
             audio_values.append(frame[1])
 
         average_dBFS = 0 if not audio_values else np.average(audio_values)
+
+        unseen_stretch = max(unseen_stretch, end_time.timestamp() - last_seen)
+        camera_info = self.object_recordings_info[camera]
+        # segments shorter than the pause between two frames have none either,
+        # but then a later frame has arrived
+        has_no_data = video_frame_count == 0 and (
+            not camera_info or camera_info[-1][0] < end_time.timestamp()
+        )
+
+        if detection_overdue or has_no_data or unseen_stretch > MAX_UNSEEN_STRETCH:
+            # a part of the counts would pass for all of them
+            return SegmentInfo(
+                None, None, None, round(average_dBFS) if audio_values else None
+            )
 
         motion_heatmap = self._compute_motion_heatmap(camera, all_motion_boxes)
 
