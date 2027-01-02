@@ -24,8 +24,9 @@ install -m 755 "$T"/lab/shims/{lsblk,findmnt} /usr/local/sbin/
 for f in wipefs mkfs.ext4 blockdev; do install -m 755 "$T/lab/shims/write-guard" "/usr/local/sbin/$f"; done
 export PATH=/usr/local/sbin:$PATH
 ln -sfn "$T" /t
-# the disks are files in memory: do not fill them with an empty journal
-printf '[defaults]\nbase_features = sparse_super,large_file,filetype,resize_inode,dir_index,ext_attr,has_journal,extent,flex_bg,metadata_csum,64bit\nlazy_itable_init = 1\nlazy_journal_init = 1\n[fs_types]\next4 = {\ninode_size = 256\n}\nsmall = {\ninode_size = 256\n}\nbig = {\ninode_size = 256\n}\n' > /etc/mke2fs.conf
+# the disks are files in memory: an empty journal and the lists of files, which the
+# kernel writes little by little after the mount, must not fill it
+printf '[defaults]\nbase_features = sparse_super,large_file,filetype,resize_inode,dir_index,ext_attr,has_journal,extent,flex_bg,metadata_csum,64bit\nlazy_itable_init = 1\nlazy_journal_init = 1\ninode_ratio = 4194304\n[fs_types]\next4 = {\ninode_size = 256\n}\nsmall = {\ninode_size = 256\n}\nbig = {\ninode_size = 256\n}\n' > /etc/mke2fs.conf
 echo Asia/Ashgabat > /fake/zone
 echo '2: enp1s0    inet 192.168.1.20/24 scope global enp1s0\ ' > /fake/ip
 
@@ -74,7 +75,7 @@ new_computer() { # everything inside it is new, only the stick is carried over
 }
 stick() { # stick <vfat|exfat|ext4> <size>
   disks remove stick; new_disk stick "$2"
-  case "$1" in ext4) /usr/sbin/mkfs.ext4 -q -F "$(file stick)" ;; *) python3 "$T/second/mkstick.py" "$1" "$(file stick)" 1A2B3C4D ;; esac
+  case "$1" in ext4) /usr/sbin/mkfs.ext4 -q -F -N 4096 "$(file stick)" ;; *) python3 "$T/second/mkstick.py" "$1" "$(file stick)" 1A2B3C4D ;; esac
   disks add stick >/dev/null
 }
 
@@ -97,7 +98,7 @@ for fs in vfat exfat ext4; do
   disks remove other
 
   echo "--- $fs: full, write-protected, away, pulled out"
-  mount "$(disks dev stick)" /look; dd if=/dev/zero of=/look/film.avi bs=1M 2>/dev/null; umount /look
+  mount "$(disks dev stick)" /look; dd if=/dev/zero of=/look/film.avi bs=1M count=200 2>/dev/null; umount /look
   n=$(nightly); ptmk "" backup; check "$fs: full: the command fails" test $? -eq 1; says "$fs: full: it says so" "ОШИБКА"
   check "$fs: full: the archive has its copy" test "$(nightly)" = $((n + 1)); check "$fs: full: the old ones stay" test "$(on_stick)" = 2
   check "$fs: full: no half copy" look bash -c '! ls -d /look/ptmk-copy-*/*.part'

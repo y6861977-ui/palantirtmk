@@ -162,7 +162,8 @@ save_state() { # save_state KEY=value...; an empty value removes the key
 free_mb() { # free space on the file system that holds, or will hold, the path
   local path="$1"
   while [ ! -e "$path" ]; do path=$(dirname "$path"); done
-  df -Pm "$path" | awk 'NR==2 { print $4 }'
+  # only this column: the name of a network folder may contain spaces
+  df -m --output=avail "$path" | awk 'NR==2 { print $1 }'
 }
 
 compose() { docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"; }

@@ -260,7 +260,9 @@ python3 -c "
 import sqlite3, time
 db = sqlite3.connect('$R/config/frigate.db', isolation_level=None); db.execute('create table if not exists busy (n)')
 for n in range(100000): db.execute('insert into busy values (?)', (n,)); time.sleep(0.0005)" & writer=$!
-/usr/bin/sleep 0.5; ptmk "" backup; check "copy while the program writes" test $? -eq 0; kill $writer; wait 2>/dev/null
+# a busy computer may need more than a moment for the first rows
+for _ in {1..300}; do [ "$(sql $R/config/frigate.db 'select count(*) from busy' 2>/dev/null || echo 0)" -le 10 ] || break; /usr/bin/sleep 0.1; done
+ptmk "" backup; check "copy while the program writes" test $? -eq 0; kill $writer; wait 2>/dev/null
 last=$SETTINGS/$(names nightly | tail -n 1)
 check "owner and rights" test "$(find $last -type f -printf '%u %m\n' | sort -u)" = "root 600"
 check "folders are closed" test "$(find $SETTINGS -type d -printf '%m\n' | sort -u)" = 700
@@ -324,6 +326,18 @@ fresh; run "yes\n1\nERASE\n4\n"; ptmk "" backup; act newer; cp -a $R/config/acti
 new_system_disk; mkdir -p $R/config; cp -a /tmp/newer-log $R/config/action_log; run "yes\n1\nyes\nyes\n4\n"
 check "a newer log is not overwritten by the copy" test "$(actions)" = "start.1 newer start.1"
 
+echo "--- notice: there has never been a copy on the archive disk"
+told() { sed -n 's/^{"archive": \([0-9]*\),.*/\1/p' $R/config/.settings-copies.json; }
+days() { echo $(( ($(date +%s) - $(told)) / 86400 )); }
+fresh; run "yes\n1\nERASE\n4\n"; rm -rf ${SETTINGS:?}/* $R/config/.settings-copies.json; sed -i '/^ARCHIVE_LAST=/d' $R/state.env
+sed -i "s/^INSTALLED_AT=.*/INSTALLED_AT=$(TZ=UTC date -d '10 days ago' +%Y-%m-%dT%H:%M:%SZ)/" $R/state.env
+echo 1500 > /fake/free; ptmk "" backup; check "the copy fails" grep -q "мало места" /tmp/log
+check "the program counts from the installation, not from now" test "$(days)" = 10
+# an older settings folder comes back (rollback), the time must not begin again
+rm $R/config/.settings-copies.json; sed -i "s/^INSTALLED_AT=.*/INSTALLED_AT=$(TZ=UTC date +%Y-%m-%dT%H:%M:%SZ)/" $R/state.env
+ptmk "" backup; check "and does not forget it" test "$(days)" = 10
+rm /fake/free; ptmk "" backup; check "a good copy ends it" test "$(days)" = 0
+
 echo "--- second copy"
 # a stick sdd1 and the folder that it gets; the fake mount keeps its files in /fake/content
 S=/fake/content/sdd1
@@ -350,18 +364,6 @@ code "ptmk copies: both places" 0 ptmk "" copies; says "says that it was read" "
 ptmk "" status; says "status shows both" "вторая копия:  меньше часа назад"
 check "state for the program" grep -qE '^\{"archive": [0-9]+, "second": [0-9]+\}$' $R/config/.settings-copies.json
 night; says "nothing to do in the same night" "уже есть"
-
-echo "--- notice: there has never been a copy on the archive disk"
-told() { sed -n 's/^{"archive": \([0-9]*\),.*/\1/p' $R/config/.settings-copies.json; }
-days() { echo $(( ($(date +%s) - $(told)) / 86400 )); }
-fresh; run "yes\n1\nERASE\n4\n"; rm -rf ${SETTINGS:?}/* $R/config/.settings-copies.json; sed -i '/^ARCHIVE_LAST=/d' $R/state.env
-sed -i "s/^INSTALLED_AT=.*/INSTALLED_AT=$(TZ=UTC date -d '10 days ago' +%Y-%m-%dT%H:%M:%SZ)/" $R/state.env
-echo 1500 > /fake/free; ptmk "" backup; check "the copy fails" grep -q "мало места" /tmp/log
-check "the program counts from the installation, not from now" test "$(days)" = 10
-# an older settings folder comes back (rollback), the time must not begin again
-rm $R/config/.settings-copies.json; sed -i "s/^INSTALLED_AT=.*/INSTALLED_AT=$(TZ=UTC date +%Y-%m-%dT%H:%M:%SZ)/" $R/state.env
-ptmk "" backup; check "and does not forget it" test "$(days)" = 10
-rm /fake/free; ptmk "" backup; check "a good copy ends it" test "$(days)" = 0
 
 echo "--- second copy: the stick is away, strange or full"
 pull; older 30 $SETTINGS/*/info.env $R/second-last
