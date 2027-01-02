@@ -49,7 +49,7 @@ test.describe("Turkmen interface @medium @mobile", () => {
     await frigateApp.goto("/review?language=tk&severity=detection");
 
     await expect(page.locator("html")).toHaveAttribute("lang", "tk");
-    await expect(page).toHaveTitle("Wakalar - Frigate");
+    await expect(page).toHaveTitle("Wakalar - Palantirmk");
     await expect(page).not.toHaveURL(/language=/);
 
     await page.reload();

@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import {
   useEmbeddingsReindexProgress,
   useTrackedObjectUpdate,
@@ -18,13 +19,16 @@ import { isMobileOnly } from "react-device-detect";
 import { useTranslation } from "react-i18next";
 import { LuCheck, LuExternalLink, LuX } from "react-icons/lu";
 import { TbExclamationCircle } from "react-icons/tb";
-import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import useSWR from "swr";
 import useSWRInfinite from "swr/infinite";
 import { useDocDomain } from "@/hooks/use-doc-domain";
 import { JINA_EMBEDDING_MODELS } from "@/lib/const";
 import { useDateLocale } from "@/hooks/use-date-locale";
+import { useIsAdmin } from "@/hooks/use-is-admin";
+import { Notice } from "@/types/notice";
+import { Button } from "@/components/ui/button";
+import { isSemanticSearchUnavailable } from "@/utils/searchAvailability";
 
 const API_LIMIT = 25;
 
@@ -45,6 +49,13 @@ export default function Explore() {
   // search field handler
 
   const { t } = useTranslation(["views/explore"]);
+  const isAdmin = useIsAdmin();
+  // Hidden notices still describe the underlying capability. Muting a notice
+  // must not make an unavailable search look usable again.
+  const { data: notices, mutate: refreshNotices } = useSWR<Notice[]>(
+    isAdmin ? ["notices", { include_hidden: true }] : null,
+    { refreshInterval: 30000 },
+  );
   const { getLocaleDocUrl } = useDocDomain();
 
   const dateLocale = useDateLocale();
@@ -232,22 +243,30 @@ export default function Explore() {
     return [url, { ...params, limit: API_LIMIT }];
   };
 
-  const { data, size, setSize, isValidating, mutate } = useSWRInfinite<
-    SearchResult[]
-  >(getKey, {
+  const {
+    data,
+    error: searchError,
+    size,
+    setSize,
+    isValidating,
+    mutate,
+  } = useSWRInfinite<SearchResult[]>(getKey, {
     revalidateFirstPage: true,
     revalidateOnFocus: true,
     revalidateAll: false,
     onError: (error) => {
+      if (isSemanticSearchUnavailable(error)) return;
       toast.error(
         t("fetchingTrackedObjectsFailed", {
-          errorMessage: error.response.data.message,
+          errorMessage:
+            error.response?.data?.message ??
+            t("searchUnavailable.requestFailed"),
         }),
         {
           position: "top-center",
         },
       );
-      if (error.response.status === 404) {
+      if (error.response?.status === 404) {
         // reset all filters if 404
         setSearchFilter({});
       }
@@ -391,179 +410,235 @@ export default function Explore() {
     return null;
   };
 
-  if (
-    !defaultViewLoaded ||
-    (config?.semantic_search.enabled &&
-      (!reindexState ||
-        (!isGenaiEmbeddings &&
-          (!textModelState ||
-            !textTokenizerState ||
-            !visionModelState ||
-            !visionFeatureExtractorState))))
-  ) {
+  const semanticRequest = Boolean(searchTerm) || similaritySearch;
+  const modelStates = [
+    textModelState,
+    textTokenizerState,
+    visionModelState,
+    visionFeatureExtractorState,
+  ];
+  const modelsUnavailable =
+    config?.semantic_search.enabled &&
+    !isGenaiEmbeddings &&
+    modelStates.some(
+      (state) => state === "error" || state === "not_downloaded",
+    );
+  const showModelProgress =
+    semanticRequest &&
+    config?.semantic_search.enabled &&
+    (embeddingsReindexing ||
+      (!isGenaiEmbeddings &&
+        modelStates.some((state) => state === "downloading")));
+  const searchUnavailable =
+    notices?.some(
+      (notice) =>
+        notice.kind === "smart_search_unavailable" ||
+        (["models_missing", "models_damaged"].includes(notice.kind) &&
+          notice.params?.feature === "semantic_search"),
+    ) ||
+    modelsUnavailable ||
+    (semanticRequest && isSemanticSearchUnavailable(searchError));
+  const unavailableNotice = searchUnavailable ? (
+    <section
+      className="mx-2 space-y-2 rounded-lg border bg-background_alt p-3"
+      role="status"
+    >
+      <h1 className="font-semibold">{t("searchUnavailable.title")}</h1>
+      <p className="text-sm">{t("searchUnavailable.description")}</p>
+      <div className="flex flex-wrap gap-2">
+        {semanticRequest && (
+          <Button
+            variant="select"
+            onClick={() =>
+              setSearchFilter({
+                ...searchFilter,
+                query: undefined,
+                search_type: undefined,
+                event_id: undefined,
+              })
+            }
+          >
+            {t("searchUnavailable.useFilters")}
+          </Button>
+        )}
+        <Button
+          variant="outline"
+          disabled={isValidating}
+          onClick={() => {
+            void refreshNotices();
+            void mutate();
+          }}
+        >
+          {t("searchUnavailable.retry")}
+        </Button>
+      </div>
+    </section>
+  ) : undefined;
+
+  if (!defaultViewLoaded) {
     return (
       <ActivityIndicator className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" />
     );
   }
 
-  return (
-    <>
-      {config?.semantic_search.enabled &&
-      (!allModelsLoaded || embeddingsReindexing) ? (
-        <div className="absolute inset-0 left-1/2 top-1/2 flex h-96 w-96 -translate-x-1/2 -translate-y-1/2">
-          <div className="flex max-w-96 flex-col items-center justify-center space-y-3 rounded-lg bg-background/50 p-5">
-            <div className="my-5 flex flex-col items-center gap-2 text-xl">
-              <TbExclamationCircle className="mb-3 size-10" />
-              <div>{t("exploreIsUnavailable.title")}</div>
-            </div>
-            {embeddingsReindexing && allModelsLoaded && (
-              <>
-                <div className="text-center text-primary-variant">
-                  {t("exploreIsUnavailable.embeddingsReindexing.context")}
-                </div>
-                <div className="pt-5 text-center">
-                  <AnimatedCircularProgressBar
-                    min={0}
-                    max={reindexState.total_objects}
-                    value={reindexState.processed_objects}
-                    gaugePrimaryColor="hsl(var(--selected))"
-                    gaugeSecondaryColor="hsl(var(--secondary))"
-                  />
-                </div>
-                <div className="flex w-96 flex-col gap-2 py-5">
-                  {reindexState.time_remaining !== null && (
-                    <div className="mb-3 flex flex-col items-center justify-center gap-1">
-                      <div className="text-primary-variant">
-                        {reindexState.time_remaining === -1
-                          ? t(
-                              "exploreIsUnavailable.embeddingsReindexing.startingUp",
-                            )
-                          : t(
-                              "exploreIsUnavailable.embeddingsReindexing.estimatedTime",
-                            )}
-                      </div>
-                      {reindexState.time_remaining >= 0 &&
-                        (formatSecondsToDuration(
-                          reindexState.time_remaining,
-                          dateLocale,
-                        ) ||
-                          t(
-                            "exploreIsUnavailable.embeddingsReindexing.finishingShortly",
-                          ))}
+  const modelProgress =
+    showModelProgress && !searchUnavailable ? (
+      <div className="flex min-h-0 flex-1 justify-center overflow-auto">
+        <div className="flex max-w-96 flex-col items-center justify-center space-y-3 rounded-lg bg-background/50 p-5">
+          <div className="my-5 flex flex-col items-center gap-2 text-xl">
+            <TbExclamationCircle className="mb-3 size-10" />
+            <div>{t("exploreIsUnavailable.title")}</div>
+          </div>
+          {embeddingsReindexing && allModelsLoaded && (
+            <>
+              <div className="text-center text-primary-variant">
+                {t("exploreIsUnavailable.embeddingsReindexing.context")}
+              </div>
+              <div className="pt-5 text-center">
+                <AnimatedCircularProgressBar
+                  min={0}
+                  max={reindexState.total_objects}
+                  value={reindexState.processed_objects}
+                  gaugePrimaryColor="hsl(var(--selected))"
+                  gaugeSecondaryColor="hsl(var(--secondary))"
+                />
+              </div>
+              <div className="flex w-96 flex-col gap-2 py-5">
+                {reindexState.time_remaining !== null && (
+                  <div className="mb-3 flex flex-col items-center justify-center gap-1">
+                    <div className="text-primary-variant">
+                      {reindexState.time_remaining === -1
+                        ? t(
+                            "exploreIsUnavailable.embeddingsReindexing.startingUp",
+                          )
+                        : t(
+                            "exploreIsUnavailable.embeddingsReindexing.estimatedTime",
+                          )}
                     </div>
-                  )}
-                  <div className="flex flex-row items-center justify-center gap-3">
-                    <span className="text-primary-variant">
-                      {t(
-                        "exploreIsUnavailable.embeddingsReindexing.step.thumbnailsEmbedded",
-                      )}
-                    </span>
-                    {reindexState.thumbnails}
-                  </div>
-                  <div className="flex flex-row items-center justify-center gap-3">
-                    <span className="text-primary-variant">
-                      {t(
-                        "exploreIsUnavailable.embeddingsReindexing.step.descriptionsEmbedded",
-                      )}
-                    </span>
-                    {reindexState.descriptions}
-                  </div>
-                  <div className="flex flex-row items-center justify-center gap-3">
-                    <span className="text-primary-variant">
-                      {t(
-                        "exploreIsUnavailable.embeddingsReindexing.step.trackedObjectsProcessed",
-                      )}
-                    </span>
-                    {reindexState.processed_objects} /{" "}
-                    {reindexState.total_objects}
-                  </div>
-                </div>
-              </>
-            )}
-            {!allModelsLoaded && (
-              <>
-                <div className="text-center text-primary-variant">
-                  {t("exploreIsUnavailable.downloadingModels.context")}
-                </div>
-                <div className="flex w-96 flex-col gap-2 py-5">
-                  <div className="flex flex-row items-center justify-center gap-2">
-                    {renderModelStateIcon(visionModelState)}
-                    {t(
-                      "exploreIsUnavailable.downloadingModels.setup.visionModel",
-                    )}
-                  </div>
-                  <div className="flex flex-row items-center justify-center gap-2">
-                    {renderModelStateIcon(visionFeatureExtractorState)}
-                    {t(
-                      "exploreIsUnavailable.downloadingModels.setup.visionModelFeatureExtractor",
-                    )}
-                  </div>
-                  <div className="flex flex-row items-center justify-center gap-2">
-                    {renderModelStateIcon(textModelState)}
-                    {t(
-                      "exploreIsUnavailable.downloadingModels.setup.textModel",
-                    )}
-                  </div>
-                  <div className="flex flex-row items-center justify-center gap-2">
-                    {renderModelStateIcon(textTokenizerState)}
-                    {t(
-                      "exploreIsUnavailable.downloadingModels.setup.textTokenizer",
-                    )}
-                  </div>
-                </div>
-                {(textModelState === "error" ||
-                  textTokenizerState === "error" ||
-                  visionModelState === "error" ||
-                  visionFeatureExtractorState === "error") && (
-                  <div className="my-3 max-w-96 text-center text-danger">
-                    {t("exploreIsUnavailable.downloadingModels.error")}
+                    {reindexState.time_remaining >= 0 &&
+                      (formatSecondsToDuration(
+                        reindexState.time_remaining,
+                        dateLocale,
+                      ) ||
+                        t(
+                          "exploreIsUnavailable.embeddingsReindexing.finishingShortly",
+                        ))}
                   </div>
                 )}
-                <div className="text-center text-primary-variant">
-                  {t("exploreIsUnavailable.downloadingModels.tips.context")}
+                <div className="flex flex-row items-center justify-center gap-3">
+                  <span className="text-primary-variant">
+                    {t(
+                      "exploreIsUnavailable.embeddingsReindexing.step.thumbnailsEmbedded",
+                    )}
+                  </span>
+                  {reindexState.thumbnails}
                 </div>
-                <div className="flex items-center text-primary-variant">
-                  <Link
-                    to={getLocaleDocUrl("configuration/semantic_search")}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline"
-                  >
-                    {t("readTheDocumentation", { ns: "common" })}
-                    <LuExternalLink className="ml-2 inline-flex size-3" />
-                  </Link>
+                <div className="flex flex-row items-center justify-center gap-3">
+                  <span className="text-primary-variant">
+                    {t(
+                      "exploreIsUnavailable.embeddingsReindexing.step.descriptionsEmbedded",
+                    )}
+                  </span>
+                  {reindexState.descriptions}
                 </div>
-              </>
-            )}
-          </div>
+                <div className="flex flex-row items-center justify-center gap-3">
+                  <span className="text-primary-variant">
+                    {t(
+                      "exploreIsUnavailable.embeddingsReindexing.step.trackedObjectsProcessed",
+                    )}
+                  </span>
+                  {reindexState.processed_objects} /{" "}
+                  {reindexState.total_objects}
+                </div>
+              </div>
+            </>
+          )}
+          {!allModelsLoaded && (
+            <>
+              <div className="text-center text-primary-variant">
+                {t("exploreIsUnavailable.downloadingModels.context")}
+              </div>
+              <div className="flex w-96 flex-col gap-2 py-5">
+                <div className="flex flex-row items-center justify-center gap-2">
+                  {renderModelStateIcon(visionModelState)}
+                  {t(
+                    "exploreIsUnavailable.downloadingModels.setup.visionModel",
+                  )}
+                </div>
+                <div className="flex flex-row items-center justify-center gap-2">
+                  {renderModelStateIcon(visionFeatureExtractorState)}
+                  {t(
+                    "exploreIsUnavailable.downloadingModels.setup.visionModelFeatureExtractor",
+                  )}
+                </div>
+                <div className="flex flex-row items-center justify-center gap-2">
+                  {renderModelStateIcon(textModelState)}
+                  {t("exploreIsUnavailable.downloadingModels.setup.textModel")}
+                </div>
+                <div className="flex flex-row items-center justify-center gap-2">
+                  {renderModelStateIcon(textTokenizerState)}
+                  {t(
+                    "exploreIsUnavailable.downloadingModels.setup.textTokenizer",
+                  )}
+                </div>
+              </div>
+              {(textModelState === "error" ||
+                textTokenizerState === "error" ||
+                visionModelState === "error" ||
+                visionFeatureExtractorState === "error") && (
+                <div className="my-3 max-w-96 text-center text-danger">
+                  {t("exploreIsUnavailable.downloadingModels.error")}
+                </div>
+              )}
+              <div className="text-center text-primary-variant">
+                {t("exploreIsUnavailable.downloadingModels.tips.context")}
+              </div>
+              <div className="flex items-center text-primary-variant">
+                <ExternalLink
+                  href={getLocaleDocUrl("configuration/semantic_search")}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline"
+                >
+                  {t("readTheDocumentation", { ns: "common" })}
+                  <LuExternalLink className="ml-2 inline-flex size-3" />
+                </ExternalLink>
+              </div>
+            </>
+          )}
         </div>
-      ) : (
-        <SearchView
-          search={search}
-          searchTerm={searchTerm}
-          searchFilter={searchFilter}
-          searchResults={searchResults}
-          isLoading={(isLoadingInitialData || isLoadingMore) ?? true}
-          isValidating={isValidating}
-          hasMore={!isReachingEnd}
-          columns={gridColumns}
-          defaultView={defaultView}
-          setSearch={setSearch}
-          setSimilaritySearch={(search) => {
-            setSearchFilter({
-              ...searchFilter,
-              search_type: ["similarity"],
-              event_id: search.id,
-            });
-          }}
-          setSearchFilter={setSearchFilter}
-          onUpdateFilter={setSearchFilter}
-          setColumns={setColumnCount}
-          setDefaultView={setDefaultView}
-          loadMore={loadMore}
-          refresh={mutate}
-        />
+      </div>
+    ) : undefined;
+
+  return (
+    <SearchView
+      searchNotice={unavailableNotice ?? modelProgress}
+      hideResults={Boolean(
+        semanticRequest && (searchUnavailable || showModelProgress),
       )}
-    </>
+      search={search}
+      searchTerm={searchTerm}
+      searchFilter={searchFilter}
+      searchResults={searchResults}
+      isLoading={(isLoadingInitialData || isLoadingMore) ?? true}
+      isValidating={isValidating}
+      hasMore={!isReachingEnd}
+      columns={gridColumns}
+      defaultView={defaultView}
+      setSearch={setSearch}
+      setSimilaritySearch={(search) => {
+        setSearchFilter({
+          ...searchFilter,
+          search_type: ["similarity"],
+          event_id: search.id,
+        });
+      }}
+      setSearchFilter={setSearchFilter}
+      onUpdateFilter={setSearchFilter}
+      setColumns={setColumnCount}
+      setDefaultView={setDefaultView}
+      loadMore={loadMore}
+      refresh={mutate}
+    />
   );
 }

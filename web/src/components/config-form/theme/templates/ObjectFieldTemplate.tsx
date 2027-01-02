@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 // Object Field Template - renders nested object fields with i18n support
 import type { ObjectFieldTemplateProps } from "@rjsf/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -11,7 +12,6 @@ import type { ReactNode } from "react";
 import RestartRequiredIndicator from "@/components/indicators/RestartRequiredIndicator";
 import { LuChevronDown, LuChevronRight, LuExternalLink } from "react-icons/lu";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import { getTranslatedLabel } from "@/utils/i18n";
 import { requiresRestartForFieldPath } from "@/utils/configUtil";
@@ -476,8 +476,8 @@ export function ObjectFieldTemplate(props: ObjectFieldTemplateProps) {
       )}
       {fieldDocsUrl && (
         <div className="mt-1 flex items-center text-xs text-primary-variant">
-          <Link
-            to={fieldDocsUrl}
+          <ExternalLink
+            href={fieldDocsUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="inline"
@@ -485,7 +485,7 @@ export function ObjectFieldTemplate(props: ObjectFieldTemplateProps) {
           >
             {t("readTheDocumentation", { ns: "common" })}
             <LuExternalLink className="ml-2 inline-flex size-3" />
-          </Link>
+          </ExternalLink>
         </div>
       )}
     </div>

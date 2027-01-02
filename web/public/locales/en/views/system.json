@@ -69,8 +69,8 @@
         "settings_ignored": "These settings in the configuration file are ignored: {{settings}}. They point at the action log, name an FFmpeg that does not come with the program, or set a variable that can load other code. Cameras keep recording; please correct the file",
         "update_available": "Frigate {{version}} is available",
         "analytics_prompt": "Consider sharing anonymous usage statistics to help the developers improve Frigate",
-        "models_missing": "$t(views/system:health.notices.functions.{{feature}}) is off: the model files {{files}} are missing and could not be downloaded. Connect this computer to the internet, or copy the files to {{folder}}. It then starts by itself",
-        "models_damaged": "$t(views/system:health.notices.functions.{{feature}}) is off: the model files {{files}} in {{folder}} could not be loaded and are probably damaged. Replace them, or delete them to download them again. It then starts by itself",
+        "models_missing": "{{feature}} is off: the model files {{files}} are missing and could not be downloaded. Connect this computer to the internet, or copy the files to {{folder}}. It then starts by itself",
+        "models_damaged": "{{feature}} is off: the model files {{files}} in {{folder}} could not be loaded and are probably damaged. Replace them, or delete them to download them again. It then starts by itself",
         "storage_space_low": "The disk is almost full ({{free_gb}} GB free), and deleting old recordings does not help. Recording may stop. Remove other files from the disk or install a larger one",
         "settings_disk_full": "The disk with the settings and the database is full. Video is still recorded, but the newest recordings will only appear in the archive once there is space, and settings cannot be changed. Remove other files from the system disk",
         "storage_retention_short": "The disk is too small for the chosen retention: about {{needed_gb}} GB are needed, {{available_gb}} GB are available for recordings. The oldest video will be deleted early. Reduce the retention days in the recording settings or install a larger disk",
@@ -201,7 +201,8 @@
         "fetchingLogsFailed": "Error fetching logs: {{errorMessage}}",
         "whileStreamingLogs": "Error while streaming logs: {{errorMessage}}"
       }
-    }
+    },
+    "title": "Log details"
   },
   "general": {
     "title": "General",

@@ -68,7 +68,7 @@
     "globalFfmpeg": "FFmpeg",
     "globalMotion": "Hereket anyklama",
     "globalObjects": "Obýektler",
-    "globalReview": "Wakalar",
+    "globalReview": "Waka düzgünleri",
     "globalAudioEvents": "Ses anyklama",
     "globalLivePlayback": "Göni ýaýlymy oýnatmak",
     "globalTimestampStyle": "Sene we wagtyň görnüşi",
@@ -98,7 +98,7 @@
     "cameraSnapshots": "Suratlar",
     "cameraMotion": "Hereket anyklama",
     "cameraObjects": "Obýektler",
-    "cameraConfigReview": "Wakalar",
+    "cameraConfigReview": "Waka düzgünleri",
     "cameraAudioEvents": "Ses anyklama",
     "cameraAudioTranscription": "Sesi tekste öwürmek",
     "cameraNotifications": "Bildirişler",
@@ -327,8 +327,9 @@
       "validationAndTesting": "Barlag we synag"
     },
     "save": {
-      "success": "Täze kamera ýatda saklandy: {{cameraName}}.",
-      "failure": "Kamerany ýatda saklap bolmady: {{cameraName}}."
+      "success": "{{cameraName}} kamerasy ýatda saklandy we sazlamalarda işledildi. Ähli üýtgeşmeleri ulanmak üçin serweri täzeden başladyň.",
+      "failure": "Kamerany ýatda saklap bolmady: {{cameraName}}.",
+      "invalid": "Kameranyň adyny we akymlaryny barlaň."
     },
     "testResultLabels": {
       "resolution": "Şekiliň ölçegi",
@@ -521,7 +522,16 @@
           "substreamWarning": "Goşmaça akym 1 diňe pes ölçegde işleýär. Hikvision kameralarynyň köpüsinde kameranyň öz sazlamalarynda açylýan başga goşmaça akymlar bar. Olary barlap ulanmagy maslahat berýäris."
         }
       }
-    }
+    },
+    "recordingOff": "Bu kamera wideo ýazmaz.",
+    "roleLabels": {
+      "detect": "Anyklama",
+      "record": "Ýazgy",
+      "record_sub": "Goşmaça ýazgy",
+      "audio": "Ses"
+    },
+    "autoRecordStream": "Anyklama akymy ýazgy üçin hem ulanylar. Öňki ädimde başga ýazgy akymyny saýlap bilersiňiz.",
+    "recordingStreamRequired": "Öňki ädimde esasy ýazgy akymyny saýlaň ýa-da ýazgyny öçüriň."
   },
   "cameraManagement": {
     "title": "Kameralary dolandyrmak",
@@ -1153,7 +1163,7 @@
           "admin": "Administrator",
           "adminDesc": "Ähli mümkinçiliklere doly rugsat.",
           "viewer": "Gözegçi",
-          "viewerDesc": "Diňe göni ýaýlym, wakalar, gözleg we eksport.",
+          "viewerDesc": "Kameralar, arhiw, gözleg we wideo ýüklemek elýeterli. Ulgam we ulanyjy sazlamalary diňe administrator üçin.",
           "customDesc": "Diňe belli kameralara rugsat berýän aýratyn rol."
         }
       }

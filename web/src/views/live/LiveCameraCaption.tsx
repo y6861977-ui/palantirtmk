@@ -3,6 +3,8 @@ import { CameraStatus } from "@/hooks/use-camera-statuses";
 import { cn } from "@/lib/utils";
 import { CameraConfig } from "@/types/frigateConfig";
 import { useTranslation } from "react-i18next";
+import { useMemo } from "react";
+import { useCameraDisabledStates } from "@/hooks/use-camera-disabled-states";
 import {
   LuCircleCheck,
   LuCircleHelp,
@@ -36,6 +38,8 @@ export default function LiveCameraCaption({
   const { t } = useTranslation(["views/live"]);
   const name = useCameraFriendlyName(camera);
   const { Icon, className } = STATUS[status];
+  const cameras = useMemo(() => [camera], [camera]);
+  const [disabled] = useCameraDisabledStates(cameras);
 
   // The tile above is the keyboard and screen reader control for the camera;
   // a click here only makes the pointer target bigger.
@@ -58,6 +62,20 @@ export default function LiveCameraCaption({
         title={name}
       >
         {name}
+        {disabled.recordOff && (
+          <LuVideoOff
+            className="ml-1 inline size-4 text-danger"
+            role="img"
+            aria-label={t("recording.offWarning")}
+          />
+        )}
+        {disabled.motionOff && (
+          <LuTriangleAlert
+            className="ml-1 inline size-4 text-danger"
+            role="img"
+            aria-label={t("motion.offWarning")}
+          />
+        )}
       </span>
       <span
         className={cn(

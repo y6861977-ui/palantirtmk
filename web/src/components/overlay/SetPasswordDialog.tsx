@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { useState, useEffect, useMemo } from "react";
@@ -203,7 +204,7 @@ export default function SetPasswordDialog({
                 })}
               </p>
               <p className="text-sm text-primary-variant">
-                <a
+                <ExternalLink
                   href={getLocaleDocUrl(
                     "configuration/authentication#jwt-token-secret",
                   )}
@@ -213,7 +214,7 @@ export default function SetPasswordDialog({
                 >
                   {t("readTheDocumentation", { ns: "common" })}
                   <LuExternalLink className="ml-2 size-3" />
-                </a>
+                </ExternalLink>
               </p>
             </>
           )}

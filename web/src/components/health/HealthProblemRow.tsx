@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { FaTriangleExclamation } from "react-icons/fa6";
@@ -130,14 +131,14 @@ export default function HealthProblemRow({ problem }: HealthProblemRowProps) {
                 size="icon"
                 className={ICON_BUTTON_CLASS}
               >
-                <a
+                <ExternalLink
                   href={getLocaleDocUrl(problem.docLink)}
                   target="_blank"
                   rel="noreferrer"
                   aria-label={t("readTheDocumentation", { ns: "common" })}
                 >
                   <LuExternalLink className="size-3.5" />
-                </a>
+                </ExternalLink>
               </Button>
             </RowAction>
           )}
@@ -149,14 +150,14 @@ export default function HealthProblemRow({ problem }: HealthProblemRowProps) {
                 size="icon"
                 className={ICON_BUTTON_CLASS}
               >
-                <a
+                <ExternalLink
                   href={problem.externalLink}
                   target="_blank"
                   rel="noreferrer"
                   aria-label={t("health.notices.openLink")}
                 >
                   <LuExternalLink className="size-3.5" />
-                </a>
+                </ExternalLink>
               </Button>
             </RowAction>
           )}

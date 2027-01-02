@@ -105,6 +105,7 @@ export type CandidateTestMap = Record<
 >;
 
 export type WizardFormData = {
+  recordingEnabled?: boolean;
   cameraName?: string;
   host?: string;
   username?: string;
@@ -163,6 +164,7 @@ export type CameraConfigData = {
   cameras: {
     [cameraName: string]: {
       enabled: boolean;
+      record?: { enabled: boolean };
       friendly_name?: string;
       ffmpeg: {
         apple_compatibility?: boolean;

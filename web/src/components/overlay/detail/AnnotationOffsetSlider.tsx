@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import { throttle } from "lodash";
@@ -19,7 +20,6 @@ import {
 import { isMobile } from "react-device-detect";
 import { useIsAdmin } from "@/hooks/use-is-admin";
 import { useDocDomain } from "@/hooks/use-doc-domain";
-import { Link } from "react-router-dom";
 
 const SLIDER_DRAG_THROTTLE_MS = 80;
 
@@ -204,8 +204,8 @@ export default function AnnotationOffsetSlider({
           <PopoverContent className="w-80 text-sm">
             {t("trackingDetails.annotationSettings.offset.tips")}
             <div className="mt-2 flex items-center text-primary-variant">
-              <Link
-                to={getLocaleDocUrl(
+              <ExternalLink
+                href={getLocaleDocUrl(
                   "troubleshooting/dummy-camera#annotation-offset",
                 )}
                 target="_blank"
@@ -214,7 +214,7 @@ export default function AnnotationOffsetSlider({
               >
                 {t("readTheDocumentation", { ns: "common" })}
                 <LuExternalLink className="ml-2 inline-flex size-3" />
-              </Link>
+              </ExternalLink>
             </div>
           </PopoverContent>
         </Popover>

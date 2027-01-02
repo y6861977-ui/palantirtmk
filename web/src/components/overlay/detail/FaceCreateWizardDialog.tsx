@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import StepIndicator from "@/components/indicators/StepIndicator";
 import ImageEntry from "@/components/input/ImageEntry";
 import TextEntry from "@/components/input/TextEntry";
@@ -22,7 +23,6 @@ import { useCallback, useState } from "react";
 import { isDesktop } from "react-device-detect";
 import { Trans, useTranslation } from "react-i18next";
 import { LuExternalLink } from "react-icons/lu";
-import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { useDocDomain } from "@/hooks/use-doc-domain";
 
@@ -163,15 +163,15 @@ export default function CreateFaceWizardDialog({
               </ul>
             </p>
             <div className="my-2 flex items-center text-sm text-primary">
-              <Link
-                to={getLocaleDocUrl("configuration/face_recognition")}
+              <ExternalLink
+                href={getLocaleDocUrl("configuration/face_recognition")}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline"
               >
                 {t("readTheDocumentation", { ns: "common" })}
                 <LuExternalLink className="ml-2 inline-flex size-3" />
-              </Link>
+              </ExternalLink>
             </div>
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
               <Button

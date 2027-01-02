@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { SectionConfig } from "@/components/config-form/sections";
@@ -12,7 +13,6 @@ import type { ProfileState } from "@/types/profile";
 import { getSectionConfig } from "@/utils/configUtil";
 import { getProfileColor } from "@/utils/profileColors";
 import { useDocDomain } from "@/hooks/use-doc-domain";
-import { Link } from "react-router-dom";
 import { LuExternalLink } from "react-icons/lu";
 import Heading from "@/components/ui/heading";
 
@@ -150,15 +150,15 @@ export function SingleSectionPage({
             )}
             {sectionDocsUrl && (
               <div className="flex items-center text-sm text-primary-variant">
-                <Link
-                  to={sectionDocsUrl}
+                <ExternalLink
+                  href={sectionDocsUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline"
                 >
                   {t("readTheDocumentation", { ns: "common" })}
                   <LuExternalLink className="ml-2 inline-flex size-3" />
-                </Link>
+                </ExternalLink>
               </div>
             )}
           </div>

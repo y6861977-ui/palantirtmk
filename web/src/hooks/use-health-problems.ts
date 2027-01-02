@@ -3,7 +3,7 @@ import axios from "axios";
 import type { TFunction } from "i18next";
 import useSWR from "swr";
 import { useDateLocale } from "@/hooks/use-date-locale";
-import { useTimezone } from "@/hooks/use-date-utils";
+import { use24HourTime, useTimezone } from "@/hooks/use-date-utils";
 import { useHealthChecks } from "@/hooks/use-health-checks";
 import { hiddenAt, useNotices } from "@/hooks/use-notices";
 import { evaluateConfigHealth } from "@/utils/configHealth";
@@ -40,6 +40,7 @@ export function useHealthProblems(
     revalidateOnFocus: false,
   });
   const timezone = useTimezone(config);
+  const is24Hour = use24HourTime(config);
   const locale = useDateLocale();
   const {
     notices,
@@ -82,10 +83,13 @@ export function useHealthProblems(
     (timestamp: number) =>
       formatUnixTimestampToDateTime(timestamp, {
         timezone,
-        date_format: "MMM d, h:mm a",
+        date_format: t(
+          `time.formattedTimestampMonthDayHourMinute.${is24Hour ? "24hour" : "12hour"}`,
+          { ns: "common" },
+        ),
         locale,
       }),
-    [timezone, locale],
+    [timezone, locale, is24Hour, t],
   );
 
   const noticeRow = useCallback(
@@ -95,7 +99,7 @@ export function useHealthProblems(
       const isCamera = notice.category === "camera";
       const { reason } = notice.params;
       // the backend sends a reason as a code; an unknown one is shown as it is
-      const params =
+      const reasonParams =
         typeof reason === "string"
           ? {
               ...notice.params,
@@ -105,6 +109,16 @@ export function useHealthProblems(
               }),
             }
           : notice.params;
+      const params =
+        typeof reasonParams.feature === "string"
+          ? {
+              ...reasonParams,
+              feature: t(`health.notices.functions.${reasonParams.feature}`, {
+                ns: "views/system",
+                defaultValue: reasonParams.feature,
+              }),
+            }
+          : reasonParams;
 
       return {
         id: `notice:${notice.id}`,

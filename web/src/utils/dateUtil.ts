@@ -147,7 +147,7 @@ export const formatUnixTimestampToDateTime = (
     localeCode = (locale as Locale).code || "en-US";
     dateFnsLocale = locale as Locale;
   } else {
-    localeCode = window.navigator?.language || "en-US";
+    localeCode = i18n.resolvedLanguage || window.navigator?.language || "en-US";
   }
 
   if (isNaN(unixTimestamp)) {

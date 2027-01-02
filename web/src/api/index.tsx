@@ -1,3 +1,5 @@
+import { recordStatsReceipt } from "./stats-receipt";
+import { translateApiMessage } from "./error-message";
 import { baseUrl } from "./baseUrl";
 import { SWRConfig } from "swr";
 import { WsProvider } from "./WsProvider";
@@ -11,6 +13,20 @@ import {
 import "./restricted-models";
 
 axios.defaults.baseURL = `${baseUrl}api/`;
+axios.interceptors.response.use(undefined, (error: unknown) => {
+  if (
+    axios.isAxiosError(error) &&
+    error.response?.data &&
+    typeof error.response.data === "object"
+  ) {
+    for (const field of ["message", "detail"]) {
+      error.response.data[field] = translateApiMessage(
+        error.response.data[field],
+      );
+    }
+  }
+  return Promise.reject(error);
+});
 
 type ApiProviderType = {
   children?: ReactNode;
@@ -28,7 +44,10 @@ export function ApiProvider({ children, options }: ApiProviderType) {
       value={{
         fetcher: (key) => {
           const [path, params] = Array.isArray(key) ? key : [key, undefined];
-          return axios.get(path, { params }).then((res) => res.data);
+          return axios.get(path, { params }).then((res) => {
+            if (path === "stats") recordStatsReceipt(res.data);
+            return res.data;
+          });
         },
         onError: (error, _key) => {
           if (

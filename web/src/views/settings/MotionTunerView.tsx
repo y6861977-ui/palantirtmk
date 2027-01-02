@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import Heading from "@/components/ui/heading";
 import { FrigateConfig } from "@/types/frigateConfig";
 import useSWR from "swr";
@@ -17,7 +18,6 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import { Separator } from "@/components/ui/separator";
-import { Link } from "react-router-dom";
 import { LuExternalLink } from "react-icons/lu";
 import { Trans, useTranslation } from "react-i18next";
 import { useDocDomain } from "@/hooks/use-doc-domain";
@@ -191,15 +191,15 @@ export default function MotionTunerView({
           <p>{t("motionDetectionTuner.desc.title")}</p>
 
           <div className="flex items-center text-primary">
-            <Link
-              to={getLocaleDocUrl("configuration/motion_detection")}
+            <ExternalLink
+              href={getLocaleDocUrl("configuration/motion_detection")}
               target="_blank"
               rel="noopener noreferrer"
               className="inline"
             >
               {t("readTheDocumentation", { ns: "common" })}
               <LuExternalLink className="ml-2 inline-flex size-3" />
-            </Link>
+            </ExternalLink>
           </div>
         </div>
         <Separator className="my-2 flex bg-secondary" />

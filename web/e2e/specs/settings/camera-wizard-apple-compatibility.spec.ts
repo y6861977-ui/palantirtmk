@@ -331,6 +331,13 @@ async function saveHevcCamera(
   }
 
   await dialog.getByRole("button", { name: /^Next$/i }).click();
+  const recording = dialog.getByRole("switch", { name: "Enable Recording" });
+  await expect(recording).toBeChecked();
+  await recording.click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "This camera will not record video.",
+  );
+  await recording.click();
   const save = dialog.getByRole("button", { name: /Save New Camera/i });
   await expect(save).toBeEnabled({ timeout: 15_000 });
   await save.click();
@@ -345,9 +352,18 @@ async function saveHevcCamera(
   const cameraSave = saved.find((body) => "update_topic" in body) as {
     update_topic: string;
     config_data: {
-      cameras: Record<string, { ffmpeg: { apple_compatibility?: boolean } }>;
+      cameras: Record<
+        string,
+        {
+          record: { enabled: boolean };
+          ffmpeg: { apple_compatibility?: boolean };
+        }
+      >;
     };
   };
   expect(cameraSave.update_topic).toBe("config/cameras/hevc_test_camera/add");
+  expect(cameraSave.config_data.cameras.hevc_test_camera.record.enabled).toBe(
+    true,
+  );
   return cameraSave.config_data.cameras.hevc_test_camera.ffmpeg;
 }

@@ -505,7 +505,7 @@ function SortTypeButton({
           : "default"
       }
       className="flex items-center gap-2 smart-capitalize"
-      aria-label={t("labels.label")}
+      aria-label={t("sort.label")}
     >
       <MdSort
         className={`${selectedSortType != defaultSortType && selectedSortType != undefined ? "text-selected-foreground" : "text-secondary-foreground"}`}

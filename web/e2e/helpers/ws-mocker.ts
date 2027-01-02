@@ -7,7 +7,21 @@
  */
 
 import type { Page, WebSocketRoute } from "@playwright/test";
-import { cameraActivityPayload } from "../fixtures/mock-data/camera-activity";
+import {
+  cameraActivityPayload,
+  defaultCameraActivity,
+  type CameraActivityState,
+} from "../fixtures/mock-data/camera-activity";
+
+type CameraStates = CameraActivityState["config"];
+
+// state topics whose name differs from the field of the activity snapshot
+const SNAPSHOT_FIELDS: Record<string, string> = {
+  recordings: "record",
+  ptz_autotracker: "autotracking",
+  review_alerts: "alerts",
+  review_detections: "detections",
+};
 
 export class WsMocker {
   private mockWs: WebSocketRoute | null = null;
@@ -15,6 +29,9 @@ export class WsMocker {
   // the live stats payload wins over the REST one in useAutoFrigateStats, so
   // both come from the same factory or a test's `stats` override is ignored
   private stats: unknown;
+  // states sent so far. Each camera card asks for a new snapshot when it
+  // mounts, and like a server the snapshot must not take back a sent state
+  private cameraStates: Record<string, Partial<CameraStates>> = {};
 
   constructor(cameras: string[] = ["front_door", "backyard", "garage"]) {
     this.cameras = cameras;
@@ -22,6 +39,7 @@ export class WsMocker {
 
   async install(page: Page, stats?: unknown) {
     this.stats = stats;
+    this.cameraStates = {};
     await page.routeWebSocket("**/ws", (ws) => {
       this.mockWs = ws;
 
@@ -122,13 +140,38 @@ export class WsMocker {
 
   /** Send a raw WS message to the app */
   send(topic: string, payload: unknown) {
+    this.rememberCameraState(topic, payload);
     if (!this.mockWs) return;
     this.mockWs.send(JSON.stringify({ topic, payload }));
   }
 
-  /** Send camera_activity with default or custom state */
+  private rememberCameraState(topic: string, payload: unknown) {
+    const [, camera, feature] = topic.match(/^(.+)\/(.+)\/state$/) ?? [];
+    const field = SNAPSHOT_FIELDS[feature] ?? feature;
+    if (
+      !this.cameras.includes(camera) ||
+      !(field in defaultCameraActivity().config)
+    ) {
+      return;
+    }
+    this.cameraStates[camera] = {
+      ...this.cameraStates[camera],
+      [field]: payload === "ON",
+    };
+  }
+
+  /** Send camera_activity with the states sent so far, or custom state */
   sendCameraActivity(overrides?: Parameters<typeof cameraActivityPayload>[1]) {
-    const payload = cameraActivityPayload(this.cameras, overrides);
+    const sent = Object.fromEntries(
+      Object.entries(this.cameraStates).map(([camera, states]) => [
+        camera,
+        { config: { ...defaultCameraActivity().config, ...states } },
+      ]),
+    );
+    const payload = cameraActivityPayload(this.cameras, {
+      ...sent,
+      ...overrides,
+    });
     this.send("camera_activity", payload);
   }
 
