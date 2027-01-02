@@ -9,10 +9,13 @@ a USB stick. The plan behind it is in [docs/product/install.md](../docs/product/
   they need in a clean container of each target system. The key of Docker's
   repository is compared with its known fingerprint, apt checks the signatures.
 - `offline/install.sh`: the installer. After the installation the server has it
-  as `ptmk` (`status`, `address`, `backup`, `copies`, `second-copy`, `rollback`,
-  `support-info`, `uninstall`).
+  as `ptmk` (`status`, `check`, `address`, `backup`, `copies`, `second-copy`,
+  `rollback`, `support-info`, `uninstall`).
 - `offline/settings.py`: copies and checks the SQLite files; `install.sh` runs it
   with the Python of the system image.
+- `offline/check.sh` and `offline/site_check.py`: `ptmk check`, the measurements for
+  the acceptance certificate. The first collects what the host knows, the second
+  asks the program as an administrator, judges and writes the Russian page.
 - `offline/guard-and-start.sh`: starts the system only if the archive disk is mounted.
 - `client/`: build of the Windows client installer; on the operator computer it
   shows the server web interface in a native window. See `client/README.md`.
@@ -44,10 +47,10 @@ free security updates the longest, and the guide follows its installer. Every ot
 is refused.
 
 The kit also carries the licence texts and the source code of the open parts
-(`docs/product/license-kit.md`): the image provides the texts
-(`/opt/frigate/licenses/collect.py`), the checkout provides
-`licenses/collect.py` for the source archives. The build stops loudly when
-either is missing.
+(`docs/product/license-kit.md`). Both come from the lists inside the image, the
+source is downloaded and compared with its checksums. This needs python3 (3.11 or
+newer) and git on the build computer. No kit is built when a licence text or a
+source is missing: the script names what is missing before it saves the image.
 
 At the end the script prints a control code. Give it to the installer person
 separately from the stick. The checksums inside the kit find damaged files; only
@@ -100,11 +103,35 @@ the comparison of this code finds a kit that somebody has changed on purpose.
   not in the list are refused, `kit.env` is read, never executed.
 - Only 8971 and 8555 are published. 5000 has no password and stays closed, 8554 too.
 
+## Rules of `ptmk check`
+
+- It reads. It signs in and out (both are in the action log), changes no setting and
+  deletes nothing. The speed of the archive disk is measured with a file without a
+  name, which is gone even after a power cut. Its own notes are in
+  `/opt/palantirtmk/site-check`.
+- The name and password are typed at the prompt, and are never an argument, in a
+  file or on the page. Camera addresses are not on the page either.
+- A line is "passed" only if something was measured and nothing was wrong. A value
+  that could not be read makes it "not checked". Answers of a person are marked.
+- `before` and `after` compare the same system around a test that a person makes:
+  power, full disk, a day without internet, time zone. `before power` writes the
+  time every second until the plug is pulled, so the loss is known to a second.
+- Gaps are counted with the clock of the computer. A clock that was set meanwhile can
+  hide one, so the journal is searched for jumps of 2 seconds and more, and the lines
+  about recording are then "not checked". A board that stops its clock while the plug
+  is out, and goes on afterwards, is not noticed: compare the time with a phone.
+- The exit code is 0 if nothing has failed, 1 if something has, 3 if the cameras could
+  not be looked at. Code 0 does not mean that everything was checked, the page says it.
+- The ports are TCP only. One check runs at a time.
+- Only `before` and `after` for `offline` and `zone` look for internet, to prove
+  that there is none.
+
 ## Tests
 
 ```sh
 installer/tests/run-fast.sh               # about two minutes, fake disks and fake Docker
 installer/tests/run-second.sh             # one minute, real FAT, exFAT and ext4, fake Docker
+python3 -m unittest discover -s installer/tests/check   # ptmk check alone, on Linux
 installer/tests/run-lab.sh debian-13      # about 15 minutes per system
 ```
 

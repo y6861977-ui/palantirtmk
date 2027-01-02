@@ -480,7 +480,7 @@
         "description": "FFmpeg の設定。バイナリパス、引数、ハードウェアアクセラレーション、ロール別の出力引数を含みます。",
         "path": {
             "label": "FFmpeg パス",
-            "description": "使用する FFmpeg バイナリへのパス、またはバージョンのエイリアス（「7.0」または「8.0」）。"
+            "description": "使用する FFmpeg バイナリへのパス、またはバージョンのエイリアス（「8.0」）。"
         },
         "global_args": {
             "label": "FFmpeg グローバル引数",

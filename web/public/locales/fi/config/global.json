@@ -200,7 +200,7 @@
     "ffmpeg": {
         "path": {
             "label": "FFmpeg-polku",
-            "description": "Polku käytettävään FFmpeg-binääritiedostoon tai versioalias (”7.0” tai ”8.0”)."
+            "description": "Polku käytettävään FFmpeg-binääritiedostoon tai versioalias (”8.0”)."
         },
         "global_args": {
             "label": "FFmpeg yleiset asetukset",

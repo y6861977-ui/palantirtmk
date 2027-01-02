@@ -177,7 +177,7 @@
         "description": "FFmpeg 編解碼相關設定，包含可執行檔案路徑、命令列引數、硬體加速選項，以及按不同功能劃分的輸出引數。",
         "path": {
             "label": "FFmpeg 路徑",
-            "description": "要使用的 FFmpeg 可執行檔案路徑，或版本別名（\"7.0\" 或 \"8.0\"）。"
+            "description": "要使用的 FFmpeg 可執行檔案路徑，或版本別名（\"8.0\"）。"
         },
         "global_args": {
             "label": "FFmpeg 全域引數",

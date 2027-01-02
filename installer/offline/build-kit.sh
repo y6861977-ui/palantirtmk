@@ -82,7 +82,7 @@ mkdir -p "$WORK/docker" "$WORK/compose" "$WORK/config" "$WORK/scripts" "$WORK/cl
 
 log "copying scripts and settings"
 cp "$HERE/kit-install.sh" "$WORK/install.sh"
-cp "$HERE/install.sh" "$HERE/ptmk" "$HERE/guard-and-start.sh" "$HERE/settings.py" "$WORK/scripts/"
+cp "$HERE/install.sh" "$HERE/ptmk" "$HERE/guard-and-start.sh" "$HERE/settings.py" "$HERE/check.sh" "$HERE/site_check.py" "$WORK/scripts/"
 cp "$SRC/compose/docker-compose.yml" "$WORK/compose/"
 cp "$SRC/compose/config/config.yml" "$WORK/config/"
 cp "$SRC/docs/installer-guide-ru.md" "$WORK/GUIDE-RU.txt"
@@ -94,6 +94,19 @@ if grep -rlI $'\r' "$WORK"; then
   die "the files above have Windows line endings and would not run on Linux; check out the repository again (.gitattributes)"
 fi
 chmod +x "$WORK/install.sh" "$WORK"/scripts/*
+
+log "checking the licence texts and the source list of the image"
+# a kit without licences must never be built; this comes first, before gigabytes
+# are saved (docs/product/license-kit.md)
+command -v python3 >/dev/null 2>&1 || die "python3 is required on the build computer for the licence source code"
+command -v git >/dev/null 2>&1 || die "git is required on the build computer for the licence source code"
+rc=0
+docker run --rm --network none --entrypoint python3 "$IMAGE" /opt/frigate/licenses/collect.py check || rc=$?
+case "$rc" in
+  0) ;;
+  3) die "no kit: the image lacks the licence texts or the source code listed above. The program may not be handed over without them, see docs/product/license-kit.md" ;;
+  *) die "no kit: the licences in the image could not be checked. Is /opt/frigate/licenses/collect.py in the image? Build the image from the current sources" ;;
+esac
 
 log "saving image $IMAGE"
 # the shell opens the file, so the path needs no conversion on Windows
@@ -112,25 +125,20 @@ done <<<"$layers"
 image_mb=$(( $(wc -c < "$WORK/image.tar") / 1048576 + unpacked / 1048576 + 1 ))
 
 log "collecting the licence texts and the source code"
-# the licence kit (docs/product/license-kit.md) provides the collector in the
-# image and the source list in the checkout; a kit without licences must
-# never be built, so every missing piece stops the build here
-collect_py="$SRC/../licenses/collect.py"
-if [ ! -f "$collect_py" ]; then
-  die "licenses/collect.py is missing in this checkout; the kit must carry the licence texts and the source code (docs/product/license-kit.md)"
-fi
 docker run --rm --network none --entrypoint python3 "$IMAGE" /opt/frigate/licenses/collect.py export \
   | tar -x -C "$WORK" \
-  || die "the licence texts did not export from the image: is /opt/frigate/licenses/collect.py in the image (PR 48, docs/product/license-kit.md), and is there room on the work disk?"
+  || die "the licence texts did not export from the image: is there room on the work disk?"
+# the collector and its list come out of the image, so that the source belongs
+# to exactly these programs, also when the checkout has moved on
+collect_py="$WORK/licenses/collect.py"
 source_dir="$WORK/licenses/source"
 if command -v cygpath >/dev/null 2>&1; then
   # Windows python does not understand POSIX paths
   collect_py=$(cygpath -m "$collect_py")
   source_dir=$(cygpath -m "$source_dir")
 fi
-command -v python3 >/dev/null 2>&1 || die "python3 is required on the build computer for the licence source code"
 python3 "$collect_py" sources "$source_dir" \
-  || die "the licence source archives did not download; check the network on the build computer and build again"
+  || die "no kit: the source code listed above as missing could not be fetched. The licences promise it to the customer. Check the network and the work disk of the build computer, then build again; if an address is gone, see docs/product/license-kit.md"
 
 IFS=' '
 for system in $SYSTEMS; do

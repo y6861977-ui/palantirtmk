@@ -110,7 +110,7 @@
     "ffmpeg": {
         "path": {
             "label": "Percorso FFmpeg",
-            "description": "Percorso del file binario FFmpeg da utilizzare o alias di versione (\"7.0\" o \"8.0\")."
+            "description": "Percorso del file binario FFmpeg da utilizzare o alias di versione (\"8.0\")."
         },
         "label": "FFmpeg",
         "hwaccel_args": {

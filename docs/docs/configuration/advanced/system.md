@@ -399,9 +399,9 @@ tailscale serve --https=443 --bg --set-path /frigate http://localhost:5000/friga
 
 ### Custom ffmpeg build
 
-Only the FFmpeg versions that come with the program are used. FFmpeg runs as the same user as Frigate, so another build could change the action log. Set `ffmpeg.path` to `default` or to one of the included versions, for example `"7.0"`.
+Only the FFmpeg version that comes with the program is used. FFmpeg runs as the same user as Frigate, so another build could change the action log. Keep `ffmpeg.path` at `default`. FFmpeg `"5.0"` and `"7.0"` came with earlier versions and were removed.
 
-If the config file still names another build, such as `/config/custom-ffmpeg`, Frigate starts with the default version, keeps recording, and shows a warning on the Health tab. The file is not changed. Saving another path is refused.
+If the config file still names another build, such as `/config/custom-ffmpeg` or `"7.0"`, Frigate starts with the default version, keeps recording, and shows a warning on the Health tab. The file is not changed. Saving another path is refused.
 
 ### Custom go2rtc version
 

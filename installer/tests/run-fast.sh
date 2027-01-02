@@ -11,6 +11,6 @@ export MSYS_NO_PATHCONV=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tar -C "$HERE/standin" -cf - . -C "$HERE/../../frigate/action_log" storage.py \
   | docker build -q --build-arg V=1 -t palantirtmk:standin-1 - >/dev/null
-tar -C "$HERE/.." -cf - offline compose docs tests/fast \
+tar -C "$HERE/.." -cf - offline compose docs tests/fast tests/check \
   | docker run --rm -i --network none --memory 512m --memory-swap 512m --entrypoint bash palantirtmk:standin-1 \
     -c 'mkdir /src && tar -xf - -C /src && ln -s /src/tests /t && exec bash /t/fast/cases.sh'
