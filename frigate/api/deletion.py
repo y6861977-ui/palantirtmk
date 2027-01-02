@@ -5,14 +5,17 @@ refuses the first step, so the video is still there and the answer can say so.
 """
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 from fastapi import HTTPException
 from peewee import OperationalError
 
+from frigate.config import CameraConfig
 from frigate.models import Export, Recordings
+from frigate.record.deleted_periods import DeletionReason, note_if_deleted_early
 from frigate.record.pending import pending_entries
 
 logger = logging.getLogger(__name__)
@@ -76,9 +79,14 @@ def delete_export(export: Export) -> None:
 
 
 class RecordingDeletion:
-    """Deletes recordings group by group and counts what is done."""
+    """Deletes recordings group by group and counts what is done.
 
-    def __init__(self) -> None:
+    Args:
+        cameras: Their retention decides which deletions are remembered as early
+    """
+
+    def __init__(self, cameras: Mapping[str, CameraConfig]) -> None:
+        self.cameras = cameras
         self.deleted = 0
         self.failed = 0
 
@@ -107,6 +115,12 @@ class RecordingDeletion:
                     logger.error(f"Failed to delete recording file {row['path']}: {e}")
                     self.failed += 1
                     kept.append(row)
+                    continue
+
+                # only now: a refused deletion must not be remembered as one
+                note_if_deleted_early(
+                    DeletionReason.administrator, self.cameras, SimpleNamespace(**row)
+                )
 
             # a file that is still there keeps its entry
             pending_entries.insert("recordings", kept)

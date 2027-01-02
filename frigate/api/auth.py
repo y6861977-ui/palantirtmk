@@ -149,6 +149,7 @@ def require_admin_by_default():
         "/classification/attributes",
         "/timeline",
         "/timeline/hourly",
+        "/recordings/deleted",
         "/recordings/storage",
         "/recordings/summary",
         "/recordings/unavailable",

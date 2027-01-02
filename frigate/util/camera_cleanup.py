@@ -8,6 +8,7 @@ import shutil
 
 from frigate.const import CLIPS_DIR, RECORD_DIR, SUB_CACHE_TAG, THUMB_DIR
 from frigate.models import (
+    DeletedPeriod,
     Event,
     Export,
     Previews,
@@ -54,6 +55,13 @@ def cleanup_camera_db(
         )
     except Exception as e:
         logger.error("Failed to delete recordings for camera %s: %s", camera_name, e)
+
+    try:
+        DeletedPeriod.delete().where(DeletedPeriod.camera == camera_name).execute()
+    except Exception as e:
+        logger.error(
+            "Failed to delete deleted periods for camera %s: %s", camera_name, e
+        )
 
     try:
         counts["review_segments"] = (

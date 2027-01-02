@@ -1013,7 +1013,7 @@ class TestStorageMaintainerDiskFailures(unittest.TestCase):
             pending.delete_oldest.return_value = 120.0
             storage.reduce_storage_consumption()
 
-        pending.delete_oldest.assert_called_once_with(100.0)
+        pending.delete_oldest.assert_called_once_with(100.0, [])
         self.assertFalse(storage.retention_unmet)
 
     def test_rows_of_deleted_files_go_once_the_database_can_be_written(self):

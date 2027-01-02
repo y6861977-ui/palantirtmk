@@ -1726,7 +1726,7 @@ def restart():
     description="""Start an asynchronous media sync job to find and (optionally) remove orphaned media files.
     Returns 202 with job details when queued, or 409 if a job is already running.""",
 )
-def sync_media(body: MediaSyncBody = Body(...)):
+def sync_media(request: Request, body: MediaSyncBody = Body(...)):
     """Start async media sync job - remove orphaned files.
 
     Syncs specified media types: event snapshots, event thumbnails, review thumbnails,
@@ -1746,6 +1746,7 @@ def sync_media(body: MediaSyncBody = Body(...)):
         media_types=body.media_types,
         force=body.force,
         verbose=body.verbose,
+        cameras=request.app.frigate_config.cameras,
     )
 
     if job_id is None:
