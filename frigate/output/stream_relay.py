@@ -178,6 +178,7 @@ def make_relay_app(
     class RelayWebSocket(WebSocket_):  # type: ignore[misc]
         def opened(self) -> None:
             self.relay_upstream: _Upstream | None = None
+            self._upstream_connected = False
             self.relay_unregister = None
             self._ended = False
             self.relay_candidate_host = _reachable_destination(self.environ)
@@ -212,6 +213,9 @@ def make_relay_app(
                 self._clear_registration()
                 self.close(CLOSE_UPSTREAM_GONE, "stream unavailable")
                 return
+            # set before _ended is read, and close_for_ended_session does it the
+            # other way round, so at least one of the two closes the upstream
+            self._upstream_connected = True
             if self._ended:
                 # the session ended while the upstream was connecting
                 self.close_for_ended_session()
@@ -234,8 +238,10 @@ def make_relay_app(
                 self.sock.shutdown(socket.SHUT_RDWR)
             except (OSError, AttributeError):
                 pass
-            # go2rtc must drop its consumer now, not when the manager catches up
-            if upstream is not None:
+            # go2rtc must drop its consumer now, not when the manager catches up.
+            # ws4py only closes once: a close before the connection stands would
+            # have no effect and make the one after it do nothing either
+            if upstream is not None and self._upstream_connected:
                 try:
                     upstream.close()
                 except Exception:
