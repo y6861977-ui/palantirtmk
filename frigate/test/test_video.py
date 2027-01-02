@@ -105,6 +105,38 @@ class TestRegion(unittest.TestCase):
         self.assertEqual(transliterate_to_latin("utilité"), "utilite")
         self.assertEqual(transliterate_to_latin("imágé"), "image")
 
+    def test_transliterate_russian_names(self):
+        for name, expected in (
+            ("Склад №3", "Sklad No3"),
+            ("Щётка", "Shchetka"),
+            ("Юлия Подъездная", "Yuliya Pod'ezdnaya"),
+            ("Камера «Вход»", "Kamera <<Vkhod>>"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(transliterate_to_latin(name), expected)
+
+    def test_transliterate_turkmen_names(self):
+        for name, expected in (
+            ("ÄÇŽŇÖŞÜÝ äçžňöşüý", "ACZNOSUY acznosuy"),
+            ("Türkmenbaşy ýoly", "Turkmenbasy yoly"),
+            ("Öň tarap", "On tarap"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(transliterate_to_latin(name), expected)
+
+    def test_transliterated_text_can_be_drawn(self):
+        # OpenCV draws "?" for anything outside printable ASCII
+        letters = "".join(chr(code) for code in range(0x400, 0x460))
+        for char in letters + "ÄäÇçŽžŇňÖöŞşÜüÝý№«»—…°":
+            with self.subTest(char=char):
+                text = transliterate_to_latin(char)
+                self.assertTrue(text)
+                self.assertTrue(all(" " <= letter <= "~" for letter in text))
+
+    def test_transliterate_keeps_ascii(self):
+        text = "".join(chr(code) for code in range(0x20, 0x7F))
+        self.assertEqual(transliterate_to_latin(text), text)
+
     def test_cluster_boundary(self):
         boxes = [(100, 100, 200, 200), (215, 215, 325, 325)]
         boundary_boxes = [
