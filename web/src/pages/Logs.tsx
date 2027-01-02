@@ -501,8 +501,8 @@ function Logs() {
       <LogInfoDialog logLine={selectedLog} setLogLine={setSelectedLog} />
 
       <div className="relative flex h-11 w-full items-center justify-between">
-        <ScrollArea className="w-full whitespace-nowrap">
-          <div ref={tabsRef} className="flex flex-row">
+        <ScrollArea className="w-full whitespace-nowrap touch:-my-1">
+          <div ref={tabsRef} className="flex flex-row touch:py-1">
             <ToggleGroup
               type="single"
               size="sm"

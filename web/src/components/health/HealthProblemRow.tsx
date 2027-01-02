@@ -29,7 +29,7 @@ type HealthProblemRowProps = {
 };
 
 const ICON_BUTTON_CLASS =
-  "size-6 shrink-0 text-muted-foreground hover:text-primary";
+  "touch-target size-6 shrink-0 text-muted-foreground hover:text-primary";
 
 function RowAction({
   label,
@@ -66,7 +66,7 @@ export default function HealthProblemRow({ problem }: HealthProblemRowProps) {
 
   return (
     <div
-      className="flex items-center gap-2 border-b border-border px-1 py-2 text-sm last:border-b-0"
+      className="flex flex-wrap items-center gap-2 border-b border-border px-1 py-2 text-sm last:border-b-0 md:flex-nowrap"
       data-testid={`health-problem-${problem.id}`}
       data-severity={problem.severity}
     >
@@ -105,7 +105,7 @@ export default function HealthProblemRow({ problem }: HealthProblemRowProps) {
         )}
       </div>
       {hasActions && (
-        <div className="ml-auto flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 basis-full items-center justify-end gap-1 touch:gap-5 md:basis-auto">
           {problem.link && (
             <RowAction label={t("health.notices.openSettings")}>
               <Button

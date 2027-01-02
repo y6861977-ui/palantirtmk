@@ -44,6 +44,7 @@ export type SearchResult = {
   search_source: SearchSource;
   search_distance: number;
   top_score: number; // for old events
+  event_count?: number; // objects with this label, only from events/explore
   data: {
     top_score: number;
     score: number;

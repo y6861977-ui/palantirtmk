@@ -274,7 +274,10 @@ export default function SearchResultActions({
         <>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <BlurredIconButton aria-label={t("itemMenu.more.aria")}>
+              <BlurredIconButton
+                className="touch-target"
+                aria-label={t("itemMenu.more.aria")}
+              >
                 <FiMoreVertical className="size-5" />
               </BlurredIconButton>
             </DropdownMenuTrigger>

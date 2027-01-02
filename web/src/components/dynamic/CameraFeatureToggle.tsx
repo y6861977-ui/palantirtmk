@@ -49,7 +49,7 @@ export default function CameraFeatureToggle({
     <div
       onClick={disabled ? undefined : onClick}
       className={cn(
-        "flex flex-col items-center justify-center",
+        "touch-target flex flex-col items-center justify-center",
         disabled
           ? variants[variant].disabled
           : variants[variant][isActive ? "active" : "inactive"],

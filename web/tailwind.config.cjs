@@ -216,7 +216,28 @@ module.exports = {
     require("tailwindcss-animate"),
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     require("tailwind-scrollbar")({ nocompatible: true }),
-    plugin(function ({ addUtilities }) {
+    plugin(function ({ addComponents, addUtilities, addVariant }) {
+      // fingers, not a narrow window of a computer
+      addVariant("touch", "@media (pointer: coarse)");
+      // An invisible area that brings a small control up to 44 px for taps and
+      // keeps its look. Leave 44 px between the centers of such controls. A
+      // component, so a position utility on the element wins.
+      addComponents({
+        ".touch-target": {
+          "@media (pointer: coarse)": {
+            position: "relative",
+            "&::after": {
+              content: '""',
+              position: "absolute",
+              top: "50%",
+              left: "50%",
+              width: "max(100%, 44px)",
+              height: "max(100%, 44px)",
+              transform: "translate(-50%, -50%)",
+            },
+          },
+        },
+      });
       addUtilities({
         ".smart-capitalize": {
           ':root[lang="ru"] &, :root[lang="ar"] &, :root[lang="he"] &, :root[lang="zh"] &, :root[lang="ja"] &, :root[lang="ko"] &, :root[lang="hi"] &, :root[lang="th"] &, :root[lang="tk"] &':
