@@ -286,6 +286,8 @@ test.describe("Live status freshness @high @mobile", () => {
       "Classification",
     );
     await frigateApp.page.keyboard.press("Escape");
+    // the first tooltip stays in the page while it fades out
+    await expect(frigateApp.page.getByRole("tooltip")).toHaveCount(0);
     await frigateApp.page
       .getByRole("button", { name: "Edit Camera Groups" })
       .focus();

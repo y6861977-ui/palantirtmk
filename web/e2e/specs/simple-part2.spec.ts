@@ -133,11 +133,14 @@ test.describe("Simple product interface @high @mobile", () => {
       .filter({ hasText: "warehouse_operator_with_a_long_name" });
     await expect(user).toBeVisible();
     await expect(user.getByRole("button")).toHaveCount(3);
-    for (const button of await user.getByRole("button").all()) {
-      const box = await button.boundingBox();
-      expect(box!.x).toBeGreaterThanOrEqual(0);
-      expect(box!.x + box!.width).toBeLessThanOrEqual(390);
-    }
+    // the settings page slides in on a phone, so measure until it stands still
+    await expect(async () => {
+      for (const button of await user.getByRole("button").all()) {
+        const box = await button.boundingBox();
+        expect(box!.x).toBeGreaterThanOrEqual(0);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+      }
+    }).toPass({ timeout: 5_000 });
   });
 });
 
