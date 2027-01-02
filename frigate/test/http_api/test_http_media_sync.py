@@ -11,6 +11,8 @@ from frigate.test.http_api.base_http_test import AuthTestClient, BaseTestHttp
 class TestHttpMediaSync(BaseTestHttp):
     def setUp(self):
         super().setUp([])
+        camera = self.minimal_config["cameras"]["front_door"]
+        camera["ffmpeg"]["inputs"][0]["path"] = "rtsp://viewer:S3cretPass@10.0.0.1/v"
         self.app = super().create_app()
 
     def test_status_routes_answer_after_starting_a_sync(self):
@@ -38,6 +40,10 @@ class TestHttpMediaSync(BaseTestHttp):
                 status = client.get(f"/media/sync/status/{job_id}")
                 self.assertEqual(status.status_code, 200)
                 json.dumps(status.json()["job"])
+
+                for answer in (response, current, status):
+                    self.assertNotIn("S3cretPass", answer.text)
+                    self.assertNotIn("cameras", answer.json()["job"])
 
                 missing = client.get("/media/sync/status/not-a-job")
                 self.assertEqual(missing.status_code, 404)

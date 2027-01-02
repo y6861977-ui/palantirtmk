@@ -4,7 +4,6 @@ import asyncio
 import datetime
 import logging
 from functools import reduce
-from pathlib import Path
 
 import pandas as pd
 from fastapi import APIRouter, Request
@@ -35,10 +34,14 @@ from frigate.api.defs.response.review_response import (
     ReviewSummaryResponse,
 )
 from frigate.api.defs.tags import Tags
+from frigate.api.deletion import (
+    RecordingDeletion,
+    refuse_if_unwritable,
+    store_waiting_entries,
+)
 from frigate.const import STREAM_TYPE_MAIN
 from frigate.embeddings import EmbeddingsContext
 from frigate.models import Recordings, ReviewSegment, UserReviewStatus
-from frigate.record.deleted_periods import DeletionReason, note_if_deleted_early
 from frigate.review.types import SeverityEnum
 from frigate.util.recording_coverage import recording_overlap
 from frigate.util.time import get_dst_transitions
@@ -577,6 +580,7 @@ async def set_multiple_reviewed(
 )
 def delete_reviews(request: Request, body: ReviewModifyMultipleBody):
     list_of_ids = body.ids
+    store_waiting_entries()
     reviews = (
         ReviewSegment.select(
             ReviewSegment.camera,
@@ -587,7 +591,8 @@ def delete_reviews(request: Request, body: ReviewModifyMultipleBody):
         .dicts()
         .iterator()
     )
-    recording_ids = []
+    # two review items can share a recording
+    recording_ids: dict[str, None] = {}
     review_cameras = []
 
     for review in reviews:
@@ -596,48 +601,38 @@ def delete_reviews(request: Request, body: ReviewModifyMultipleBody):
         end_time = review["end_time"]
         camera_name = review["camera"]
         recordings = (
-            Recordings.select(
-                Recordings.id,
-                Recordings.path,
-                Recordings.stream_type,
-                Recordings.start_time,
-                Recordings.end_time,
-            )
+            Recordings.select(Recordings.id)
             .where(recording_overlap(start_time, end_time))
             .where(Recordings.camera == camera_name)
             .dicts()
             .iterator()
         )
-
-        cameras_config = request.app.frigate_config.cameras
-
-        for recording in recordings:
-            Path(recording["path"]).unlink(missing_ok=True)
-            recording_ids.append(recording["id"])
-            note_if_deleted_early(
-                DeletionReason.administrator,
-                cameras_config,
-                camera_name,
-                recording["stream_type"],
-                recording["start_time"],
-                recording["end_time"],
-            )
+        recording_ids.update((recording["id"], None) for recording in recordings)
 
     # delete recordings and review segments
-    Recordings.delete().where(Recordings.id << recording_ids).execute()
-    ReviewSegment.delete().where(ReviewSegment.id << list_of_ids).execute()
-    UserReviewStatus.delete().where(
-        UserReviewStatus.review_segment << list_of_ids
-    ).execute()
+    deletion = RecordingDeletion(request.app.frigate_config.cameras)
+    reviews_deleted = 0
 
-    set_finish_details(
-        request,
-        {
-            "deleted": len(review_cameras),
-            "recordings_deleted": len(recording_ids),
-            "cameras": camera_details(review_cameras),
-        },
-    )
+    try:
+        deletion.run(list(recording_ids))
+
+        with refuse_if_unwritable():
+            UserReviewStatus.delete().where(
+                UserReviewStatus.review_segment << list_of_ids
+            ).execute()
+            ReviewSegment.delete().where(ReviewSegment.id << list_of_ids).execute()
+
+        reviews_deleted = len(review_cameras)
+    finally:
+        # also when it is refused halfway: the earlier recordings are gone
+        set_finish_details(
+            request,
+            {
+                "deleted": reviews_deleted,
+                "recordings_deleted": deletion.deleted,
+                "cameras": camera_details(review_cameras),
+            },
+        )
 
     return JSONResponse(
         content=({"success": True, "message": "Deleted review items."}), status_code=200

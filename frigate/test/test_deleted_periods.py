@@ -16,7 +16,13 @@ from peewee_migrate import Router
 from playhouse.sqliteq import SqliteQueueDatabase
 
 from frigate.config import FrigateConfig
-from frigate.models import DeletedPeriod, Event, Recordings, RecordingsToDelete
+from frigate.models import (
+    DeletedPeriod,
+    Event,
+    Recordings,
+    RecordingsToDelete,
+    ReviewSegment,
+)
 from frigate.record import deleted_periods
 from frigate.record.deleted_periods import (
     MAX_PERIODS,
@@ -28,6 +34,7 @@ from frigate.record.deleted_periods import (
     note_deleted,
     note_if_deleted_early,
 )
+from frigate.record.pending import PendingEntries
 from frigate.storage import EARLY_CLEANUP_WINDOW, StorageMaintainer
 from frigate.test.const import TEST_DB, TEST_DB_CLEANUPS, TEST_DB_PRAGMAS
 from frigate.util.camera_cleanup import cleanup_camera_db
@@ -72,7 +79,9 @@ class DeletedPeriodTestCase(unittest.TestCase):
         Router(migrate_db).run()
         migrate_db.close()
         self.db = SqliteQueueDatabase(TEST_DB, pragmas=TEST_DB_PRAGMAS)
-        self.db.bind([DeletedPeriod, Event, Recordings, RecordingsToDelete])
+        self.db.bind(
+            [DeletedPeriod, Event, Recordings, RecordingsToDelete, ReviewSegment]
+        )
         self.addCleanup(self._remove_db)
 
         self.recorder = DeletedPeriodRecorder(make_config())
@@ -310,6 +319,11 @@ class TestIsDeletedEarly(unittest.TestCase):
     def test_kept_longer_for_an_event(self):
         self.assertTrue(self.check({}, 8 * DAY))
 
+    def test_past_the_longest_limit_nothing_wants_it(self):
+        # events are kept for 10 days
+        self.assertTrue(self.check({}, 9.9 * DAY))
+        self.assertFalse(self.check({}, 10 * DAY + 60))
+
     def test_motion_has_its_own_limit(self):
         record = {"motion": {"days": 14}}
         self.assertFalse(self.check(record, 7 * DAY + 1800))
@@ -403,6 +417,37 @@ class TestSources(DeletedPeriodTestCase):
             {row[2] for row in self.rows()}, {"disk_full", "disk_filled_by_others"}
         )
 
+    def test_a_full_settings_disk_and_a_full_archive(self):
+        """Video that still waits for its entry is remembered like any other."""
+        storage = StorageMaintainer(make_config(), MagicMock())
+        now = time.time()
+        pending = PendingEntries(os.path.join(self.dir, "pending.jsonl"))
+        full = OperationalError("database or disk is full")
+
+        for start in (now - 1000, now - 990):
+            self.insert(start)
+        rows = list(Recordings.select().dicts())
+        Recordings.delete().execute()
+
+        with (
+            patch("frigate.record.pending._insert", side_effect=full),
+            patch("frigate.storage.pending_entries", pending),
+            patch.object(DeletedPeriod, "insert", side_effect=full),
+        ):
+            with self.assertLogs("frigate.record.pending", "ERROR"):
+                pending.insert("recordings", rows)
+            with self.assertLogs(deleted_periods.logger, "WARNING"):
+                self.run_cleanup(storage, 20)
+
+        self.assertFalse(any(os.path.exists(row["path"]) for row in rows))
+        self.assertEqual(self.rows(), [])
+
+        # there is room on the settings disk again
+        self.recorder.flush()
+        self.assertEqual(
+            self.rows(), [("door", "main", "disk_full", now - 1000, now - 980)]
+        )
+
     def test_the_cleanup_works_when_nothing_can_be_noted(self):
         storage = StorageMaintainer(make_config(), MagicMock())
         path = self.insert(time.time() - 1000)
@@ -423,6 +468,8 @@ class TestSources(DeletedPeriodTestCase):
         # the file of a segment whose retention ended long ago is removed by
         # the regular cleanup in any case, so it is not an early deletion
         self.insert(now - 40 * DAY, file=False)
+        # expired, and the regular cleanup runs only once an hour
+        self.insert(now - 7 * DAY - 1800, file=False)
 
         cameras = make_config().cameras
         with patch("frigate.util.media.RECORD_DIR", self.dir):
@@ -441,41 +488,89 @@ class TestSources(DeletedPeriodTestCase):
 class TestNoteIfDeletedEarly(DeletedPeriodTestCase):
     """Only deletions that retention still wanted reach the list."""
 
-    def test_a_segment_within_retention_is_noted(self):
-        now = time.time()
-        note_if_deleted_early(
-            ADMIN, make_config().cameras, "door", "main", now - 100, now - 90
+    def noted(self, age: float, record: dict | None = None, **values) -> bool:
+        start = time.time() - age
+        recording = SimpleNamespace(
+            **{
+                "camera": "door",
+                "stream_type": "main",
+                "start_time": start,
+                "end_time": start + 10,
+                "motion": 0,
+                "objects": 0,
+                "dBFS": 0,
+                **values,
+            }
         )
+        note_if_deleted_early(ADMIN, make_config(record).cameras, recording)
         self.recorder.flush()
-        self.assertEqual(len(self.rows()), 1)
+        rows = self.rows()
+        DeletedPeriod.delete().execute()
+        return bool(rows)
 
-    def test_a_kept_segment_is_noted_when_its_stream_differs(self):
-        config = make_config({"sub": {"continuous": {"days": 7}}})
-        now = time.time()
-        note_if_deleted_early(ADMIN, config.cameras, "door", "sub", now - 100, now - 90)
-        self.recorder.flush()
-        self.assertEqual([row[1] for row in self.rows()], ["sub"])
+    def review(self, age: float, severity: str = "alert") -> None:
+        start = time.time() - age
+        ReviewSegment.insert(
+            id=f"{severity}{age}",
+            camera="door",
+            start_time=start,
+            end_time=start + 30,
+            severity=severity,
+            thumb_path="",
+            data={},
+        ).execute()
 
-    def test_a_segment_past_every_retention_limit_is_not_noted(self):
-        now = time.time()
-        note_if_deleted_early(
-            ADMIN,
-            make_config().cameras,
-            "door",
-            "main",
-            now - 40 * DAY,
-            now - 40 * DAY + 10,
-        )
-        self.recorder.flush()
-        self.assertEqual(self.rows(), [])
+    def test_within_the_retention(self):
+        self.assertTrue(self.noted(100))
+        self.assertTrue(self.noted(6.9 * DAY))
 
-    def test_a_camera_that_is_gone_is_not_noted(self):
-        now = time.time()
-        note_if_deleted_early(
-            ADMIN, make_config().cameras, "gone", "main", now - 100, now - 90
-        )
-        self.recorder.flush()
-        self.assertEqual(self.rows(), [])
+    def test_expired_and_waiting_for_its_removal(self):
+        self.assertFalse(self.noted(7 * DAY + 1800))
+
+    def test_past_every_limit(self):
+        # also just past the longest one
+        self.assertFalse(self.noted(10 * DAY + 1800))
+        self.assertFalse(self.noted(40 * DAY))
+
+    def test_motion_and_sub_stream_have_their_own_limits(self):
+        motion = {"motion": {"days": 14}}
+        self.assertTrue(self.noted(7 * DAY + 1800, motion, motion=5))
+        self.assertFalse(self.noted(14 * DAY + 1800, motion, motion=5))
+
+        sub = {"sub": {"continuous": {"days": 20}}}
+        self.assertTrue(self.noted(19 * DAY, sub, stream_type="sub"))
+        self.assertFalse(self.noted(20 * DAY + 1800, sub, stream_type="sub"))
+
+    def test_an_event_keeps_a_segment_that_would_be_removed(self):
+        only_events = {"continuous": {"days": 0}}
+        self.review(1810)
+        self.assertTrue(self.noted(1800, only_events, motion=5))
+        # no event at that time, or not the kind of segment that is kept for it
+        self.assertFalse(self.noted(3000, only_events, motion=5))
+        self.assertFalse(self.noted(1800, only_events))
+
+        moving = {"alerts": {"retain": {"mode": "active_objects"}}, **only_events}
+        self.assertFalse(self.noted(1800, moving, motion=5))
+        self.assertTrue(self.noted(1800, moving, objects=1))
+
+    def test_an_expired_event_keeps_nothing(self):
+        record = {
+            "continuous": {"days": 5},
+            "detections": {"retain": {"days": 3}},
+        }
+        age = 5 * DAY + 1800
+        self.review(age, "detection")
+        self.assertFalse(self.noted(age, record, motion=5))
+        self.review(age, "alert")
+        self.assertTrue(self.noted(age, record, motion=5))
+
+    def test_a_camera_that_is_gone(self):
+        self.assertFalse(self.noted(100, camera="gone"))
+
+    def test_never_raises(self):
+        with patch.object(ReviewSegment, "select", side_effect=sqlite3.Error):
+            with self.assertLogs(deleted_periods.logger, "ERROR"):
+                self.assertFalse(self.noted(7 * DAY + 1800, motion=5))
 
 
 class TestMigration(unittest.TestCase):

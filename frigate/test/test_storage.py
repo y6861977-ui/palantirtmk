@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, call, patch
 
-from peewee import DoesNotExist, SqliteDatabase
+from peewee import DoesNotExist, OperationalError, SqliteDatabase
 from peewee_migrate import Router
 from playhouse.sqliteq import SqliteQueueDatabase
 
@@ -976,6 +976,59 @@ class TestStorageMaintainerDiskFailures(unittest.TestCase):
             time_import.sleep(0.2)
         self.assertFalse(os.path.exists(third))
         self.assertEqual(self._fresh_rows(), set())
+
+    def test_full_settings_disk_is_reported_until_there_is_room(self):
+        storage = self.storage
+        disks = {"/config": 1, "/media/frigate/recordings": 2}
+
+        def check(free_mb):
+            with (
+                patch("frigate.storage.shutil.disk_usage") as usage,
+                patch("frigate.storage.os.stat") as stat,
+                patch("frigate.storage.pending_entries") as pending,
+                patch("frigate.storage.notices") as notices,
+            ):
+                usage.return_value.free = free_mb * 2**20
+                stat.side_effect = lambda path: MagicMock(st_dev=disks[path])
+                storage._check_settings_disk()
+                pending.store.assert_called_once_with()
+                return notices.method_calls
+
+        self.assertEqual(check(10), [call.raise_notice("settings_disk_full")])
+        # neither raised nor resolved, so that it does not flicker
+        self.assertEqual(check(70), [])
+        self.assertEqual(check(500), [call.resolve_notice("settings_disk_full")])
+
+        # the cleanup of recordings makes room on a shared disk
+        disks["/config"] = 2
+        self.assertEqual(check(10), [call.resolve_notice("settings_disk_full")])
+
+    def test_waiting_recordings_make_room_when_no_others_are_left(self):
+        storage = self.storage
+
+        with (
+            patch.object(storage, "expected_hourly_bandwidth", return_value=100.0),
+            patch("frigate.storage.pending_entries") as pending,
+        ):
+            pending.delete_oldest.return_value = 120.0
+            storage.reduce_storage_consumption()
+
+        pending.delete_oldest.assert_called_once_with(100.0, [])
+        self.assertFalse(storage.retention_unmet)
+
+    def test_rows_of_deleted_files_go_once_the_database_can_be_written(self):
+        storage = self.storage
+        storage._undeleted_rows = ["a", "b"]
+
+        with patch("frigate.storage.Recordings") as recordings:
+            execute = recordings.delete.return_value.where.return_value.execute
+            execute.side_effect = OperationalError("database or disk is full")
+            storage._delete_rows()
+            self.assertEqual(storage._undeleted_rows, ["a", "b"])
+
+            execute.side_effect = None
+            storage._delete_rows()
+            self.assertEqual(storage._undeleted_rows, [])
 
     def test_switched_off_camera_does_not_count_in_expected_rate(self):
         config = FrigateConfig(

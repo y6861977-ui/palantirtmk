@@ -1,8 +1,10 @@
 """Tests for the endpoint that explains why recorded video is missing."""
 
 import time
+from unittest.mock import patch
 
 from fastapi import Request
+from peewee import ModelDelete, OperationalError
 
 from frigate.api.auth import get_allowed_cameras_for_filter, get_current_user
 from frigate.models import (
@@ -24,6 +26,7 @@ class TestHttpDeletedPeriods(BaseTestHttp):
             [DeletedPeriod, Event, Recordings, ReviewSegment, UserReviewStatus]
         )
         cameras = self.minimal_config["cameras"]
+        cameras["front_door"]["record"] = {"continuous": {"days": 7}}
         cameras["back_door"] = cameras["front_door"]
         self.minimal_config["auth"] = {"roles": {"guard": ["front_door"]}}
         self.app = super().create_app()
@@ -149,19 +152,42 @@ class TestHttpDeletedPeriods(BaseTestHttp):
             [("administrator", now - 1000, now - 980)],
         )
 
-    def test_deleting_video_past_its_retention_is_not_remembered(self):
-        # video that reached the end of its retention (the test camera keeps
-        # ten days for alerts and detections) is removed by the regular
-        # cleanup in any case
-        now = int(time.time())
-        super().insert_mock_recording("old", now - 12 * 86400, now - 12 * 86400 + 10)
-
+    def delete_all(self) -> int:
+        """Delete all recordings as an administrator. Returns the status code."""
         with AuthTestClient(self.app) as client:
             response = client.delete(
-                f"/recordings/start/{now - 13 * 86400}/end/{now - 11 * 86400}",
+                f"/recordings/start/0/end/{time.time()}",
                 params={"cameras": "front_door"},
             )
-        self.assertEqual(response.status_code, 200)
         self.recorder.flush()
+        return response.status_code
 
+    def test_deleting_video_past_its_retention_is_not_remembered(self):
+        now = int(time.time())
+        # continuous video is kept for 7 days and events for 10. The first one
+        # only waits for the next run of the regular cleanup
+        for name, age in (("a", 7 * 86400 + 1800), ("b", 10 * 86400 + 1800)):
+            super().insert_mock_recording(name, now - age, now - age + 10)
+        super().insert_mock_recording("old", now - 12 * 86400, now - 12 * 86400 + 10)
+
+        self.assertEqual(self.delete_all(), 200)
+        self.assertEqual(Recordings.select().count(), 0)
         self.assertEqual(self.get(), [])
+
+    def test_a_refused_deletion_is_not_remembered(self):
+        now = int(time.time())
+        super().insert_mock_recording("a", now - 1000, now - 990)
+
+        full = OperationalError("database or disk is full")
+        with patch.object(ModelDelete, "execute", side_effect=full):
+            self.assertEqual(self.delete_all(), 503)
+        self.assertEqual(self.get(), [])
+
+        # the file stays, and so does its entry
+        with patch("frigate.api.deletion.Path.unlink", side_effect=OSError(30, "ro")):
+            self.assertEqual(self.delete_all(), 200)
+        self.assertEqual(Recordings.select().count(), 1)
+        self.assertEqual(self.get(), [])
+
+        self.assertEqual(self.delete_all(), 200)
+        self.assertEqual(len(self.get()), 1)

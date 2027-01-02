@@ -19,9 +19,10 @@ from enum import StrEnum
 from typing import Any, cast
 
 from frigate.config import CameraConfig, FrigateConfig
-from frigate.config.camera.record import RecordConfig
+from frigate.config.camera.record import RecordConfig, RetainModeEnum
 from frigate.const import STREAM_TYPE_SUB
-from frigate.models import DeletedPeriod
+from frigate.models import DeletedPeriod, ReviewSegment
+from frigate.review.types import SeverityEnum
 
 logger = logging.getLogger(__name__)
 
@@ -318,13 +319,8 @@ def _longest_days(record: RecordConfig, stream_type: str) -> float:
     return max(1, *days)
 
 
-def is_deleted_early(camera: CameraConfig, recording: Any, now: float) -> bool:
-    """Whether retention still wanted to keep a recording that is on the disk.
-
-    Retention removes expired segments once per expire_interval, so one that is
-    still there long after a limit was kept on purpose, for motion or an event.
-    Only one that passed a limit a short time ago may be waiting for its removal.
-    """
+def _expired_since(camera: CameraConfig, recording: Any, now: float) -> float:
+    """Seconds since retention stopped keeping a recording that has no event."""
     record = camera.record
 
     if recording.stream_type == STREAM_TYPE_SUB:
@@ -335,39 +331,117 @@ def is_deleted_early(camera: CameraConfig, recording: Any, now: float) -> bool:
     # the same choice as in RecordingCleanup
     is_still = recording.motion == 0 and recording.dBFS == 0
     days = continuous if is_still else max(continuous, motion)
-    limit = now - days * SECONDS_PER_DAY
-    waiting = 2 * record.expire_interval * 60
+    return float(now - days * SECONDS_PER_DAY - recording.end_time)
 
-    return bool(recording.end_time >= limit or recording.end_time < limit - waiting)
+
+def _removal_delay(record: RecordConfig) -> float:
+    """Seconds an expired segment may wait for the next run of the retention."""
+    return 2 * record.expire_interval * 60
+
+
+def is_deleted_early(camera: CameraConfig, recording: Any, now: float) -> bool:
+    """Whether retention still wanted to keep a recording that is on the disk.
+
+    Retention removes expired segments once per expire_interval, so one that is
+    still there long after a limit was kept on purpose, for motion or an event.
+    Only one that passed a limit a short time ago may be waiting for its removal.
+    Past the longest limit there is no purpose left.
+    """
+    expired_since = _expired_since(camera, recording, now)
+
+    if expired_since <= 0:
+        return True
+
+    longest = _longest_days(camera.record, recording.stream_type) * SECONDS_PER_DAY
+    return bool(
+        expired_since > _removal_delay(camera.record)
+        and recording.end_time >= now - longest
+    )
+
+
+def _is_kept_for_event(camera: CameraConfig, recording: Any, now: float) -> bool:
+    """Whether a review item keeps a recording, as in RecordingCleanup."""
+    record = camera.record
+
+    if recording.stream_type == STREAM_TYPE_SUB:
+        alerts = record.sub.alerts.days, record.sub.alerts.mode
+        detections = record.sub.detections.days, record.sub.detections.mode
+    else:
+        alerts = record.alerts.retain.days, record.alerts.retain.mode
+        detections = record.detections.retain.days, record.detections.retain.mode
+
+    for severity, (days, mode) in (
+        (SeverityEnum.alert, alerts),
+        (SeverityEnum.detection, detections),
+    ):
+        if mode == RetainModeEnum.active_objects and recording.objects == 0:
+            continue
+
+        if (
+            mode == RetainModeEnum.motion
+            and recording.motion == 0
+            and recording.objects == 0
+            and recording.dBFS == 0
+        ):
+            continue
+
+        reaches_from = recording.end_time + record.get_review_pre_capture(severity)
+        reaches_to = recording.start_time - record.get_review_post_capture(severity)
+
+        if (
+            ReviewSegment.select()
+            .where(
+                ReviewSegment.camera == recording.camera,
+                ReviewSegment.severity == severity.value,
+                ReviewSegment.start_time <= reaches_from,
+                ReviewSegment.end_time.is_null()
+                | (
+                    (ReviewSegment.end_time >= reaches_to)
+                    & (ReviewSegment.end_time >= now - days * SECONDS_PER_DAY)
+                ),
+            )
+            .exists()
+        ):
+            return True
+
+    return False
 
 
 def note_if_deleted_early(
-    reason: DeletionReason,
-    cameras: Mapping[str, CameraConfig],
-    camera: str,
-    stream_type: str,
-    start: float,
-    end: float,
+    reason: DeletionReason, cameras: Mapping[str, CameraConfig], recording: Any
 ) -> None:
-    """Remember a deleted segment, but only one retention still wanted.
+    """Remember a deleted recording if retention still wanted it. Never raises.
 
-    A segment that passed every retention limit long enough ago would have been
-    removed by the regular cleanup in any case, so deleting it is not an early
-    deletion and is not listed. Never waits, never raises.
+    Looks for a review item when nothing else tells whether a segment was only
+    waiting for its removal. So it is not for the cleanup of a full disk, and
+    review items must be deleted after their recordings.
     """
-    camera_config = cameras.get(camera)
-
-    if camera_config is None:
+    if _recorder is None:
         return
 
-    now = time.time()
-    horizon = now - _longest_days(camera_config.record, stream_type) * SECONDS_PER_DAY
-    waiting = 2 * camera_config.record.expire_interval * 60
+    camera = cameras.get(recording.camera)
 
-    if end < horizon - waiting:
+    if camera is None:
         return
 
-    note_deleted(reason, camera, stream_type, start, end)
+    try:
+        now = time.time()
+        is_waiting = (
+            0 < _expired_since(camera, recording, now) <= _removal_delay(camera.record)
+        )
+
+        if is_deleted_early(camera, recording, now) or (
+            is_waiting and _is_kept_for_event(camera, recording, now)
+        ):
+            note_deleted(
+                reason,
+                recording.camera,
+                recording.stream_type,
+                recording.start_time,
+                recording.end_time,
+            )
+    except Exception:
+        logger.exception("Unable to tell whether a recording was deleted early")
 
 
 _recorder: DeletedPeriodRecorder | None = None
