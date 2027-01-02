@@ -1,0 +1,48 @@
+# Compose file for a palantirtmk customer server. The installer replaces it on
+# every update; settings of one server belong into .env and config.yml.
+#
+# Ports: 8971 (web, TLS) and 8555 (WebRTC) only. Port 5000 has no password and
+# gives administrator rights, never publish it. 8554 (RTSP) has no password by
+# default and stays closed.
+
+name: palantirtmk
+
+services:
+  palantirtmk:
+    container_name: palantirtmk
+    image: ${PTMK_IMAGE:?set by the installer}
+    pull_policy: never
+    restart: unless-stopped
+    stop_grace_period: 60s
+    shm_size: ${PTMK_SHM_SIZE:?set by the installer}
+    environment:
+      TZ: Asia/Ashgabat
+    volumes:
+      # create_host_path: false is a safety rule. After a power cut Docker
+      # starts the container by itself, without the guard script. If the
+      # archive disk is missing, the folder is missing too and Docker refuses
+      # to start instead of recording to the system disk.
+      - type: bind
+        source: /opt/palantirtmk/config
+        target: /config
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /mnt/ptmk-archive/recordings
+        target: /media/frigate
+        bind:
+          create_host_path: false
+      - type: tmpfs
+        target: /tmp/cache
+        tmpfs:
+          size: ${PTMK_CACHE_SIZE:?set by the installer}
+    ports:
+      - "8971:8971"
+      - "8555:8555/tcp"
+      - "8555:8555/udp"
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "5"
+    # the health check comes from the image

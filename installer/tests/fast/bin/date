@@ -1,0 +1,6 @@
+#!/bin/bash
+# Fake clock: /fake/offset seconds are added; "date -s @n" only changes that.
+off=$(cat /fake/offset 2>/dev/null || echo 0)
+if [ "$1" = -s ]; then echo $(( ${2#@} - $(/usr/bin/date +%s) )) > /fake/offset; exit; fi
+case " $* " in *" -d "*) exec /usr/bin/date "$@" ;; esac
+exec /usr/bin/date -d "@$(( $(/usr/bin/date +%s) + off ))" "$@"

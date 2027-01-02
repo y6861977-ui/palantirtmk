@@ -88,7 +88,8 @@ export type ModelState =
   | "error"
   | "training"
   | "complete"
-  | "failed";
+  | "failed"
+  | "no_base_weights";
 
 export type EmbeddingsReindexProgressType = {
   thumbnails: number;

@@ -1,0 +1,7 @@
+#!/bin/bash
+# Fake df: /fake/free is the free space of the archive disk in MB.
+case "${*: -1}" in "$PTMK_ARCHIVE"*) if [ -e /fake/free ]; then printf 'Avail\n%s\n' "$(cat /fake/free)"; exit; fi ;; esac
+# /fake/free-second: a small stick, that much minus what is in the folder ptmk-copy-*
+case "$PWD/" in "${PTMK_SECOND:-/run/ptmk-second}"/*) if [ -e /fake/free-second ]; then
+  printf 'Avail\n%s\n' $(( $(cat /fake/free-second) - $(du -sm . | cut -f1) )); exit; fi ;; esac
+exec /usr/bin/df "$@"

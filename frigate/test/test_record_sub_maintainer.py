@@ -3,16 +3,24 @@
 import asyncio
 import datetime
 import os
+import shutil
+import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from collections import defaultdict
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from peewee import SqliteDatabase
 
+from frigate.comms.detections_updater import DetectionTypeEnum
 from frigate.config import FrigateConfig
+from frigate.const import INSERT_MANY_RECORDINGS
 from frigate.models import Recordings
 from frigate.record.maintainer import (
+    FINAL_SWEEP_LIMIT,
+    RECORDING_STOP_LIMIT,
     RecordingMaintainer,
     SegmentInfo,
     parse_cache_segment_name,
@@ -43,6 +51,11 @@ def _build_chaining_maintainer(
 
     maintainer = RecordingMaintainer.__new__(RecordingMaintainer)
     maintainer.config = config
+    maintainer.camera_metrics = {}
+    maintainer.recording_disk = MagicMock()
+    maintainer.recording_disk.is_missing.return_value = False
+    maintainer.recording_errors = {}
+    maintainer.failing_since = {}
     maintainer.end_time_cache = {}
     maintainer.object_recordings_info = defaultdict(list)
     maintainer.audio_recordings_info = defaultdict(list)
@@ -93,6 +106,68 @@ async def _validate_segment(
         )
 
 
+class TestRecordingNeverEnds(unittest.TestCase):
+    """One error must not end the thread that stores all recordings."""
+
+    CYCLES = 2
+
+    def _run(self, **broken) -> MagicMock:
+        maintainer = RecordingMaintainer.__new__(RecordingMaintainer)
+        maintainer.config = MagicMock(cameras={"cam": MagicMock()})
+        maintainer.object_recordings_info = defaultdict(list)
+        maintainer.audio_recordings_info = defaultdict(list)
+        maintainer.recording_errors = {}
+        maintainer.failing_since = {}
+        maintainer.requestor = MagicMock()
+        maintainer.config_subscriber = MagicMock()
+        maintainer.detection_subscriber = MagicMock()
+        maintainer.detection_subscriber.check_for_update.return_value = None
+        maintainer.recordings_publisher = MagicMock()
+        maintainer.move_files = AsyncMock()
+        maintainer.stop_event = MagicMock()
+        maintainer.stop_event.is_set.return_value = False
+        maintainer.stop_event.wait.side_effect = [False] * self.CYCLES + [True]
+        maintainer._store_last_segments = MagicMock()
+
+        for name, error in broken.items():
+            owner, _, method = name.rpartition("__")
+            target = getattr(maintainer, owner) if owner else maintainer
+            setattr(target, method, MagicMock(side_effect=error))
+
+        with self.assertLogs("frigate.record.maintainer", "ERROR"):
+            maintainer.run()
+
+        self.assertEqual(maintainer.move_files.call_count, self.CYCLES)
+        maintainer._store_last_segments.assert_called_once_with()
+        return maintainer
+
+    def test_errors_of_every_step(self):
+        for step in (
+            "config_subscriber__check_for_updates",
+            "_clear_errors_of_idle_cameras",
+            "detection_subscriber__check_for_update",
+            "move_files",
+        ):
+            with self.subTest(step):
+                self._run(**{step: ValueError("broken")})
+
+    def test_a_broken_detection_does_not_cost_the_next_one(self):
+        video = DetectionTypeEnum.video.value
+        good = (video, ("cam", None, 1.0, [], [], []))
+
+        maintainer = self._run(
+            detection_subscriber__check_for_update=[
+                (video, ("too", "short")),
+                good,
+                None,
+                good,
+                None,
+            ]
+        )
+
+        self.assertEqual(len(maintainer.object_recordings_info["cam"]), 2)
+
+
 class TestParseCacheSegmentName(unittest.TestCase):
     def test_parses_main_segment(self):
         camera, stream_type, date = parse_cache_segment_name(
@@ -126,6 +201,11 @@ class TestValidateAndMoveSubSegment(unittest.IsolatedAsyncioTestCase):
         config.cameras = {"test_cam": camera_config}
 
         maintainer = RecordingMaintainer.__new__(RecordingMaintainer)
+        maintainer.recording_disk = MagicMock()
+        maintainer.recording_disk.is_missing.return_value = False
+        maintainer.camera_metrics = {}
+        maintainer.recording_errors = {}
+        maintainer.failing_since = {}
         maintainer.config = config
         maintainer.end_time_cache = {}
         maintainer.object_recordings_info = defaultdict(list)
@@ -200,6 +280,53 @@ class TestValidateAndMoveSubSegment(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(call_args[1], "sub")
         maintainer.drop_segment.assert_not_called()
 
+    async def _validate_without_review(self, entries_waiting, motion):
+        camera_config = MagicMock()
+        camera_config.record.enabled = True
+        camera_config.record.event_pre_capture = 5
+        camera_config.record.continuous.days = 0
+        camera_config.record.motion.days = 0
+        camera_config.detect.width = 1280
+        camera_config.detect.height = 720
+
+        maintainer = self._build_maintainer(camera_config)
+        maintainer.entries_waiting = entries_waiting
+        now = datetime.datetime.now(datetime.UTC)
+        cache_path = "/tmp/cache/test_cam@20260610143022+0000.mp4"
+        maintainer.end_time_cache = {
+            cache_path: (
+                now - datetime.timedelta(seconds=10),
+                *(10.0, None, None, None, None, None, None),
+            )
+        }
+        frame = (now - datetime.timedelta(seconds=15)).timestamp()
+        maintainer.object_recordings_info["test_cam"] = [
+            (frame, [], motion, []),
+            (now.timestamp(), [], [], []),
+        ]
+        await maintainer.validate_and_move_segment(
+            "test_cam",
+            reviews=[],
+            recording={
+                "start_time": now,
+                "cache_path": cache_path,
+                "stream_type": "main",
+            },
+        )
+        return maintainer
+
+    async def test_motion_is_kept_while_review_items_cannot_be_stored(self):
+        maintainer = await self._validate_without_review(True, [(0, 0, 9, 9)])
+        maintainer.move_segment.assert_awaited_once()
+        maintainer.drop_segment.assert_not_called()
+
+    async def test_segment_without_motion_or_review_is_dropped(self):
+        for waiting, motion in ((True, []), (False, [(0, 0, 9, 9)])):
+            with self.subTest(waiting=waiting):
+                maintainer = await self._validate_without_review(waiting, motion)
+                maintainer.move_segment.assert_not_awaited()
+                maintainer.drop_segment.assert_called_once()
+
 
 class TestSegmentAudioPresence(unittest.IsolatedAsyncioTestCase):
     """Audio presence must flow from the segment probe into the DB insert."""
@@ -216,6 +343,11 @@ class TestSegmentAudioPresence(unittest.IsolatedAsyncioTestCase):
         config.cameras = {"test_cam": camera_config}
 
         maintainer = RecordingMaintainer.__new__(RecordingMaintainer)
+        maintainer.recording_disk = MagicMock()
+        maintainer.recording_disk.is_missing.return_value = False
+        maintainer.camera_metrics = {}
+        maintainer.recording_errors = {}
+        maintainer.failing_since = {}
         maintainer.config = config
         maintainer.end_time_cache = {}
         maintainer.object_recordings_info = defaultdict(list)
@@ -366,6 +498,11 @@ class TestSegmentPathTime(unittest.IsolatedAsyncioTestCase):
         config.cameras = {"test_cam": camera_config}
 
         maintainer = RecordingMaintainer.__new__(RecordingMaintainer)
+        maintainer.recording_disk = MagicMock()
+        maintainer.recording_disk.is_missing.return_value = False
+        maintainer.camera_metrics = {}
+        maintainer.recording_errors = {}
+        maintainer.failing_since = {}
         maintainer.config = config
         maintainer.end_time_cache = {}
         maintainer.object_recordings_info = defaultdict(list)
@@ -458,6 +595,11 @@ class TestMoveSegmentOwnership(unittest.IsolatedAsyncioTestCase):
         config.cameras = {"test_cam": camera_config}
 
         maintainer = RecordingMaintainer.__new__(RecordingMaintainer)
+        maintainer.recording_disk = MagicMock()
+        maintainer.recording_disk.is_missing.return_value = False
+        maintainer.camera_metrics = {}
+        maintainer.recording_errors = {}
+        maintainer.failing_since = {}
         maintainer.config = config
         maintainer.end_time_cache = {}
         maintainer.object_recordings_info = defaultdict(list)
@@ -756,3 +898,185 @@ class TestSegmentChainSeeding(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(calls[0].args[3].timestamp(), self.T0 + 10.75, places=3)
         # second segment chains off the first's in-memory end
         self.assertAlmostEqual(calls[1].args[2].timestamp(), self.T0 + 10.75, places=3)
+
+
+@unittest.skipIf(shutil.which("ffmpeg") is None, "needs ffmpeg")
+class TestLastSegments(unittest.TestCase):
+    """What ffmpeg was writing at the stop is stored, with a real ffmpeg."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.cache = os.path.join(folder.name, "cache")
+        self.records = os.path.join(folder.name, "recordings")
+        os.makedirs(self.cache)
+        os.makedirs(self.records)
+
+        module = "frigate.record.maintainer"
+        for name, value in {
+            f"{module}.CACHE_DIR": self.cache,
+            f"{module}.RECORD_DIR": self.records,
+            f"{module}.REMUX_FFMPEG_PATH": shutil.which("ffmpeg"),
+            f"{module}.chown_to_runtime": MagicMock(),
+        }.items():
+            each = patch(name, value, create=True)
+            each.start()
+            self.addCleanup(each.stop)
+
+        self.maintainer = _build_chaining_maintainer(0)
+        del self.maintainer.move_segment, self.maintainer.drop_segment
+        self.maintainer.config.ffmpeg.ffprobe_path = shutil.which("ffprobe")
+        # the detection data ends before the segment does
+        self.maintainer.object_recordings_info.clear()
+        self.maintainer.unexpected_cache_files_logged = False
+        self.maintainer.audio_dropout_seconds = {}
+        self.maintainer.requestor = MagicMock()
+        self.maintainer.config_subscriber = MagicMock()
+        self.maintainer.detection_subscriber = MagicMock()
+        self.maintainer.detection_subscriber.check_for_update.return_value = None
+        self.maintainer.stop_event = threading.Event()
+
+    def record(self, name: str) -> subprocess.Popen:
+        start = datetime.datetime.now(tz=datetime.UTC).strftime("%Y%m%d%H%M%S%z")
+        path = os.path.join(self.cache, f"{name}@{start}.mp4")
+        process = subprocess.Popen(
+            ["ffmpeg", "-v", "error", "-re", "-f", "lavfi"]
+            + ["-i", "testsrc=size=160x120:rate=10", "-c:v", "mpeg4", path],
+            stdin=subprocess.DEVNULL,
+        )
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+
+        while not os.path.exists(path):
+            time.sleep(0.05)
+
+        time.sleep(2)
+        return process
+
+    def stored(self) -> list[dict]:
+        rows = []
+        for topic, data in (
+            c.args for c in self.maintainer.requestor.send_data.call_args_list
+        ):
+            if topic == INSERT_MANY_RECORDINGS:
+                rows.extend(data)
+        return rows
+
+    def test_a_segment_that_ffmpeg_ends_after_the_stop_is_stored(self):
+        process = self.record("test_cam")
+        self.maintainer.stop_event.set()
+        timer = threading.Timer(0.5, process.terminate)
+        timer.start()
+        self.addCleanup(timer.join)
+
+        before = time.monotonic()
+        self.maintainer.run()
+
+        self.assertLess(time.monotonic() - before, FINAL_SWEEP_LIMIT)
+        rows = self.stored()
+        self.assertEqual(len(rows), 1)
+        self.assertGreater(rows[0][Recordings.duration.name], 1)
+        self.assertTrue(os.path.exists(rows[0][Recordings.path.name]))
+        self.assertEqual(os.listdir(self.cache), [])
+
+    def test_a_camera_that_does_not_stop_holds_up_no_other(self):
+        self.maintainer.config.cameras["stuck"] = self.maintainer.config.cameras[
+            "test_cam"
+        ]
+        self.maintainer.last_segment_end[("stuck", "main")] = 0.0
+        self.record("stuck")
+        process = self.record("test_cam")
+        process.terminate()
+        process.wait()
+        self.maintainer.stop_event.set()
+
+        before = time.monotonic()
+        self.maintainer.run()
+
+        self.assertLess(time.monotonic() - before, RECORDING_STOP_LIMIT)
+        self.assertEqual(
+            [r[Recordings.camera.name] for r in self.stored()], ["test_cam"]
+        )
+
+    def test_a_move_that_takes_too_long_leaves_no_part_of_a_file(self):
+        process = self.record("test_cam")
+        process.terminate()
+        process.wait()
+        slow = os.path.join(self.cache, "slow")
+        with open(slow, "w") as f:
+            # the last argument is the file to write
+            f.write(
+                '#!/bin/sh\nfor last; do :; done\necho part > "$last"\nexec sleep 30\n'
+            )
+        os.chmod(slow, 0o755)
+
+        with (
+            patch("frigate.record.maintainer.REMUX_FFMPEG_PATH", slow),
+            patch("frigate.record.maintainer.raise_notice") as raise_notice,
+        ):
+            before = time.monotonic()
+            asyncio.run(self.maintainer.move_files(time_limit=1.5))
+
+        # no time at the stop says nothing about the disk
+        raise_notice.assert_not_called()
+        self.assertLess(time.monotonic() - before, 4)
+        self.assertEqual(self.stored(), [])
+        files = [f for _, _, names in os.walk(self.records) for f in names]
+        self.assertEqual(files, [])
+
+    def test_a_disk_error_in_the_last_sweep_is_reported_and_holds_up_no_other(self):
+        self.maintainer.config.cameras["full"] = self.maintainer.config.cameras[
+            "test_cam"
+        ]
+        self.maintainer.last_segment_end[("full", "main")] = 0.0
+        for process in (self.record("full"), self.record("test_cam")):
+            process.terminate()
+            process.wait()
+        remux = os.path.join(self.cache, "remux")
+        with open(remux, "w") as f:
+            f.write(
+                "#!/bin/sh\nfor last; do :; done\n"
+                'case "$last" in */full/*) echo part > "$last"; '
+                "echo No space left on device >&2; exit 1;; esac\n"
+                f'exec {shutil.which("ffmpeg")} "$@"\n'
+            )
+        os.chmod(remux, 0o755)
+        self.maintainer.stop_event.set()
+
+        with (
+            patch("frigate.record.maintainer.REMUX_FFMPEG_PATH", remux),
+            patch("frigate.record.maintainer.raise_notice") as raise_notice,
+        ):
+            before = time.monotonic()
+            self.maintainer.run()
+
+        self.assertLess(time.monotonic() - before, FINAL_SWEEP_LIMIT)
+        raise_notice.assert_called_once_with(
+            "recording_failed", scope="full", params={"reason": "disk_full"}
+        )
+        self.assertEqual(
+            [r[Recordings.camera.name] for r in self.stored()], ["test_cam"]
+        )
+        files = [f for _, _, names in os.walk(self.records) for f in names]
+        self.assertEqual(len(files), 1)
+
+    def test_a_stop_ends_the_pause_between_two_sweeps(self):
+        thread = threading.Thread(target=self.maintainer.run)
+        thread.start()
+        time.sleep(1)
+        before = time.monotonic()
+        self.maintainer.stop_event.set()
+        thread.join(5)
+        self.assertLess(time.monotonic() - before, 2)
+
+    def test_an_error_in_the_last_sweep_does_not_stop_the_exit(self):
+        self.maintainer.stop_event.set()
+
+        with patch.object(
+            RecordingMaintainer,
+            "move_files",
+            new=AsyncMock(side_effect=RuntimeError("disk gone")),
+        ):
+            self.maintainer.run()
+
+        self.maintainer.requestor.stop.assert_called_once()

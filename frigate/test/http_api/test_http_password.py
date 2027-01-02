@@ -111,3 +111,26 @@ class TestUpdatePasswordAccess(BaseTestHttp):
 
         resp = self._change_password("neighbor", "neighbor", "neighbor", "wrong-guess")
         assert resp.status_code == 401
+
+    def test_weak_password_is_refused_with_a_reason(self):
+        for password, reason in (
+            ("12345678901234", "predictable"),
+            ("aaaaaaaaaaaa", "repeated"),
+            ("йцукенгшщзхъ", "predictable"),
+            ("myFrigateHome1", "product_name"),
+        ):
+            with self.subTest(password=password), AuthTestClient(self.app) as client:
+                resp = client.put(
+                    "/users/admin/password",
+                    json={"password": password, "old_password": ADMIN_PASSWORD},
+                )
+                assert resp.status_code == 400
+                assert resp.json()["reason"] == reason
+                assert self._admin_password_unchanged()
+
+                resp = client.post(
+                    "/users",
+                    json={"username": "new", "password": password, "role": "viewer"},
+                )
+                assert resp.status_code == 400
+                assert resp.json()["reason"] == reason

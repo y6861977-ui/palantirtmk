@@ -5,6 +5,7 @@ import json
 import logging
 import os
 from collections.abc import Mapping
+from contextlib import suppress
 from typing import Any, Self
 
 import numpy as np
@@ -31,10 +32,13 @@ from frigate.util.builtin import (
 )
 from frigate.util.config import (
     CURRENT_CONFIG_VERSION,
+    ConfigUnreadableError,
     StreamInfoRetriever,
     convert_area_to_pixels,
     find_config_file,
     get_relative_coordinates,
+    last_good_candidates,
+    load_config_mapping,
     migrate_frigate_config,
 )
 from frigate.util.env import (
@@ -86,6 +90,11 @@ from .classification import (
 )
 from .database import DatabaseConfig
 from .logger import LoggerConfig
+from .model_policy import (
+    refusal_text,
+    requested_restricted_features,
+    without_restricted_features,
+)
 from .mqtt import MqttConfig
 from .network import NetworkingConfig
 from .profile import ProfileDefinitionConfig
@@ -549,6 +558,15 @@ def verify_lpr_and_face(
 
 
 class FrigateConfig(FrigateBaseModel):
+    # features the model licence policy switched off in the parsed settings;
+    # set by parse_object(), read by the app to raise the notices
+    _restricted_models_disabled: list[str] = PrivateAttr(default_factory=list)
+
+    @property
+    def restricted_models_disabled(self) -> list[str]:
+        """Features switched off by the model licence policy."""
+        return self._restricted_models_disabled
+
     version: str | None = Field(
         default=None,
         title="Current config version",
@@ -721,6 +739,17 @@ class FrigateConfig(FrigateBaseModel):
         default_factory=LicensePlateRecognitionConfig,
         title="License Plate Recognition",
         description="License plate recognition settings including detection thresholds, formatting, and known plates.",
+    )
+
+    allow_restricted_models: bool = Field(
+        default=False,
+        title="Allow restricted models",
+        description=(
+            "Allow models with a non-commercial or unclear licence (jina-clip-v2, "
+            "face detection and recognition, bird classification, license plate "
+            "recognition). Off by default; enable only with explicit permission. "
+            "A change takes effect after a restart."
+        ),
     )
 
     camera_groups: dict[str, CameraGroupConfig] = Field(
@@ -1082,6 +1111,35 @@ class FrigateConfig(FrigateBaseModel):
 
         # set notifications state
         self.notifications.enabled_in_config = self.notifications.enabled
+
+        # parse_object() switches these off first; this check stops a config
+        # that is built without it
+        if not self.allow_restricted_models:
+            restricted = requested_restricted_features(
+                self.model_dump(
+                    include={
+                        "semantic_search": {"enabled", "model"},
+                        "face_recognition": {"enabled"},
+                        "classification": {"bird": {"enabled"}},
+                        "lpr": {"enabled"},
+                        "cameras": {
+                            "__all__": {
+                                "face_recognition": {"enabled"},
+                                "lpr": {"enabled"},
+                                "profiles": {
+                                    "__all__": {
+                                        "face_recognition": {"enabled"},
+                                        "lpr": {"enabled"},
+                                    }
+                                },
+                            }
+                        },
+                    },
+                    warnings="none",
+                )
+            )
+            if restricted:
+                raise ValueError(refusal_text(restricted))
 
         default_role = (self.proxy.default_role or "").lower()
         if default_role != "none" and default_role not in {
@@ -1562,7 +1620,43 @@ class FrigateConfig(FrigateBaseModel):
             return FrigateConfig.parse(f, **kwargs)
 
     @classmethod
-    def parse(cls, config, *, is_json=None, safe_load=False, **context):
+    def load_safe(cls, **context):
+        """Build the minimal config of the safe mode, whatever the file holds.
+
+        Sign-in and database settings are carried over, so that the page asks
+        for the same users. They come from the last good copy when the file
+        itself cannot be read, and from the defaults, which ask for a password,
+        when no copy works either. The file is neither migrated nor written.
+        """
+        config_file = find_config_file()
+        sources: list[dict[str, Any]] = []
+
+        for path in (config_file, *last_good_candidates(config_file)):
+            with suppress(OSError, ConfigUnreadableError):
+                sources.append(load_config_mapping(path))
+
+        # a cut file can have lost the section that names the database
+        database = next((s["database"] for s in sources if s.get("database")), {})
+
+        for source in sources:
+            safe_config = {
+                "safe_mode": True,
+                "cameras": {},
+                "mqtt": {"enabled": False},
+                "auth": source.get("auth") or {},
+                "proxy": source.get("proxy") or {},
+                "database": source.get("database") or database,
+            }
+
+            with suppress(Exception):
+                return cls.parse_object(safe_config, **context)
+
+        return cls.parse_object(
+            {"safe_mode": True, "cameras": {}, "mqtt": {"enabled": False}}, **context
+        )
+
+    @classmethod
+    def parse(cls, config, *, is_json=None, **context):
         # Pick up secrets.yaml edits without a restart.
         reload_sources()
 
@@ -1588,19 +1682,6 @@ class FrigateConfig(FrigateBaseModel):
             config = json.load(config)
         else:
             config = yaml.load(config)
-
-        # load minimal Frigate config after the full config did not validate
-        if safe_load:
-            safe_config = {"safe_mode": True, "cameras": {}, "mqtt": {"enabled": False}}
-
-            # copy over auth and proxy config in case auth needs to be enforced
-            safe_config["auth"] = config.get("auth", {})
-            safe_config["proxy"] = config.get("proxy", {})
-
-            # copy over database config for auth and so a new db is not created
-            safe_config["database"] = config.get("database", {})
-
-            return cls.parse_object(safe_config, **context)
 
         # Validate and return the config dict.
         return cls.parse_object(config, **context)
@@ -1632,6 +1713,9 @@ class FrigateConfig(FrigateBaseModel):
             saved = parse_settings(saved)
         obj, ignored = ignore_forbidden_settings(obj, saved, everything=install)
 
+        # every config that starts or is swapped in passes here
+        obj, disabled = without_restricted_features(obj)
+
         if install:
             config = cls.model_validate(obj, context=context)
         else:
@@ -1640,6 +1724,7 @@ class FrigateConfig(FrigateBaseModel):
             with candidate_env_vars(env_vars):
                 config = cls.model_validate(obj, context=context)
         config._ignored_settings = ignored
+        config._restricted_models_disabled = disabled
         return config
 
     @property

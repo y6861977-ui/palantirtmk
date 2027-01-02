@@ -40,6 +40,7 @@ ENV CCACHE_DIR /root/.ccache
 ENV CCACHE_MAXSIZE 2G
 
 RUN --mount=type=bind,source=docker/main/build_nginx.sh,target=/deps/build_nginx.sh \
+    --mount=type=bind,source=licenses/nginx-vod-module/palantirtmk.patch,target=/deps/nginx-vod-module.patch \
     /deps/build_nginx.sh
 
 FROM wget AS sqlite-vec
@@ -193,8 +194,9 @@ COPY docker/main/requirements-dev.txt /requirements-dev.txt
 COPY docker/main/build_pysqlite3.sh /build_pysqlite3.sh
 RUN /build_pysqlite3.sh
 
-COPY docker/main/requirements-wheels.txt /requirements-wheels.txt
+COPY docker/main/requirements-wheels.txt docker/main/requirements-wheels-nodeps.txt /
 RUN pip3 wheel --wheel-dir=/wheels -r /requirements-wheels.txt && \
+    pip3 wheel --wheel-dir=/wheels --no-deps -r /requirements-wheels-nodeps.txt && \
     if [ "$DEBUG" = "true" ]; then \
         pip3 wheel --wheel-dir=/wheels -r /requirements-dev.txt; \
     fi
@@ -288,8 +290,10 @@ RUN wget -q https://bootstrap.pypa.io/get-pip.py -O get-pip.py \
     && sed -i 's/args.append("setuptools")/args.append("setuptools==77.0.3")/' get-pip.py \
     && python3 get-pip.py "pip"
 
+# /wheels already holds every dependency. Without --no-deps pip would fetch PyAV
+# for faster-whisper, which brings GPL code into our own process.
 RUN --mount=type=bind,from=wheels,source=/wheels,target=/deps/wheels \
-    pip3 install -U /deps/wheels/*.whl
+    pip3 install --no-deps -U /deps/wheels/*.whl
 
 # The Hailo, MemryX, and Axera runtimes are installed at first start by
 # frigate/util/runtime_deps.py, only when that detector is configured.
@@ -309,6 +313,9 @@ EXPOSE 8555/tcp 8555/udp
 ENV S6_LOGGING_SCRIPT="T 1 n0 s10000000 T"
 # Do not fail on long-running download scripts
 ENV S6_CMD_WAIT_FOR_SERVICES_MAXTIME=0
+# All services have ended before this wait. The default of 3 seconds would only
+# use up the 10 seconds that Docker gives a container to stop
+ENV S6_KILL_GRACETIME=500
 # Allow running with a read-only root filesystem: s6 copies its scan dir into
 # /run and executes service scripts from there, so /run must allow exec
 ENV S6_READ_ONLY_ROOT=1
@@ -379,6 +386,9 @@ RUN npm run build \
     && mv dist/BASE_PATH/monacoeditorwork/* dist/assets/ \
     && rm -rf dist/BASE_PATH
 
+COPY licenses/texts/npm /license-texts
+RUN node scripts/collect-licenses.mjs /licenses /license-texts
+
 # Collect final files in a single layer
 FROM scratch AS rootfs
 
@@ -386,6 +396,14 @@ WORKDIR /opt/frigate/
 COPY frigate frigate/
 COPY migrations migrations/
 COPY --from=web-build /work/dist/ web/
+COPY LICENSE ./
+COPY licenses/ licenses/
+COPY --from=web-build /licenses/ licenses/npm/
+# The page a user opens to get the licenses and the source, see licenses/README.md
+COPY licenses/web/ web/licenses/
+COPY LICENSE web/licenses/LICENSE.txt
+COPY licenses/texts/AGPL-3.0.txt licenses/texts/GPL-3.0.txt web/licenses/
+COPY --from=nginx /sources/ web/licenses/source/
 
 # Frigate final container
 FROM deps AS frigate
@@ -393,6 +411,9 @@ FROM deps AS frigate
 WORKDIR /opt/frigate/
 COPY --from=rootfs / /
 ENV FRIGATE_IMAGE_VARIANT=standard
+
+# License texts of what is installed in this image
+RUN python3 /opt/frigate/licenses/collect.py installed
 
 # Pre-compile bytecode so a read-only rootfs doesn't force re-parsing the
 # source tree on every boot (pip-installed packages are already compiled)

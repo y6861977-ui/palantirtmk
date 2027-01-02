@@ -5,7 +5,7 @@ import os
 import unittest
 from unittest.mock import MagicMock, patch
 
-from peewee import SqliteDatabase
+from peewee import OperationalError, SqliteDatabase
 from peewee_migrate import Router
 from playhouse.sqliteq import SqliteQueueDatabase
 
@@ -89,6 +89,64 @@ class RegistryTestCase(unittest.TestCase):
         with patch("frigate.notices.registry.datetime") as mock_datetime:
             mock_datetime.now.return_value.timestamp.return_value = timestamp
             self.registry.acknowledge(row_id)
+
+
+class TestFullSettingsDisk(RegistryTestCase):
+    KIND = "settings_disk_full"
+
+    def test_a_notice_is_shown_although_it_cannot_be_stored(self):
+        full = OperationalError("database or disk is full")
+
+        with patch.object(Notice, "save", side_effect=full):
+            self.registry.raise_notice(self.KIND)
+            self.registry.raise_notice(self.KIND)
+
+            self.assertEqual([n["kind"] for n in self.registry.active()], [self.KIND])
+            self.listener.assert_called_once_with()
+
+        # stored as soon as there is room
+        self.registry.raise_notice(self.KIND)
+        self.assertEqual(Notice.select().count(), 1)
+        self.assertEqual(len(self.registry.active()), 1)
+
+        self.registry.resolve(self.KIND)
+        self.assertEqual(self.registry.active(), [])
+
+    def test_a_notice_is_announced_although_it_cannot_be_counted(self):
+        with patch.object(NoticeStats, "create", side_effect=OperationalError):
+            self.registry.raise_notice(self.KIND)
+
+        self.listener.assert_called_once_with()
+
+    def test_a_notice_that_was_never_stored_goes_away(self):
+        with patch.object(Notice, "save", side_effect=OperationalError):
+            self.registry.raise_notice(self.KIND)
+
+        self.registry.resolve(self.KIND)
+        self.assertEqual(self.registry.active(), [])
+        self.assertEqual(self.listener.call_count, 2)
+
+
+class TestRepeatParamsRefresh(RegistryTestCase):
+    def test_a_repeat_with_new_params_refreshes_the_row(self):
+        kind = "recording_failed"
+        self.registry.raise_notice(kind, scope="cam", params={"reason": "disk_full"})
+        self.registry.raise_notice(
+            kind, scope="cam", params={"reason": "disk_read_only"}
+        )
+
+        row = Notice.get(Notice.id == notice_id(kind, "cam"))
+        self.assertEqual(row.params, {"reason": "disk_read_only"})
+        self.assertEqual(row.count, 1)
+
+    def test_an_unchanged_repeat_keeps_first_seen(self):
+        kind = "recording_failed"
+        self._raise_at(1000.0, kind, scope="cam", params={"reason": "disk_full"})
+        self._raise_at(2000.0, kind, scope="cam", params={"reason": "disk_full"})
+
+        row = Notice.get(Notice.id == notice_id(kind, "cam"))
+        self.assertEqual(row.first_seen, 1000.0)
+        self.assertEqual(row.count, 1)
 
 
 class TestNoticeRegistry(RegistryTestCase):
@@ -240,6 +298,94 @@ class TestNoticeRegistry(RegistryTestCase):
         self.assertEqual(self.registry.active(include_hidden=True), [])
         self.assertEqual(self.registry.stats()[0]["occurrences"], 1)
         self.listener.assert_called_once()
+
+    def test_a_mute_outlives_the_end_of_every_lasting_condition(self):
+        lasting = [k for k, kind in NOTICE_KINDS.items() if kind.lasting]
+        others = ["shm_too_low", "model_download_failed", "analytics_prompt"]
+
+        for kind in lasting + others:
+            with self.subTest(kind=kind):
+                row_id = notice_id(kind, "cam")
+                self._raise_at(1000.0, kind, scope="cam", params={"a": 1})
+                self.assertTrue(self.registry.mute(row_id))
+
+                # as after a restart, twice
+                for now in (2000.0, 3000.0):
+                    self.registry.resolve(kind, "cam")
+                    self._raise_at(now, kind, scope="cam", params={"a": now})
+
+                self.assertEqual(self.registry.active(), [])
+                row = Notice.get_by_id(row_id)
+                self.assertIsNotNone(row.muted_at)
+                self.assertEqual((row.first_seen, row.count), (3000.0, 1))
+                self.assertEqual(row.params, {"a": 3000.0})
+
+                stats = {s["kind"]: s for s in self.registry.stats()}
+                self.assertEqual(stats[kind]["occurrences"], 3)
+
+    def test_resolving_a_muted_notice_twice_changes_nothing(self):
+        self.registry.raise_notice("shm_too_low")
+        self.registry.mute("shm_too_low")
+        self.registry.resolve("shm_too_low")
+        self.listener.reset_mock()
+
+        self.registry.resolve("shm_too_low")
+        self.listener.assert_not_called()
+
+    def test_unmuting_after_the_condition_ended_shows_nothing(self):
+        for unhide in (
+            lambda: self.registry.unhide("shm_too_low"),
+            self.registry.unhide_all,
+        ):
+            self.registry.raise_notice("shm_too_low")
+            self.registry.mute("shm_too_low")
+            self.registry.resolve("shm_too_low")
+            self.assertEqual(len(self.registry.active(include_hidden=True)), 1)
+
+            unhide()
+            self.assertEqual(self.registry.active(include_hidden=True), [])
+
+            # and the next one is shown again
+            self.registry.raise_notice("shm_too_low")
+            self.assertEqual(len(self.registry.active()), 1)
+            self.registry.resolve("shm_too_low")
+
+    @patch.dict(NOTICE_KINDS, TEST_KINDS)
+    def test_repeats_held_for_an_ended_muted_notice_are_dropped(self):
+        self.registry.raise_notice("batched")
+        self.registry.mute("batched")
+        self.registry.raise_notice("batched")
+        self.registry.resolve("batched")
+
+        self.registry.flush()
+        self.assertEqual(Notice.get_by_id("batched").count, 0)
+
+    def test_a_lasting_notice_is_acknowledged_until_the_next_condition(self):
+        lasting = [k for k, kind in NOTICE_KINDS.items() if kind.lasting]
+        self.assertLessEqual(
+            {
+                "storage_space_low",
+                "storage_retention_short",
+                "storage_filled_by_others",
+                "recording_failed",
+            },
+            set(lasting),
+        )
+
+        for kind in lasting:
+            with self.subTest(kind=kind):
+                self.registry.raise_notice(kind, scope="cam", params={"gb": 1})
+                self.assertTrue(self.registry.active()[0]["acknowledgeable"])
+                self.assertTrue(self.registry.acknowledge(notice_id(kind, "cam")))
+
+                # the same condition goes on, with other numbers
+                self.registry.raise_notice(kind, scope="cam", params={"gb": 2})
+                self.assertEqual(self.registry.active(), [])
+
+                self.registry.resolve(kind, "cam")
+                self.registry.raise_notice(kind, scope="cam", params={"gb": 1})
+                self.assertEqual(len(self.registry.active()), 1)
+                self.registry.resolve(kind, "cam")
 
     def test_resolve_kind_drops_every_scope_of_that_kind(self):
         self.registry.raise_notice("detector_stuck", params={})

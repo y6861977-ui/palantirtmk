@@ -1,7 +1,9 @@
 """Run recording maintainer and cleanup."""
 
 import logging
+from multiprocessing.managers import DictProxy
 from multiprocessing.synchronize import Event as MpEvent
+from typing import Any
 
 from playhouse.sqliteq import SqliteQueueDatabase
 
@@ -15,7 +17,12 @@ logger = logging.getLogger(__name__)
 
 
 class RecordProcess(FrigateProcess):
-    def __init__(self, config: FrigateConfig, stop_event: MpEvent) -> None:
+    def __init__(
+        self,
+        config: FrigateConfig,
+        stop_event: MpEvent,
+        camera_metrics: DictProxy | dict[str, Any] | None = None,
+    ):
         super().__init__(
             stop_event,
             PROCESS_PRIORITY_HIGH,
@@ -23,6 +30,7 @@ class RecordProcess(FrigateProcess):
             daemon=True,
         )
         self.config = config
+        self.camera_metrics = camera_metrics
 
     def run(self) -> None:
         self.pre_run_setup(self.config.logger)
@@ -43,5 +51,6 @@ class RecordProcess(FrigateProcess):
         maintainer = RecordingMaintainer(
             self.config,
             self.stop_event,
+            self.camera_metrics,
         )
         maintainer.start()

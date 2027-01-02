@@ -20,10 +20,10 @@
   "attachment_picker_attach": "Goşmak",
   "attachment_picker_placeholder": "Waka goşuň",
   "quick_reply_find_similar": "Meňzeş wakalary tapmak",
-  "quick_reply_tell_me_more": "Bu barada giňişleýin aýdyp ber",
+  "quick_reply_tell_me_more": "Bu barada giňişleýin aýdyp beriň",
   "quick_reply_when_else": "Ýene haçan göründi?",
   "quick_reply_find_similar_text": "Muňa meňzeş wakalary tap.",
-  "quick_reply_tell_me_more_text": "Bu barada giňişleýin aýdyp ber.",
+  "quick_reply_tell_me_more_text": "Bu barada giňişleýin aýdyp beriň.",
   "quick_reply_when_else_text": "Bu ýene haçan göründi?",
   "anchor": "Çeşme",
   "similarity_score": "Meňzeşlik",
@@ -32,16 +32,16 @@
   "send": "Ibermek",
   "suggested_requests": "Şulary sorap görüň:",
   "starting_requests": {
-    "show_recent_events": "Soňky wakalary görkez",
-    "show_camera_status": "Kameralaryň ýagdaýyny görkez",
+    "show_recent_events": "Soňky wakalary görkeziň",
+    "show_camera_status": "Kameralaryň ýagdaýyny görkeziň",
     "recap": "Men ýok wagtym näme boldy?",
-    "watch_camera": "Kamera göz-gulak bol"
+    "watch_camera": "Kamera göz-gulak boluň"
   },
   "starting_requests_prompts": {
-    "show_recent_events": "Soňky bir sagadyň wakalaryny görkez",
+    "show_recent_events": "Soňky bir sagadyň wakalaryny görkeziň",
     "show_camera_status": "Kameralarymyň häzirki ýagdaýy nähili?",
     "recap": "Men ýok wagtym näme boldy?",
-    "watch_camera": "Girelgä göz-gulak bol, biri gelse, habar ber"
+    "watch_camera": "Girelgä göz-gulak boluň, biri gelse, habar beriň"
   },
   "new_chat": "Täze söhbet",
   "settings": {

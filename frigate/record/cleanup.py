@@ -29,6 +29,22 @@ from frigate.util.media import remove_empty_directories
 logger = logging.getLogger(__name__)
 
 
+def _unknown_expire_date(
+    now: datetime.datetime,
+    motion_expire_date: float,
+    alerts_days: float,
+    detections_days: float,
+) -> float:
+    """Cutoff for recordings of which nobody knows what they show.
+
+    They may show an alert, so they stay as long as any recording of the stream.
+    """
+    review_days = max(alerts_days, detections_days)
+    return min(
+        motion_expire_date, (now - datetime.timedelta(days=review_days)).timestamp()
+    )
+
+
 def _filter_reviews_for_pass(
     reviews: Iterable[Any],
     now: datetime.datetime,
@@ -147,6 +163,7 @@ class RecordingCleanup(threading.Thread):
         stream_type: str,
         continuous_expire_date: float,
         motion_expire_date: float,
+        unknown_expire_date: float,
         alerts_retain_mode: RetainModeEnum,
         detections_retain_mode: RetainModeEnum,
         config: CameraConfig,
@@ -184,6 +201,13 @@ class RecordingCleanup(threading.Thread):
                         & (Recordings.dBFS == 0)
                     )
                     | (Recordings.end_time < motion_expire_date)
+                )
+                # recovered recordings lost their activity, and often the reviews
+                # that would keep them, see frigate/record/recover.py
+                & (
+                    Recordings.motion.is_null(False)
+                    | Recordings.objects.is_null(False)
+                    | (Recordings.end_time < unknown_expire_date)
                 )
             )
             .order_by(Recordings.start_time)
@@ -463,6 +487,12 @@ class RecordingCleanup(threading.Thread):
                 STREAM_TYPE_MAIN,
                 continuous_expire_date,
                 motion_expire_date,
+                _unknown_expire_date(
+                    now,
+                    motion_expire_date,
+                    config.record.alerts.retain.days,
+                    config.record.detections.retain.days,
+                ),
                 config.record.alerts.retain.mode,
                 config.record.detections.retain.mode,
                 config,
@@ -481,6 +511,12 @@ class RecordingCleanup(threading.Thread):
                 STREAM_TYPE_SUB,
                 sub_continuous_expire_date,
                 sub_motion_expire_date,
+                _unknown_expire_date(
+                    now,
+                    sub_motion_expire_date,
+                    config.record.sub.alerts.days,
+                    config.record.sub.detections.days,
+                ),
                 config.record.sub.alerts.mode,
                 config.record.sub.detections.mode,
                 config,

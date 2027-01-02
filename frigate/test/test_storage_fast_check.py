@@ -70,6 +70,8 @@ class TestStorageFastCheck(unittest.TestCase):
             }
         )
         self.free: float = 10 * HOURLY_MB
+        self.raise_notice = patch("frigate.storage.notices.raise_notice").start()
+        self.resolve_notice = patch("frigate.storage.notices.resolve_notice").start()
         # what one cleanup gives back
         self.freed: float = HOURLY_MB
         self.cleanups: list[float] = []
@@ -84,6 +86,9 @@ class TestStorageFastCheck(unittest.TestCase):
             }
         }
         storage.calculate_camera_bandwidth = MagicMock()
+        storage._update_retention_notice = MagicMock()
+        # the disk of the settings is a different matter, see test_storage
+        storage._check_settings_disk = MagicMock()
         return storage
 
     def _run(self, seconds: float, on_tick=None) -> StorageMaintainer:
@@ -206,6 +211,38 @@ class TestStorageFastCheck(unittest.TestCase):
         self.assertIn("Something other than recordings", logs.output[0])
         self.assertIn("only 100.0 GB are recordings", logs.output[0])
         self.recordings_query.assert_called_once()
+
+    def _brake_notices(self) -> list[str]:
+        return [
+            call.args[0]
+            for call in self.raise_notice.call_args_list
+            if call.args[0] == "storage_filled_by_others"
+        ]
+
+    def test_brake_shows_a_notice_until_the_writer_is_gone(self) -> None:
+        self.free = 0
+        kind = "storage_filled_by_others"
+        resolved: list[float] = []
+        clock = [0.0]
+        self.resolve_notice.side_effect = lambda k: (
+            resolved.append(clock[0]) if k == kind else None
+        )
+
+        def fill(now: float) -> None:
+            clock[0] = now
+            # the owner removes the other files after ten minutes
+            self.free = 0 if now < 600 else 10 * HOURLY_MB
+
+        self._run(2 * EARLY_CLEANUP_WINDOW, fill)
+
+        self.assertEqual(self._brake_notices(), [kind])
+        # once for a notice of the previous run, once an hour after the last one
+        self.assertEqual(resolved, [0, 30 + EARLY_CLEANUP_WINDOW])
+
+    def test_unreadable_disk_deletes_nothing(self) -> None:
+        self.disk_usage.side_effect = OSError(5, "Input/output error")
+        self._run(1000)
+        self.assertEqual(self.cleanups, [])
 
     def test_brake_is_released_after_an_hour(self) -> None:
         self.free = 0

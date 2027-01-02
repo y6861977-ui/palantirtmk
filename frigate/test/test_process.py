@@ -38,7 +38,7 @@ def _run_main_and_report(result_queue) -> None:
         frigate.log.log_listener = SimpleNamespace(queue=manager.Queue())
 
     class FakeApp:
-        def __init__(self, config, manager, stop_event):
+        def __init__(self, config, manager, stop_event, config_error=None):
             self.stop_event = stop_event
 
         def start(self):

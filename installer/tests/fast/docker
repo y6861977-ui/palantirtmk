@@ -1,0 +1,51 @@
+#!/bin/bash
+# Fake docker, not there before the packages are installed. Images are files in
+# /fake/docker/images. A container start writes the version into the "database"
+# and prints the first password only when it creates the user, as Frigate does.
+# shellcheck disable=SC1090,SC2153  # the fake image.tar holds IMAGE=name
+D=/fake/docker; mkdir -p "$D/images" "$D/containers" "$D/volumes"
+img() { echo "$D/images/${1//[\/:]/_}"; }
+case "$1" in
+  info|network|version) echo 29.10.2 ;;
+  load) [ "$2" = -q ]; . "$4"; echo "$IMAGE" > "$(img "$IMAGE")" ;;
+  image) [ -e "$(img "$3")" ] ;;
+  rmi) # like Docker: an image a running container uses is not removed
+    if [ -e "$D/state" ] && [ "$(cat "$D/state")" = running ] && [ "$(cat "$D/image" 2>/dev/null)" = "$2" ]; then
+      echo "Error response from daemon: conflict: unable to remove \"$2\" (container is using its referenced image)" >&2
+      exit 1
+    fi
+    rm "$(img "$2")" ;;
+  images) for f in "$D"/images/*; do [ -f "$f" ] && cat "$f"; done ;;
+  rm) shift # only the named container goes away, like Docker
+    for name in "$@"; do
+      case "$name" in -*) continue ;; esac
+      case "$name" in
+        palantirtmk) rm -f "$D/state" "$D/image" "$D/logs" "$D/containers/palantirtmk" ;;
+        *) rm -f "$D/containers/$name" ;;
+      esac
+    done ;;
+  stop) echo exited > "$D/state" ;;
+  restart) image=$(cat "$D/image")
+    STANDIN_CONFIG=$PTMK_ROOT/config STANDIN_VERSION=${image##*:} python3 /app/app.py once >> "$D/logs" 2>&1 < /dev/null
+    echo running > "$D/state" ;;
+  logs) cat "$D/logs" ;;
+  run) # settings.py really runs; the folders of -v take the place of the names
+    declare -A at; args=()
+    while [ "$1" != - ]; do [ "$1" != -v ] || at[${2##*:}]=${2%:*}; shift; done
+    for a in "$@"; do
+      for to in "${!at[@]}"; do case "$a" in "$to"|"$to"/*) a=${at[$to]}${a#"$to"}; break ;; esac; done
+      args+=("$a")
+    done
+    exec python3 "${args[@]}" ;;
+  inspect) [ -e "$D/state" ] || { echo "Error: No such object" >&2; exit 1; }
+    st=$(cat "$D/state"); h=healthy; [ ! -e "$PTMK_ROOT/config/broken-$(sed 's/.*://' "$D/image")" ] || h=starting; [ "$st" = running ] || h=unhealthy
+    case "$3" in *Status*Health*) echo "$st $h" ;; *Health*) echo $h ;; *) echo "$st" ;; esac ;;
+  compose) [ "$2" = version ] && exit 0
+    for ((i=1; i<=$#; i++)); do [ "${!i}" != --env-file ] || { j=$((i+1)); env=${!j}; }; done
+    image=$(sed -n 's/^PTMK_IMAGE=//p' "$env"); [ -e "$(img "$image")" ] || { echo "no such image: $image" >&2; exit 1; }
+    [ "$(cat "$D/state" 2>/dev/null)" = running ] && [ "$(cat "$D/image")" = "$image" ] && exit 0
+    [ "$(cat "$D/image" 2>/dev/null)" = "$image" ] || : > "$D/logs"
+    STANDIN_CONFIG=$PTMK_ROOT/config STANDIN_VERSION=${image##*:} python3 /app/app.py once >> "$D/logs" 2>&1 < /dev/null
+    echo "$image" > "$D/image"; echo running > "$D/state"; : > "$D/containers/palantirtmk" ;;
+  *) echo "fake docker: unknown $*" >&2; exit 1 ;;
+esac
