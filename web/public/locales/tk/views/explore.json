@@ -261,5 +261,12 @@
   },
   "objectLifecycle": {
     "noImageFound": "Bu obýekt üçin surat tapylmady."
+  },
+  "searchUnavailable": {
+    "title": "Akylly gözleg elýeterli däl",
+    "description": "Kamera, sene we obýekt boýunça gözleg işleýär. Diňe tekst boýunça we meňzeş wakalary gözlemek elýeterli däl.",
+    "retry": "Gaýtadan barlamak",
+    "requestFailed": "Serwer haýyşy ýerine ýetirip bilmedi.",
+    "useFilters": "Wakalary görkezmek"
   }
 }

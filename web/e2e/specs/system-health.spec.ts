@@ -143,7 +143,7 @@ test.describe("System — Health tab @medium", () => {
         frigateApp.page.locator("[data-testid^='health-problem-']"),
       ).toHaveCount(0, { timeout: 5_000 });
       await expect(
-        frigateApp.page.getByText("Your Frigate installation is healthy"),
+        frigateApp.page.getByText("Your Palantirmk installation is healthy"),
       ).toBeVisible();
     });
   }
@@ -156,7 +156,7 @@ test.describe("System — Health tab @medium", () => {
     await frigateApp.goto("/system#health");
 
     await expect(
-      frigateApp.page.getByText("Your Frigate installation is healthy"),
+      frigateApp.page.getByText("Your Palantirmk installation is healthy"),
     ).toBeVisible({
       timeout: 15_000,
     });
@@ -192,11 +192,8 @@ test.describe("System — Health tab @medium", () => {
     );
     await expect(row).toBeVisible({ timeout: 15_000 });
     await expect(row).toHaveAttribute("data-severity", "info");
-    await expect(row).toContainText("Frigate 0.19.0 is available");
-    await expect(row.getByRole("link", { name: "Open link" })).toHaveAttribute(
-      "href",
-      "https://github.com/blakeblackshear/frigate/releases/tag/v0.19.0",
-    );
+    await expect(row).toContainText("Palantirmk 0.19.0 is available");
+    await expect(row.getByRole("link", { name: "Open link" })).toHaveCount(0);
     await expect(
       row.getByRole("button", { name: "Mute", exact: true }),
     ).toBeVisible();
@@ -807,7 +804,7 @@ test.describe("System — Health notices sources @medium", () => {
       frigateApp.page.locator("[data-testid^='health-problem-']"),
     ).toHaveCount(0);
     await expect(
-      frigateApp.page.getByText("Your Frigate installation is healthy"),
+      frigateApp.page.getByText("Your Palantirmk installation is healthy"),
     ).toBeVisible();
   });
 
@@ -949,7 +946,7 @@ test.describe("System — Health notices sources @medium", () => {
     await frigateApp.goto("/system#health");
 
     await expect(
-      frigateApp.page.getByText("Your Frigate installation is healthy"),
+      frigateApp.page.getByText("Your Palantirmk installation is healthy"),
     ).toBeVisible({
       timeout: 15_000,
     });
@@ -1331,6 +1328,20 @@ test.describe("System — Health notices sources @medium", () => {
       await expect(list).toHaveCount(0);
     });
   }
+
+  test("status bar keeps a camera name as its owner typed it", async ({
+    frigateApp,
+  }) => {
+    test.skip(frigateApp.isMobile, "Status bar is desktop-only");
+    await frigateApp.installDefaults({
+      config: { cameras: { front_door: { friendly_name: "Shop: cold room" } } },
+      stats: { cameras: { front_door: { camera_fps: 0 } } },
+    });
+    await frigateApp.goto("/system#general");
+    await expect(
+      frigateApp.page.getByText("Shop: cold room is offline", { exact: true }),
+    ).toBeVisible({ timeout: 15_000 });
+  });
 
   test("mobile status drawer stacks every problem", async ({ frigateApp }) => {
     test.skip(!frigateApp.isMobile, "Mobile-only");

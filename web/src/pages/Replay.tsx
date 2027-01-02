@@ -1,5 +1,6 @@
+import ExternalLink from "@/components/ExternalLink";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import useSWR from "swr";
 import axios from "axios";
@@ -563,8 +564,8 @@ export default function Replay() {
                                   ns: "views/settings",
                                 })}
                                 <div className="mt-2 flex items-center text-primary">
-                                  <Link
-                                    to={getLocaleDocUrl(
+                                  <ExternalLink
+                                    href={getLocaleDocUrl(
                                       "configuration/object_filters#object-shape",
                                     )}
                                     target="_blank"
@@ -575,7 +576,7 @@ export default function Replay() {
                                       ns: "common",
                                     })}
                                     <LuExternalLink className="ml-2 inline-flex size-3" />
-                                  </Link>
+                                  </ExternalLink>
                                 </div>
                               </PopoverContent>
                             </Popover>

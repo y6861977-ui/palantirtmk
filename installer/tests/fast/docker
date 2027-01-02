@@ -29,7 +29,16 @@ case "$1" in
     STANDIN_CONFIG=$PTMK_ROOT/config STANDIN_VERSION=${image##*:} python3 /app/app.py once >> "$D/logs" 2>&1 < /dev/null
     echo running > "$D/state" ;;
   logs) cat "$D/logs" ;;
-  run) # settings.py really runs; the folders of -v take the place of the names
+  exec) echo +0500 ;;
+  port) printf '%s/tcp -> 0.0.0.0:%s\n' 8971 8971 8555 8555; cat /fake/published 2>/dev/null; exit 0 ;;
+  run) # settings.py and site_check.py really run, the latter against fake_site.py
+    case "$*" in *" /site_check.py "*)
+      while [ "$1" != /site_check.py ]; do [ "$1" != "$PTMK_ROOT/scripts/site_check.py:/site_check.py:ro" ] || script=${1%%:*}; shift; done
+      shift; args=()
+      for a in "$@"; do case "$a" in /state) a=$PTMK_ROOT/site-check ;; /archive) a=$PTMK_ARCHIVE ;; esac; args+=("$a"); done
+      exec python3 "$script" "${args[@]}" --no-tls --seconds 0 --log-wait 0 ;;
+    esac
+    # settings.py runs; the folders of -v take the place of the names
     declare -A at; args=()
     while [ "$1" != - ]; do [ "$1" != -v ] || at[${2##*:}]=${2%:*}; shift; done
     for a in "$@"; do

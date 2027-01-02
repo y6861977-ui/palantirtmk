@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import Heading from "../ui/heading";
 import { Separator } from "../ui/separator";
 import { Button } from "@/components/ui/button";
@@ -23,7 +24,6 @@ import { flattenPoints, interpolatePoints } from "@/utils/canvasUtil";
 import axios from "axios";
 import { toast } from "sonner";
 import ActivityIndicator from "../indicators/activity-indicator";
-import { Link } from "react-router-dom";
 import { LuExternalLink } from "react-icons/lu";
 import { Trans, useTranslation } from "react-i18next";
 import { useDocDomain } from "@/hooks/use-doc-domain";
@@ -339,15 +339,15 @@ export default function MotionMaskEditPane({
         </p>
 
         <div className="flex items-center text-primary">
-          <Link
-            to={getLocaleDocUrl("configuration/masks/")}
+          <ExternalLink
+            href={getLocaleDocUrl("configuration/masks/")}
             target="_blank"
             rel="noopener noreferrer"
             className="inline"
           >
             {t("readTheDocumentation", { ns: "common" })}
             <LuExternalLink className="ml-2 inline-flex size-3" />
-          </Link>
+          </ExternalLink>
         </div>
       </div>
       <Separator className="my-3 bg-secondary" />
@@ -385,15 +385,15 @@ export default function MotionMaskEditPane({
           </div>
           <div className="mb-3 text-sm text-primary">
             {t("masksAndZones.motionMasks.polygonAreaTooLarge.tips")}
-            <Link
-              to="https://github.com/blakeblackshear/frigate/discussions/13040"
+            <ExternalLink
+              href="https://github.com/blakeblackshear/frigate/discussions/13040"
               target="_blank"
               rel="noopener noreferrer"
               className="my-3 block"
             >
               {t("readTheDocumentation", { ns: "common" })}{" "}
               <LuExternalLink className="ml-2 inline-flex size-3" />
-            </Link>
+            </ExternalLink>
           </div>
         </>
       )}

@@ -164,7 +164,7 @@
         "description": "Kameraströmsingångar och FFmpeg-alternativ, inklusive binär sökväg, argument, hwaccel och utdataargument per roll.",
         "path": {
             "label": "FFmpeg-sökväg",
-            "description": "Sökväg till FFmpeg-binärfilen som ska användas eller ett versionsalias (\"7.0\" eller \"8.0\")."
+            "description": "Sökväg till FFmpeg-binärfilen som ska användas eller ett versionsalias (\"8.0\")."
         },
         "global_args": {
             "label": "Globala FFmpeg-argument",

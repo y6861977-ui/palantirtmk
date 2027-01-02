@@ -282,7 +282,7 @@
         "description": "Camera-stream-inputs en FFmpeg-opties, waaronder het pad naar het binaire bestand, argumenten, hwaccel en uitvoerargumenten per rol.",
         "path": {
             "label": "FFmpeg-pad",
-            "description": "Pad naar het te gebruiken FFmpeg-binaire bestand of een versie-alias (\"7.0\" of \"8.0\")."
+            "description": "Pad naar het te gebruiken FFmpeg-binaire bestand of een versie-alias (\"8.0\")."
         },
         "global_args": {
             "label": "FFmpeg globale argumenten",

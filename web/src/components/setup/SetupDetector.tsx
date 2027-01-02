@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import ActivityIndicator from "@/components/indicators/activity-indicator";
 import type { FrigatePlusModel } from "@/components/config-form/theme/fields/ModelSourcePicker";
 import { Button } from "@/components/ui/button";
@@ -238,7 +239,7 @@ export default function SetupDetector({
               </SelectContent>
             </Select>
           ) : (
-            <a
+            <ExternalLink
               href={getLocaleDocUrl("configuration/object_detectors")}
               target="_blank"
               rel="noopener noreferrer"
@@ -246,7 +247,7 @@ export default function SetupDetector({
             >
               {t("readTheDocumentation", { ns: "common" })}
               <LuExternalLink className="ml-2 size-3" />
-            </a>
+            </ExternalLink>
           )}
         </div>
       )}

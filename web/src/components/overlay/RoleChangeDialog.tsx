@@ -71,7 +71,7 @@ export default function RoleChangeDialog({
                 <span className="font-medium">
                   {t("users.dialog.changeRole.roleInfo.viewer")}
                 </span>
-                : {t("users.dialog.changeRole.roleInfo.viewerDesc")}
+                : {t("role.desc", { ns: "common" })}
               </li>
               {availableRoles
                 .filter((role) => role !== "admin" && role !== "viewer")

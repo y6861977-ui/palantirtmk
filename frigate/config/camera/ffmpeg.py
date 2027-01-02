@@ -3,8 +3,8 @@ from enum import Enum
 from pydantic import Field, field_validator
 
 from frigate.util.config import (
-    FFMPEG_REFUSAL,
     bundled_ffmpeg_version,
+    ffmpeg_refusal,
     resolve_ffmpeg_path,
 )
 from frigate.util.env import EnvString
@@ -66,7 +66,7 @@ class FfmpegConfig(FrigateBaseModel):
     path: str = Field(
         default="default",
         title="FFmpeg path",
-        description='FFmpeg version to use: "default" or another version that comes with the program ("7.0" or "8.0").',
+        description='FFmpeg version to use. The program comes with one version, so keep "default".',
     )
     global_args: str | list[str] = Field(
         default=FFMPEG_GLOBAL_ARGS_DEFAULT,
@@ -109,7 +109,7 @@ class FfmpegConfig(FrigateBaseModel):
     @classmethod
     def validate_path(cls, v: str) -> str:
         if bundled_ffmpeg_version(v) is None:
-            raise ValueError(f"ffmpeg.path {FFMPEG_REFUSAL}")
+            raise ValueError(f"ffmpeg.path {ffmpeg_refusal(v)}")
         return v
 
     @property

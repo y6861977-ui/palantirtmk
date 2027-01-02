@@ -1,3 +1,5 @@
+import { resolveCameraName } from "@/hooks/use-camera-friendly-name";
+import ExternalLink from "@/components/ExternalLink";
 import Heading from "@/components/ui/heading";
 import {
   useCallback,
@@ -31,7 +33,6 @@ import {
 } from "react-icons/lu";
 import CloneCameraDialog from "@/components/settings/CloneCameraDialog";
 import { Reorder, useDragControls } from "framer-motion";
-import { Link } from "react-router-dom";
 import { useDocDomain } from "@/hooks/use-doc-domain";
 import { CameraNameLabel } from "@/components/camera/FriendlyNameLabel";
 import { Trans } from "react-i18next";
@@ -589,11 +590,11 @@ function CameraStatusSelect({
             {
               position: "top-center",
               action: (
-                <a onClick={() => setRestartDialogOpen(true)}>
+                <ExternalLink onClick={() => setRestartDialogOpen(true)}>
                   <Button>
                     {t("restart.button", { ns: "components/dialog" })}
                   </Button>
-                </a>
+                </ExternalLink>
               ),
             },
           );
@@ -1087,16 +1088,16 @@ function CameraTypeSection({
         toast.success(
           t("cameraManagement.cameraType.saveSuccess", {
             ns: "views/settings",
-            cameraName: camera,
+            cameraName: resolveCameraName(config, camera),
           }),
           {
             position: "top-center",
             action: (
-              <a onClick={() => setRestartDialogOpen(true)}>
+              <ExternalLink onClick={() => setRestartDialogOpen(true)}>
                 <Button>
                   {t("restart.button", { ns: "components/dialog" })}
                 </Button>
-              </a>
+              </ExternalLink>
             ),
           },
         );
@@ -1115,7 +1116,7 @@ function CameraTypeSection({
         setSavingCamera(null);
       }
     },
-    [onConfigChanged, setRestartDialogOpen, t],
+    [config, onConfigChanged, setRestartDialogOpen, t],
   );
 
   const getCameraType = useCallback(
@@ -1149,8 +1150,8 @@ function CameraTypeSection({
             })}
           </p>
           <div className="hidden items-center text-sm text-primary md:flex">
-            <Link
-              to={getLocaleDocUrl(
+            <ExternalLink
+              href={getLocaleDocUrl(
                 "configuration/license_plate_recognition#dedicated-lpr-cameras",
               )}
               target="_blank"
@@ -1159,7 +1160,7 @@ function CameraTypeSection({
             >
               {t("readTheDocumentation", { ns: "common" })}
               <LuExternalLink className="ml-2 inline-flex size-3" />
-            </Link>
+            </ExternalLink>
           </div>
         </div>
         <div className={`${CONTROL_COLUMN_CLASS_NAME} space-y-1.5`}>
@@ -1208,8 +1209,8 @@ function CameraTypeSection({
             })}
           </p>
           <div className="flex items-center text-sm text-primary md:hidden">
-            <Link
-              to={getLocaleDocUrl(
+            <ExternalLink
+              href={getLocaleDocUrl(
                 "configuration/license_plate_recognition#dedicated-lpr-cameras",
               )}
               target="_blank"
@@ -1218,7 +1219,7 @@ function CameraTypeSection({
             >
               {t("readTheDocumentation", { ns: "common" })}
               <LuExternalLink className="ml-2 inline-flex size-3" />
-            </Link>
+            </ExternalLink>
           </div>
         </div>
       </div>

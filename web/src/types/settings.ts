@@ -93,10 +93,6 @@ export const settingsViewGroups = [
     views: ["notifications"],
   },
   {
-    label: "frigateplus",
-    views: ["frigateplus"],
-  },
-  {
     label: "maintenance",
     views: ["mediaSync", "regionGrid"],
   },
@@ -106,7 +102,8 @@ export const settingsViewGroups = [
 export type SettingsType =
   | (typeof settingsViewGroups)[number]["views"][number]
   | "enrichments"
-  | "debug";
+  | "debug"
+  | "frigateplus";
 
 export const allSettingsViews: SettingsType[] = [
   ...settingsViewGroups.flatMap((group) => group.views),

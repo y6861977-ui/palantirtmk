@@ -528,7 +528,7 @@
         "description": "Configuración de FFmpeg, incluídos a ruta do binario, os argumentos, as opcións de aceleración por hardware e os argumentos de saída por rol.",
         "path": {
             "label": "Ruta de FFmpeg",
-            "description": "Ruta do binario de FFmpeg que se vai usar ou un alias de versión (\"7.0\" ou \"8.0\")."
+            "description": "Ruta do binario de FFmpeg que se vai usar ou un alias de versión (\"8.0\")."
         },
         "global_args": {
             "label": "Argumentos globais de FFmpeg",

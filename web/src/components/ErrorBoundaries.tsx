@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "@/branding";
 /**
  * Error boundaries for the app shell.
  *
@@ -66,7 +67,7 @@ function crashReport({ error, componentStack }: Failure, version?: string) {
   const stack = error instanceof Error ? error.stack : undefined;
 
   return [
-    "Frigate UI crash report",
+    `${PRODUCT_NAME} UI crash report`,
     `Version: ${version || "unknown"}`,
     `Page: ${window.location.href}`,
     `Browser: ${navigator.userAgent}`,

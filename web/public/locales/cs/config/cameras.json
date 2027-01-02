@@ -164,7 +164,7 @@
         "description": "Vstupní streamy kamery a možnosti FFmpeg včetně cesty ke spustitelnému souboru, argumentů, hardwarové akcelerace a výstupních argumentů jednotlivých rolí.",
         "path": {
             "label": "Cesta k FFmpeg",
-            "description": "Cesta ke spustitelnému souboru FFmpeg nebo alias verze (\"7.0\" nebo \"8.0\")."
+            "description": "Cesta ke spustitelnému souboru FFmpeg nebo alias verze (\"8.0\")."
         },
         "global_args": {
             "label": "Globální argumenty FFmpeg",

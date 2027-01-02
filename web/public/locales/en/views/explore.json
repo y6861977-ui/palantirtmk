@@ -261,5 +261,12 @@
   },
   "objectLifecycle": {
     "noImageFound": "No image found for this tracked object."
+  },
+  "searchUnavailable": {
+    "title": "Smart search is unavailable",
+    "description": "Search by camera, date and object still works. Only text and similar-event search are unavailable.",
+    "retry": "Check again",
+    "requestFailed": "The server could not complete the request.",
+    "useFilters": "Show events"
   }
 }

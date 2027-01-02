@@ -21,6 +21,7 @@ import { useIsAdmin } from "@/hooks/use-is-admin";
 import { isSetupDismissed } from "@/utils/setupWizard";
 import { ChromeErrorBoundary, LazyPage } from "@/components/ErrorBoundaries";
 
+const About = lazy(() => import("@/pages/About"));
 const Live = lazy(() => import("@/pages/Live"));
 const Events = lazy(() => import("@/pages/Events"));
 const Explore = lazy(() => import("@/pages/Explore"));
@@ -149,6 +150,7 @@ function DefaultAppView() {
               <Route path="/settings" element={<Settings />} />
             </Route>
             <Route element={<ProtectedRoute requiredRoles={["admin"]} />}>
+              <Route path="/about" element={<About />} />
               <Route path="/system" element={<System />} />
               <Route path="/config" element={<ConfigEditor />} />
               <Route path="/logs" element={<Logs />} />

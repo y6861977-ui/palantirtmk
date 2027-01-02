@@ -1,3 +1,4 @@
+import ExternalLink from "@/components/ExternalLink";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ActivityIndicator from "@/components/indicators/activity-indicator";
 import AutoUpdatingCameraImage from "@/components/camera/AutoUpdatingCameraImage";
@@ -22,7 +23,6 @@ import { Card } from "@/components/ui/card";
 import { getIconForLabel } from "@/utils/iconUtil";
 import { capitalizeFirstLetter } from "@/utils/stringUtil";
 import { LuExternalLink, LuInfo } from "react-icons/lu";
-import { Link } from "react-router-dom";
 
 import DebugDrawingLayer from "@/components/overlay/DebugDrawingLayer";
 import { Separator } from "@/components/ui/separator";
@@ -184,7 +184,7 @@ export default function ObjectSettingsView({
         {config?.cameras[cameraConfig.name]?.webui_url && (
           <div className="mb-5 text-sm text-muted-foreground">
             <div className="mt-2 flex flex-row items-center text-primary">
-              <a
+              <ExternalLink
                 href={config?.cameras[cameraConfig.name]?.webui_url ?? ""}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -194,7 +194,7 @@ export default function ObjectSettingsView({
                   camera: cameraName,
                 })}
                 <LuExternalLink className="ml-2 inline-flex size-3" />
-              </a>
+              </ExternalLink>
             </div>
           </div>
         )}
@@ -292,8 +292,8 @@ export default function ObjectSettingsView({
                             <PopoverContent className="w-80 text-sm">
                               {t("debug.objectShapeFilterDrawing.tips")}
                               <div className="mt-2 flex items-center text-primary">
-                                <Link
-                                  to={getLocaleDocUrl(
+                                <ExternalLink
+                                  href={getLocaleDocUrl(
                                     "configuration/object_filters#object-shape",
                                   )}
                                   target="_blank"
@@ -302,7 +302,7 @@ export default function ObjectSettingsView({
                                 >
                                   {t("readTheDocumentation", { ns: "common" })}
                                   <LuExternalLink className="ml-2 inline-flex size-3" />
-                                </Link>
+                                </ExternalLink>
                               </div>
                             </PopoverContent>
                           </Popover>

@@ -95,6 +95,8 @@ def is_runtime_user_writable(path: str) -> bool:
 
 FFMPEG_REFUSAL = "must be a version of FFmpeg that comes with the program"
 _BUNDLED_FFMPEG_DIR = "/usr/lib/ffmpeg"
+# came with earlier images, so a config file can still name them
+_REMOVED_FFMPEG_VERSIONS = ("5.0", "7.0")
 
 
 def bundled_ffmpeg_version(path: str) -> str | None:
@@ -117,13 +119,24 @@ def bundled_ffmpeg_version(path: str) -> str | None:
     return None
 
 
+def ffmpeg_refusal(path: str) -> str:
+    """Say why an ffmpeg.path is not followed, and what to enter instead."""
+    version = path.removeprefix(f"{_BUNDLED_FFMPEG_DIR}/").rstrip("/")
+    if version in _REMOVED_FFMPEG_VERSIONS:
+        return (
+            f"{FFMPEG_REFUSAL}: FFmpeg {version} was removed, the program uses "
+            f'{DEFAULT_FFMPEG_VERSION} instead. Set ffmpeg.path to "default"'
+        )
+    return FFMPEG_REFUSAL
+
+
 @cache
 def _warn_ignored_ffmpeg_path(path: str) -> None:
     """Warn once per path; resolution runs per camera and per binary."""
     logger.warning(
         "Ignoring ffmpeg.path %s, it %s; using the default version",
         path,
-        FFMPEG_REFUSAL,
+        ffmpeg_refusal(path),
     )
 
 
@@ -1395,7 +1408,7 @@ def apply_section_update(camera_config, section: str, update: dict) -> str | Non
         return f"{found} {REFUSAL}"
     if section == "ffmpeg" and "path" in update:
         if bundled_ffmpeg_version(str(update["path"])) is None:
-            return f"ffmpeg.path {FFMPEG_REFUSAL}"
+            return f"ffmpeg.path {ffmpeg_refusal(str(update['path']))}"
 
     current = getattr(camera_config, section, None)
     if current is None:

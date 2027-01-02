@@ -315,7 +315,7 @@
     "title": "Role",
     "admin": "Admin",
     "viewer": "Viewer",
-    "desc": "Admins have full access to all features in the Frigate UI. Viewers are limited to viewing cameras, review items, and historical footage in the UI."
+    "desc": "Cameras, archive, search and video downloads are available. System and user settings are administrator only."
   },
   "pagination": {
     "label": "pagination",
@@ -385,6 +385,18 @@
     }
   },
   "product": {
-    "name": "Video Surveillance"
+    "name": "{{productName}}",
+    "about": "About",
+    "basedOn": "Based on {{upstream}}",
+    "license": "MIT license",
+    "modelService": "Model service"
+  },
+  "apiErrors": {
+    "actionLogUnavailable": "The action log is unavailable. The action was cancelled.",
+    "passwordEmpty": "Enter a password.",
+    "passwordWeak": "This password is easy to guess. Choose a less predictable password.",
+    "passwordProduct": "The password must not contain the product name.",
+    "passwordUsername": "The password must not contain the username.",
+    "passwordLength": "Use at least {{length}} characters."
   }
 }

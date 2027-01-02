@@ -8,5 +8,6 @@
       "endTimeMustAfterStartTime": "Конечное время должно быть позже начального",
       "noValidTimeSelected": "Выбран недопустимый временной диапазон"
     }
-  }
+  },
+  "detailStream": "Подробная шкала"
 }

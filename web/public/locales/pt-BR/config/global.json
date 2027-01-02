@@ -250,7 +250,7 @@
     "ffmpeg": {
         "path": {
             "label": "Caminho do FFmpeg",
-            "description": "Caminho para o binário do FFmpeg a ser utilizado ou um alias de versão (\"7.0\" ou \"8.0\")."
+            "description": "Caminho para o binário do FFmpeg a ser utilizado ou um alias de versão (\"8.0\")."
         },
         "global_args": {
             "label": "Argumentos globais do FFmpeg",

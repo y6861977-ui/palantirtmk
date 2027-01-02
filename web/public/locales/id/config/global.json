@@ -141,7 +141,7 @@
     "ffmpeg": {
         "path": {
             "label": "Path FFmpeg",
-            "description": "Path ke binary FFmpeg yang digunakan atau alias versi (\"7.0\" or \"8.0\")."
+            "description": "Path ke binary FFmpeg yang digunakan atau alias versi (\"8.0\")."
         },
         "global_args": {
             "label": "Parameter global FFmpeg",

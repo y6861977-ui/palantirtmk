@@ -58,5 +58,6 @@
     "audioCodecRate": "{{codec}} {{rate}} кГц",
     "noRecordings": "Нет записей в этом временном диапазоне"
   },
-  "openCamera": "Открыть камеру {{cameraName}}"
+  "openCamera": "Открыть камеру {{cameraName}}",
+  "videoUnavailable": "Видео недоступно"
 }

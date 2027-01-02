@@ -23,15 +23,12 @@ import { z } from "zod";
 import { AuthContext } from "@/context/auth-context";
 import { useTranslation } from "react-i18next";
 import useSWR from "swr";
-import { LuExternalLink } from "react-icons/lu";
-import { useDocDomain } from "@/hooks/use-doc-domain";
 import { Card, CardContent } from "@/components/ui/card";
 
 type UserAuthFormProps = React.HTMLAttributes<HTMLDivElement>;
 
 export function UserAuthForm({ className, ...props }: UserAuthFormProps) {
   const { t } = useTranslation(["components/auth", "common"]);
-  const { getLocaleDocUrl } = useDocDomain();
   const [isLoading, setIsLoading] = React.useState<boolean>(false);
   const { login } = React.useContext(AuthContext);
 
@@ -152,15 +149,6 @@ export function UserAuthForm({ className, ...props }: UserAuthFormProps) {
             <p className="mb-2 text-primary-variant">
               {t("form.firstTimeLogin")}
             </p>
-            <a
-              href={getLocaleDocUrl("configuration/authentication#onboarding")}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center text-primary"
-            >
-              {t("readTheDocumentation", { ns: "common" })}
-              <LuExternalLink className="ml-2 size-3" />
-            </a>
           </CardContent>
         </Card>
       )}

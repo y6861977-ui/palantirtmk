@@ -1,3 +1,5 @@
+import { useCameraFriendlyName } from "@/hooks/use-camera-friendly-name";
+import { CameraNameLabel } from "@/components/camera/FriendlyNameLabel";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Trans } from "react-i18next";
@@ -39,6 +41,7 @@ export default function DeleteCameraDialog({
   const { t } = useTranslation(["views/settings", "common"]);
   const [phase, setPhase] = useState<"select" | "confirm">("select");
   const [selectedCamera, setSelectedCamera] = useState<string>("");
+  const displayName = useCameraFriendlyName(selectedCamera);
   const [deleteExports, setDeleteExports] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -69,7 +72,7 @@ export default function DeleteCameraDialog({
       );
       toast.success(
         t("cameraManagement.deleteCameraDialog.success", {
-          cameraName: selectedCamera,
+          cameraName: displayName,
         }),
         { position: "top-center" },
       );
@@ -83,14 +86,14 @@ export default function DeleteCameraDialog({
         (error.response?.data?.message || error.response?.data?.detail)
           ? error.response?.data?.message || error.response?.data?.detail
           : t("cameraManagement.deleteCameraDialog.error", {
-              cameraName: selectedCamera,
+              cameraName: displayName,
             });
 
       toast.error(errorMessage, { position: "top-center" });
     } finally {
       setIsDeleting(false);
     }
-  }, [selectedCamera, deleteExports, isDeleting, onDeleted, t]);
+  }, [selectedCamera, displayName, deleteExports, isDeleting, onDeleted, t]);
 
   return (
     <Dialog open={show} onOpenChange={handleClose}>
@@ -116,7 +119,7 @@ export default function DeleteCameraDialog({
               <SelectContent>
                 {cameras.map((camera) => (
                   <SelectItem key={camera} value={camera}>
-                    {camera}
+                    <CameraNameLabel camera={camera} />
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -148,7 +151,7 @@ export default function DeleteCameraDialog({
               <DialogDescription>
                 <Trans
                   ns="views/settings"
-                  values={{ cameraName: selectedCamera }}
+                  values={{ cameraName: displayName }}
                   components={{ strong: <span className="font-medium" /> }}
                 >
                   cameraManagement.deleteCameraDialog.confirmWarning

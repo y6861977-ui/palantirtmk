@@ -1,6 +1,7 @@
+import ExternalLink from "@/components/ExternalLink";
 import { useCallback, useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import useSWR from "swr";
 import axios from "axios";
 import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
@@ -87,15 +88,15 @@ export default function FrigatePlusSettingsView(_props: SettingsPageProps) {
                   <p>{t("frigatePlus.apiKey.desc")}</p>
                   {!getPrimaryModel(config)?.plus && (
                     <div className="mt-2 flex items-center text-primary-variant">
-                      <Link
-                        to="https://frigate.video/plus"
+                      <ExternalLink
+                        href="https://frigate.video/plus"
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline"
                       >
                         {t("frigatePlus.apiKey.plusLink")}
                         <LuExternalLink className="ml-2 inline-flex size-3" />
-                      </Link>
+                      </ExternalLink>
                     </div>
                   )}
                 </>
@@ -186,15 +187,15 @@ export default function FrigatePlusSettingsView(_props: SettingsPageProps) {
                     </Trans>
                   </p>
                   <div className="mt-2 flex items-center text-primary-variant">
-                    <Link
-                      to={getLocaleDocUrl("plus/faq")}
+                    <ExternalLink
+                      href={getLocaleDocUrl("plus/faq")}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline"
                     >
                       {t("readTheDocumentation", { ns: "common" })}
                       <LuExternalLink className="ml-2 inline-flex size-3" />
-                    </Link>
+                    </ExternalLink>
                   </div>
                 </>
               }
