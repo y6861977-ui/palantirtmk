@@ -248,7 +248,9 @@ class CameraMaintainer(threading.Thread):
             with guard.step(f"starting camera {camera}"):
                 self.__start_camera_processor(camera, config)
 
-            # separate, so that the camera is recorded even without detection
+            # separate steps, so that one of them failing does not skip the
+            # other: without detection no recordings are kept for the camera,
+            # but its frames are still captured and its ffmpeg keeps running
             with guard.step(f"starting the capture of camera {camera}"):
                 self.__start_camera_capture(camera, config)
 

@@ -76,6 +76,16 @@ _KINDS = (
         "camera",
         link="/system#cameras",
     ),
+    # frames of the camera keep failing, so nothing is detected and the
+    # recorder, which waits on frame data, stores nothing for it
+    NoticeKind(
+        "detection_failed",
+        NoticeSeverity.error,
+        "camera",
+        link="/system#cameras",
+        counts_repeats=False,
+        lasting=True,
+    ),
     NoticeKind(
         "ffmpeg_high_cpu", NoticeSeverity.warning, "camera", link="/system#cameras"
     ),

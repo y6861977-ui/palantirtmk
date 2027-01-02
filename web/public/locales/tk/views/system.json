@@ -50,6 +50,7 @@
         "detector_stuck": "{{detector}} detektory jogap bermänsoň, täzeden işledildi",
         "model_download_failed": "{{model}} üçin {{file}} faýlyny ýükläp bolmady: {{error}}",
         "skipped_detections": "Anyklama ýetişmedi: bir minutdan gowrak wagtlap kadrlaryň {{pct}}% bölegi goýberildi",
+        "detection_failed": "Bu kameranyň anyklamasy yzy-üze şowsuzlyk görkezýär: hiç zat tapylmaýar we ýazgylar saklanmaýar. Sebäbi her minutda anyklama gündeligine ýazylýar",
         "ffmpeg_high_cpu": "FFmpeg prosessory köp ýükleýär (ortaça {{cpu}}%)",
         "detect_high_cpu": "Anyklama prosessory köp ýükleýär (ortaça {{cpu}}%)",
         "recording_audio_dropout": "Ýazgylarda wideo bar, ýöne ses diýen ýaly ýok, şonuň üçin «Taryh» sahypasynda oýnatmak saklanyp biler. Kameranyň sesini ýa-da go2rtc-däki ses öwrülişini barlaň ýa-da «Record (Generic, no audio)» sazlamasy bilen sessiz ýazyň",

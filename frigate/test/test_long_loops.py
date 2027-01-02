@@ -8,6 +8,7 @@ import os
 import queue
 import tempfile
 import threading
+import time
 import unittest
 from types import SimpleNamespace
 from typing import Any
@@ -759,7 +760,10 @@ class TestWatchdogFailedStarts(LoopTestCase):
             6,
             self._start_then_fail(processes),
             camera_enabled=False,
-            on_tick={2: lambda: enable(holder["watchdog"]), 4: lambda: disable(holder["watchdog"])},
+            on_tick={
+                2: lambda: enable(holder["watchdog"]),
+                4: lambda: disable(holder["watchdog"]),
+            },
             configure=lambda w: holder.update(watchdog=w),
         )
         self.assertFalse(watchdog.start_incomplete)
@@ -769,7 +773,9 @@ class TestWatchdogFailedStarts(LoopTestCase):
         self.assertEqual(
             watchdog.record_status[STREAM_TYPE_MAIN].last_status, "disabled"
         )
-        self.assertEqual(watchdog.record_status[STREAM_TYPE_SUB].last_status, "disabled")
+        self.assertEqual(
+            watchdog.record_status[STREAM_TYPE_SUB].last_status, "disabled"
+        )
         self.assertTrue(all(process.terminate.called for process in processes))
 
     def test_a_camera_that_cannot_start_looks_offline(self) -> None:
@@ -794,12 +800,85 @@ class TestWatchdogFailedStarts(LoopTestCase):
 
             watchdog.start_ffmpeg_detect = dead_capture_thread
 
-        watchdog = self._run(
-            25, lambda *_, **__: MagicMock(), configure=break_restarts
-        )
+        watchdog = self._run(25, lambda *_, **__: MagicMock(), configure=break_restarts)
 
         # with retry_interval 10 s and 1 s ticks: at tick 10 and at tick 20
         self.assertEqual(watchdog.reset_capture_thread.call_count, 2)
+
+
+class TestFailingFrames(LoopTestCase):
+    """Frames that keep failing leave the camera looking healthy, while the
+    recorder, which waits on frame data, stores nothing for it."""
+
+    def _run_tracker(self, detect_results: list[Any]) -> Any:
+        tracker = bare(
+            CameraTracker,
+            log_config=None,
+            config=MagicMock(),
+            model_config=SimpleNamespace(
+                height=320, width=320, attributes_map={}, all_attributes=[]
+            ),
+            labelmap={},
+            detection_queue=MagicMock(),
+            detected_objects_queue=MagicMock(),
+            camera_metrics=MagicMock(),
+            ptz_metrics=MagicMock(),
+            region_grid=[[{"sizes": []}]],
+            stop_event=self.stop,
+            pre_run_setup=MagicMock(),
+        )
+        tracker.config.name = "front_door"
+        tracker.config.detect.stationary.interval = 10**9
+        tracker.config.onvif.autotracking.enabled = False
+        tracker.camera_metrics.frame_queue.empty.return_value = True
+        tracker.camera_metrics.process_fps.value = 5.0
+        frame_times = iter(range(4))
+
+        def get(*_: Any, **__: Any) -> Any:
+            try:
+                return (f"front_door_{next(frame_times)}", time.time())
+            except StopIteration:
+                self.stop.set()
+                raise queue.Empty from None
+
+        tracker.camera_metrics.frame_queue.get.side_effect = get
+        clock = itertools.count(0, 30)
+        module = "frigate.video.detect."
+        with (
+            patch(module + "subscribe_to_updates") as subscribe,
+            patch(module + "ImprovedMotionDetector") as motion,
+            patch(module + "RemoteObjectDetector"),
+            patch(module + "NorfairTracker") as norfair,
+            patch(module + "SharedMemoryFrameManager"),
+            patch(module + "InterProcessRequestor"),
+            patch(module + "cv2.setNumThreads"),
+            patch(module + "time") as mock_time,
+            patch(module + "raise_notice", create=True) as raise_notice,
+            patch(module + "resolve_notice", create=True) as resolve_notice,
+            self.assertLogs("frigate.video.detect", "ERROR"),
+        ):
+            subscribe.return_value.check_for_updates.return_value = {}
+            motion.return_value.detect.side_effect = detect_results
+            norfair.return_value.tracked_objects = {}
+            norfair.return_value.untracked_object_boxes = []
+            mock_time.monotonic.side_effect = lambda: next(clock)
+            tracker.run()
+        return tracker, raise_notice, resolve_notice
+
+    def test_a_minute_of_failing_frames_is_reported(self) -> None:
+        tracker, raise_notice, _ = self._run_tracker([RuntimeError("bad frame")] * 4)
+
+        # frames fail at t=0, t=30 and t=60, so the notice comes at a minute
+        raise_notice.assert_called_once_with("detection_failed", scope="front_door")
+        self.assertEqual(tracker.camera_metrics.process_fps.value, 0)
+
+    def test_a_recovered_frame_resolves_the_notice(self) -> None:
+        _, raise_notice, resolve_notice = self._run_tracker(
+            [RuntimeError("bad frame")] * 3 + [[]]
+        )
+
+        raise_notice.assert_called_once_with("detection_failed", scope="front_door")
+        resolve_notice.assert_called_once_with("detection_failed", "front_door")
 
 
 class Worker(FrigateProcess):
