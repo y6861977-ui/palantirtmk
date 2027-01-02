@@ -148,6 +148,9 @@ native() { # Windows python does not understand POSIX paths
 }
 collect_py=$(native "$WORK/licenses/collect.py")
 source_dir=$(native "$WORK/licenses/source")
+# upgraded packages leave their old files in the lower layers
+python3 "$collect_py" layers "$(native "$WORK/image.tar")" \
+  || die "no kit: the Debian packages in the layers of the image could not be listed"
 fetch_sources() {
   [ -n "$DOWNLOADS" ] || { python3 "$collect_py" sources "$source_dir"; return; }
   local kept

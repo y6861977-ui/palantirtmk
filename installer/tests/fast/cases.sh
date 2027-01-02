@@ -553,7 +553,7 @@ chmod 755 /tmp/stubbin/docker
 printf '#!/bin/bash\nexit 0\n' > /tmp/stubbin/git
 # the collector that the export brings along cannot fetch one source
 mkdir -p /tmp/img/licenses
-echo 'echo "missing: x264-0480cb05fa18.tar.gz from https://example.org: 404" >&2; exit 3' > /tmp/img/licenses/collect.py
+echo '[ "$1" != layers ] || exec cat "$2" > /dev/null; echo "missing: x264-0480cb05fa18.tar.gz from https://example.org: 404" >&2; exit 3' > /tmp/img/licenses/collect.py
 printf '#!/bin/bash\nexec bash "$@"\n' > /tmp/stubbin/python3
 chmod 755 /tmp/stubbin/git /tmp/stubbin/python3
 rm -rf /tmp/kits
@@ -578,6 +578,7 @@ says_source() { grep -q 'x264-0480cb05fa18' <<<"$out"; }
 check "and the missing source is named" says_source
 # a second kit without internet, from the files of the first one
 cat > /tmp/img/licenses/collect.py <<'STUB'
+if [ "$1" = layers ]; then echo "$2" >> /tmp/layers; exec test -s "$2"; fi
 mkdir -p "$2"
 if [ "${3-}" = --from ]; then exec cp "$4/x264" "$2/"; fi
 if [ -e "$2/x264" ]; then exit 0; fi
@@ -594,6 +595,7 @@ build() {
 }
 complete() { [ "$(ls /tmp/kits)" = ptmk-kit-check1 ] && cd /tmp/kits/ptmk-kit-check1 && sha256sum -c --quiet SHA256SUMS && grep -q source licenses/source/x264 && grep -q docker-ce docker/debian-13/Packages; }
 touch /tmp/online; build --downloads /tmp/downloads; check "a kit that keeps its downloads" complete
+check "the layers of the saved image were looked at" grep -q 'image.tar$' /tmp/layers
 rm /tmp/online; build --downloads /tmp/downloads; check "the next kit needs no internet" complete
 build; refuse "without the kept files it does" complete
 rm -rf /tmp/kits; echo x >> /tmp/downloads/docker/*.tar
