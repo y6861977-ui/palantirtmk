@@ -19,6 +19,18 @@ variable ACCEPTANCE_PASSWORD, so that it does not end up in the shell history:
     python testing-scripts/action_log_acceptance.py https://192.168.1.10:8971 \
         --reading --refused seller
 
+    # remove what an interrupted run has left behind; asks first
+    python testing-scripts/action_log_acceptance.py https://192.168.1.10:8971 --clean
+
+The exit code is 0 when everything that was tried is right, 1 when something is
+wrong, and 2 when nothing is wrong but the main points could not be tried.
+
+The chain of the entries is computed again here, from the entries and the rule in
+part 4 of the document, and compared with the newest hash the log showed at many
+moments of the run. A log that was rewritten as a whole before the run looks
+right; to notice that, pass the number and the hash from an earlier report or
+CSV file with --known NUMBER:HASH.
+
 Nobody else may work under the name of the administrator meanwhile: entries of
 that name that the script did not cause count as failed.
 
@@ -26,14 +38,16 @@ What it changes: it makes its own users, a role, two switched off cameras, short
 exports, a case, and an event, and removes them at the end. The entries stay in
 the log, because nobody can delete them. It deletes no video of yours unless
 --delete-video is given. With --container it restarts and kills that container.
-The full disk and the old copy are tried in a second container that keeps
+The full disks and the old copy are tried in a second container that keeps
 everything in memory; the log and the archive of the first are never replaced.
 """
 
 import argparse
 import base64
+import contextlib
 import csv
 import getpass
+import hashlib
 import http.client
 import io
 import json
@@ -48,7 +62,7 @@ import sys
 import textwrap
 import time
 import traceback
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -65,6 +79,8 @@ SLACK_MS = 2500
 GROUP_SECONDS = 600
 SWEEP_SECONDS = 40
 HOUR_MS = 3_600_000
+# a group never lasts longer than this, also without any silence
+GROUP_MAX_MS = HOUR_MS
 LOG_PATH = "/config/action_log/action_log.db"
 # nobody has recordings from 2001, so a deletion there deletes nothing
 LONG_AGO = 978_307_200
@@ -99,6 +115,43 @@ CSV_COLUMNS = [
     "details",
 ]
 
+# what the hash of an entry covers, besides the hash of the entry before it
+HASHED = ["ts_ms", *(n for n in CSV_COLUMNS if n not in ("time", "utc_offset"))]
+GENESIS = "0" * 64
+# shown instead of characters that could confuse a reader; the hash covers the
+# characters that were there before
+REPLACED = "\ufffd"
+
+# rules of the document this script has no test for; the table says so
+UNCHECKED = (
+    (
+        "Много неудачных входов: ограничение и сводная запись",
+        "проверка закрыла бы вход с этого адреса",
+    ),
+    (
+        "Описания событий от AI пишутся как отправка кадров",
+        "скрипт не отправляет кадры внешней службе",
+    ),
+    (
+        "Экспорт, прерванный отключением: конец дописан после запуска",
+        "отключение проверяется без идущего экспорта",
+    ),
+    (
+        "Пределы: 10 000 групп и 5 000 записей в памяти",
+        "нужны тысячи разных запросов подряд",
+    ),
+    (
+        "Выход при полном диске помнится после перезапуска",
+        "в этом скрипте такой проверки нет",
+    ),
+    (
+        "Запас места 64 МБ: возвращён и вырос снова",
+        "проверяется только отказ, когда места нет совсем",
+    ),
+    ("Поиск камеры Reolink: проверка камеры", "нужна такая камера"),
+    ("Ежедневная проверка цепочки после 03:00", "нужно ждать ночи"),
+)
+
 FIELD_NAMES = {
     "actor_kind": "вид пользователя",
     "actor": "имя",
@@ -120,11 +173,32 @@ class NotTried(Exception):
     """This cannot be tried here; the text says why."""
 
 
+class Trouble(Exception):
+    """A step cannot go on. The text is ours, so the report may show it."""
+
+
+def reason(err: Exception) -> str:
+    """Name an error for the report.
+
+    The text of a foreign error can hold an answer of the server, a path, or an
+    address, so only its kind and the line of this script are named.
+    """
+    if isinstance(err, (Trouble, NotTried)):
+        return str(err)
+    lines = [
+        frame.lineno
+        for frame in traceback.extract_tb(err.__traceback__)
+        if os.path.basename(frame.filename) == os.path.basename(__file__)
+    ]
+    return f"{type(err).__name__}, строка {lines[-1] if lines else '?'}"
+
+
 @dataclass
 class Row:
-    """One line of the table."""
+    """One line of the table; a core row that stays open decides the exit code."""
 
     title: str
+    core: bool = False
     problems: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
@@ -166,8 +240,9 @@ class Expected:
         until_ms: When the finish was there at the latest.
         details: Fields the details must have with these values.
         end_details: The same for the finish.
-        optional: The entry may be missing: it belongs to a group that an
-            earlier request could have begun.
+        shared: Requests like this one share an entry. It may be missing only
+            when the log holds the entry of the group this one belongs to.
+        any_ip: The address the server saw is not known.
         late: The finish follows after the silence of a group.
         requests: For a late finish, how many requests there were at most.
     """
@@ -191,7 +266,8 @@ class Expected:
     any_range: bool = False
     details: dict[str, Any] = field(default_factory=dict)
     end_details: dict[str, Any] = field(default_factory=dict)
-    optional: bool = False
+    shared: bool = False
+    any_ip: bool = False
     late: Row | None = None
     requests: int = 0
 
@@ -205,7 +281,7 @@ class Expected:
             "phase": "start" if self.pair or self.late else "single",
             "camera": self.camera,
         }
-        if self.person.kind != "mqtt" and ip is not None:
+        if self.person.kind != "mqtt" and ip is not None and not self.any_ip:
             wanted["ip"] = ip
         if not self.any_object:
             wanted["object_id"] = self.object_id
@@ -261,6 +337,8 @@ def compare(
     entries: list[dict[str, Any]],
     names: set[str],
     ip: str | None,
+    history: list[dict[str, Any]] | None = None,
+    silence_ms: float = GROUP_SECONDS * 1000,
 ) -> Comparison:
     """Give every expected entry its own entry of the log; write down problems.
 
@@ -269,15 +347,20 @@ def compare(
         entries: The entries of that time, oldest first.
         names: The people the script acts as.
         ip: The address the server sees the script at.
+        history: The entries of the last hour before that time.
+        silence_ms: A group ends after this much silence.
     """
     free = {entry["seq"]: entry for entry in entries}
+    everything = [*(history or []), *entries]
 
     for item in expected:
         item.row.checks += 1
         candidates = [e for e in free.values() if e["action"] == item.action]
         match = next((e for e in candidates if not item.differences(e, ip)), None)
         if match is None:
-            if not item.optional:
+            if item.shared:
+                _check_group(item, expected, everything, ip, silence_ms)
+            else:
                 item.row.problems.append(_missing(item, candidates, ip))
             continue
         del free[match["seq"]]
@@ -294,6 +377,172 @@ def compare(
         else:
             others.append(entry)
     return Comparison(invented, others, system)
+
+
+def _check_group(
+    item: Expected,
+    expected: list[Expected],
+    entries: list[dict[str, Any]],
+    ip: str | None,
+    silence_ms: float,
+) -> None:
+    """An entry is missing: find the one of the group this request belongs to.
+
+    Without such an entry it is a problem. When the entry is there, but nothing
+    shows that the group still lasted, the row is not passed either: others can
+    have kept the group alive, which the log does not say.
+    """
+    at = item.begin_ms
+    before = [entry for entry in entries if entry["ts_ms"] <= item.end_ms + SLACK_MS]
+    first = max(
+        (
+            entry["ts_ms"]
+            for entry in before
+            if entry["action"] == item.action
+            and set(item.differences(entry, ip)) <= {"ts_ms"}
+        ),
+        default=None,
+    )
+    # a group ends at the latest with the program itself
+    started = max(
+        (entry["ts_ms"] for entry in before if entry["action"] == "system.start"),
+        default=0,
+    )
+    if first is None or first < started or at - first > GROUP_MAX_MS + SLACK_MS:
+        item.row.problems.append(_missing(item, [], ip))
+        return
+
+    def key(other: Expected) -> tuple[Any, ...]:
+        return (
+            *(other.action, other.person, other.via, other.camera),
+            *(other.result, other.object_id, sorted(other.details.items())),
+        )
+
+    asked = sorted(
+        other.begin_ms
+        for other in expected
+        if other.shared and first < other.begin_ms <= at and key(other) == key(item)
+    )
+    for earlier, later in zip([first, *asked], [*asked, at]):
+        if later - earlier > silence_ms + SLACK_MS:
+            # the exit code must not say that all is well
+            item.row.core = True
+            item.row.skipped.append(
+                f"{item.what}: своей записи нет, последняя такая сделана "
+                f"{(at - first) / 60_000:.0f} мин назад; подождите "
+                f"{silence_ms / 60_000:.0f} мин и запустите снова"
+            )
+            return
+
+
+def canonical(value: Any) -> str:
+    """The form of JSON the hash is computed from (part 4 of the document)."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+@dataclass(frozen=True)
+class Link:
+    """An entry as its hash covers it.
+
+    Attributes:
+        text: The entry in the canonical form.
+        lost_to: The last lost number, when the entry records a loss.
+        exact: False when characters of the entry are not shown as stored.
+    """
+
+    seq: int
+    text: str
+    lost_to: int | None
+    exact: bool
+
+
+def link(entry: dict[str, Any]) -> Link:
+    """Prepare an entry of the API for the chain."""
+    values = {name: entry[name] for name in HASHED}
+    details = entry["details"]
+    if details is not None:
+        # stored as text, and that text is what the hash covers
+        values["details"] = canonical(details)
+    loss = entry["action"] == "log.integrity_failed"
+    return Link(
+        seq=entry["seq"],
+        text=canonical({"v": 1, **values}),
+        lost_to=(details or {}).get("lost_to") if loss else None,
+        exact=REPLACED not in json.dumps(entry, ensure_ascii=False),
+    )
+
+
+class Chain:
+    """The heads the log has shown, and the same computed from the entries.
+
+    The program checks its chain itself; this does not ask it. The entries are
+    computed from number 1 on and must lead to every head that was seen: the
+    newest entry at many moments of the run, the closing lines of the CSV files,
+    and heads the operator has kept from earlier.
+    """
+
+    def __init__(self, known: Iterable[tuple[int, str]] = ()) -> None:
+        self.heads: dict[int, str] = {}
+        self.given = set()
+        self.problems: list[str] = []
+        for seq, value in known:
+            self.given.add(seq)
+            self.see(seq, value)
+
+    def see(self, seq: int, value: str) -> None:
+        """Remember the newest entry and its hash."""
+        if self.heads.setdefault(seq, value) != value:
+            text = f"запись № {seq} показана с другим хешем, чем раньше"
+            if text not in self.problems:
+                self.problems.append(text)
+
+    def check(self, links: list[Link], row: Row) -> None:
+        """Compute the hashes again and write into the row what is wrong."""
+        row.checks += 1
+        row.problems += self.problems
+        value, number, right = GENESIS, 0, 0
+        broken = False
+        inexact = [item.seq for item in links if not item.exact]
+        seen = set()
+        for item in links:
+            if item.seq != number + 1 and item.lost_to != item.seq - 1:
+                row.problems.append(
+                    f"записей № {number + 1}-{item.seq - 1} нет, и пропажа не записана"
+                )
+            value = hashlib.sha256((value + item.text).encode()).hexdigest()
+            number = item.seq
+            seen.add(number)
+            if number not in self.heads or broken:
+                continue
+            if self.heads[number] == value:
+                right = number
+                continue
+            broken = True
+            place = f"между № {right + 1} и № {number}"
+            hidden = [seq for seq in inexact if right < seq <= number]
+            if hidden:
+                row.skipped.append(
+                    f"{place} есть записи с недопустимыми знаками "
+                    f"(№ {hidden[0]}), по ним цепочку не пересчитать"
+                )
+            else:
+                row.problems.append(
+                    f"цепочка не сходится: {place} запись изменена, удалена "
+                    f"или добавлена"
+                )
+        gone = sorted(set(self.heads) - seen)
+        if gone:
+            row.problems.append(f"записи № {gone[0]}, известной раньше, больше нет")
+        row.notes.append(
+            f"пересчитано записей: {len(links)}, сверено с отметками: "
+            f"{len(set(self.heads) & seen)}"
+        )
+        first = min(self.heads, default=0)
+        row.notes.append(
+            f"самая старая отметка № {first}"
+            + ("" if self.given else ", сделана этим запуском")
+            + "; журнал, целиком переписанный до неё, так не заметить (--known)"
+        )
 
 
 def _missing(item: Expected, candidates: list[dict[str, Any]], ip: str | None) -> str:
@@ -563,6 +812,27 @@ def publish_mqtt(address: str, topic: str, payload: str) -> None:
         connection.sendall(b"\xe0\x00")
 
 
+def read_pages(
+    site: Site,
+    who: str,
+    after: int = 0,
+    asked: Callable[[Answer], None] = lambda answer: None,
+) -> Iterator[list[dict[str, Any]]]:
+    """All entries after a number, newest first, page by page."""
+    before = None
+    while True:
+        query = {"limit": 200, **({"before_seq": before} if before else {})}
+        answer = site.call(who, "GET", f"/api/action_log?{urlencode(query)}")
+        page = answer.json()
+        if not answer.ok or not isinstance(page, dict):
+            raise Trouble(f"журнал не читается: {answer.status}")
+        asked(answer)
+        yield [entry for entry in page["entries"] if entry["seq"] > after]
+        before = page["next_before_seq"]
+        if before is None or page["entries"][-1]["seq"] <= after:
+            return
+
+
 def docker(*arguments: str, check: bool = True, timeout: float = 180) -> str:
     """Run docker and return what it printed."""
     result = subprocess.run(
@@ -573,9 +843,8 @@ def docker(*arguments: str, check: bool = True, timeout: float = 180) -> str:
         timeout=timeout,
     )
     if check and result.returncode:
-        raise RuntimeError(
-            f"docker {arguments[0]}: {result.stderr.strip().splitlines()[-1:]}"
-        )
+        print(result.stderr.strip()[-300:], file=sys.stderr)
+        raise Trouble(f"docker {arguments[0]}: не выполнено, код {result.returncode}")
     return result.stdout + result.stderr
 
 
@@ -584,11 +853,13 @@ class Table:
 
     def __init__(self) -> None:
         self.rows: list[Row] = []
+        # never shown, wherever they come from
+        self.secrets: list[str] = []
 
     @contextmanager
-    def row(self, title: str) -> Iterator[Row]:
+    def row(self, title: str, core: bool = False) -> Iterator[Row]:
         """Try something; whatever goes wrong becomes a line, not a crash."""
-        row = Row(title)
+        row = Row(title, core)
         self.rows.append(row)
         print(f"... {title}", flush=True)
         try:
@@ -596,8 +867,21 @@ class Table:
         except NotTried as err:
             row.skipped.append(str(err))
         except Exception as err:  # noqa: BLE001
-            row.problems.append(f"проверка прервана: {type(err).__name__}: {err}")
-            traceback.print_exc()
+            row.problems.append(f"проверка прервана: {reason(err)}")
+
+    def text(self, row: Row) -> str:
+        """The explanation of a row, without passwords and addresses."""
+        text = re.sub(r"\w+://\S+", "<адрес>", row.text)
+        for value in self.secrets:
+            text = text.replace(value, "<скрыто>") if value else text
+        return text
+
+    def verdict(self) -> int:
+        """The exit code: 1 something is wrong, 2 the main points are open."""
+        if self.count(FAILED):
+            return 1
+        open_rows = [row for row in self.rows if row.core and row.result != PASSED]
+        return 2 if open_rows or not self.count(PASSED) else 0
 
     def note_not_tried(self, title: str, why: str) -> None:
         self.rows.append(Row(title, skipped=[why]))
@@ -615,7 +899,7 @@ class Table:
         lines = [f"{'Итог':<13} {'Что проверяли':<46} Пояснение", "-" * 118]
         for row in self.rows:
             titles = textwrap.wrap(row.title, 45) or [""]
-            texts = textwrap.wrap(row.text, 57) or [""]
+            texts = textwrap.wrap(self.text(row), 57) or [""]
             for index in range(max(len(titles), len(texts))):
                 lines.append(
                     f"{row.result if index == 0 else '':<13} "
@@ -641,7 +925,7 @@ class Table:
         for number, row in enumerate(self.rows, 1):
             result = f"**{row.result}**" if row.result == FAILED else row.result
             lines.append(
-                f"| {number} | {cell(row.title)} | {result} | {cell(row.text)} |"
+                f"| {number} | {cell(row.title)} | {result} | {cell(self.text(row))} |"
             )
         return "\n".join(lines) + "\n"
 
@@ -678,14 +962,17 @@ class Acceptance:
         self.site = Site(options.address)
         self.internal = Site(options.internal) if options.internal else None
         self.expected: list[Expected] = []
+        self.chain = Chain(options.known)
         self.first_seq = 0
+        self.began_ms = 0
         self.ip: str | None = None
         self.settings: dict[str, Any] = {}
         # rows that several steps write into; judged under these names
         self.signing = Row("Вход администратора")
         self.reading = Row("Чтение журнала само записывается")
-        # what must never appear in the log
-        self.secrets: list[str] = [options.password]
+        # what must never appear in the log, nor in the report
+        self.secrets = table.secrets
+        self.secrets.append(options.password)
         self.last_grouped = 0.0
 
         run = f"acc{int(time.time()) % 10**8:x}"
@@ -720,7 +1007,7 @@ class Acceptance:
         self.made_cases: list[str] = []
         self.made_exports: list[str] = []
         self.made_events: list[str] = []
-        self.made_role = False
+        self.made_roles: list[str] = []
         self.shown: Footage | None = None
         self.hidden: Footage | None = None
         self.late = Row("Конец просмотра и группы пишется после тишины")
@@ -750,6 +1037,10 @@ class Acceptance:
             action=action,
             begin_ms=answer.begin_ms,
             end_ms=answer.end_ms,
+            # another way to the server can show it another address
+            any_ip=person == INTERNAL
+            and self.internal is not None
+            and self.internal.host != self.site.host,
             **fields,
         )
         self.expected.append(item)
@@ -823,20 +1114,15 @@ class Acceptance:
 
     def entries(self, who: str | None = None, after: int = 0) -> list[dict[str, Any]]:
         """All entries after a number, oldest first."""
-        who = who or self.owner
-        found: list[dict[str, Any]] = []
-        before = None
-        while True:
-            query = {"limit": 200, **({"before_seq": before} if before else {})}
-            answer = self.site.call(who, "GET", f"/api/action_log?{urlencode(query)}")
-            page = answer.json()
-            if not answer.ok or not isinstance(page, dict):
-                raise RuntimeError(f"журнал не читается: {answer.status}")
-            self.read_log(who, answer)
-            found += [entry for entry in page["entries"] if entry["seq"] > after]
-            before = page["next_before_seq"]
-            if before is None or page["entries"][-1]["seq"] <= after:
-                return found[::-1]
+        return [entry for page in self.pages(who, after) for entry in page][::-1]
+
+    def pages(
+        self, who: str | None = None, after: int = 0
+    ) -> Iterator[list[dict[str, Any]]]:
+        name = who or self.owner
+        return read_pages(
+            self.site, name, after, lambda answer: self.read_log(name, answer)
+        )
 
     def read_log(self, who: str, answer: Answer) -> None:
         self.expect(
@@ -846,11 +1132,7 @@ class Acceptance:
             "log.view",
             answer,
             # one entry for a group of requests
-            optional=any(
-                e.action == "log.view" and e.person == self.people[who]
-                for e in self.expected
-            )
-            or who == self.owner,
+            shared=True,
         )
 
     def status(self, **query: Any) -> dict[str, Any]:
@@ -860,7 +1142,9 @@ class Acceptance:
         answer = self.site.call(self.owner, "GET", path)
         found = answer.json()
         if not answer.ok or not isinstance(found, dict):
-            raise RuntimeError(f"состояние журнала не читается: {answer.status}")
+            raise Trouble(f"состояние журнала не читается: {answer.status}")
+        if found["head"]:
+            self.chain.see(found["head"]["seq"], found["head"]["hash"])
         return found
 
     def wait_until_up(self, seconds: float = 180) -> None:
@@ -880,13 +1164,14 @@ class Acceptance:
             except (OSError, http.client.HTTPException):
                 pass
             time.sleep(1)
-        raise RuntimeError(f"программа не ответила за {seconds:.0f} секунд")
+        raise Trouble(f"программа не ответила за {seconds:.0f} секунд")
 
     # -- the steps -------------------------------------------------------------
 
     def prepare(self) -> None:
         """Sign in, read the settings, and remember where the log is now."""
         self.site.read_clock()
+        self.began_ms = self.site.now_ms()
         if self.internal:
             self.internal.offset_ms = self.site.offset_ms
         answer = self.site.sign_in(self.owner, self.options.password)
@@ -990,7 +1275,14 @@ class Acceptance:
 
     def try_users(self) -> None:
         with self.table.row("Пользователи: создание, роль, пароль, удаление") as row:
-            shown = self.camera().camera
+            # any camera will do here, also one without an archive
+            shown = (
+                self.shown.camera
+                if self.shown
+                else next((n for n in self.settings["cameras"] if n[0] != "_"), None)
+            )
+            if shown is None:
+                raise NotTried("нет ни одной камеры")
             answer = self.config_set(
                 row,
                 "Новая роль на одну камеру",
@@ -1003,7 +1295,8 @@ class Acceptance:
                     )
                 },
             )
-            self.made_role = answer.ok
+            if answer.ok:
+                self.made_roles.append(self.role)
             for name, role in (
                 (self.admin, "admin"),
                 (self.viewer, "viewer"),
@@ -1070,7 +1363,7 @@ class Acceptance:
             )
 
     def try_sign_in(self) -> None:
-        with self.table.row("Вход каждого пользователя") as row:
+        with self.table.row("Вход каждого пользователя", core=True) as row:
             for name in (self.admin, self.viewer, self.guard):
                 answer = self.site.sign_in(name, self.passwords[name])
                 self.want(row, f"Вход {name}", answer, 200)
@@ -1121,8 +1414,8 @@ class Acceptance:
                 "auth.logout",
                 answer,
                 result="denied",
-                # grouped by address, so an earlier run can have written it
-                optional=True,
+                # one entry for an address, also of an earlier run
+                shared=True,
             )
 
         with self.table.row("Свой пароль меняет сам пользователь") as row:
@@ -1774,7 +2067,7 @@ class Acceptance:
                     end_details={"fields": [f"cameras.{camera}"]},
                 )
                 if not answer.ok:
-                    raise NotTried(f"камера не добавлена: {answer.body[:200]!r}")
+                    raise NotTried(f"камера не добавлена: ответ {answer.status}")
                 self.made_cameras.append(camera)
                 self._camera_entry(row, answer, "camera.add", camera)
             changed = f"cameras.{self.camera_one}.detect.fps"
@@ -2127,7 +2420,7 @@ class Acceptance:
                 camera=camera,
                 details={"kind": "latest"},
                 result=("ok", "error"),
-                optional=True,
+                shared=True,
             )
             for path in ("", "/status", "/export"):
                 answer = self.internal.call(None, "GET", f"/api/action_log{path}")
@@ -2140,7 +2433,7 @@ class Acceptance:
                     answer,
                     result="denied",
                     details={"resource": f"/action_log{path}"},
-                    optional=True,
+                    shared=True,
                 )
 
     def _refused_stranger(
@@ -2156,25 +2449,12 @@ class Acceptance:
             result="denied",
             via=via,
             details={"resource": resource},
-            # one entry per address and kind; an earlier run can have written it
-            optional=self._refused_before(resource),
+            # one entry per address and kind, also of an earlier run
+            shared=True,
         )
 
-    def _refused_before(self, resource: str) -> bool:
-        since = self.site.now_ms() - HOUR_MS
-        if not hasattr(self, "_old_refusals"):
-            query = urlencode({"action": "access.denied", "from": since, "limit": 200})
-            answer = self.site.call(self.owner, "GET", f"/api/action_log?{query}")
-            self.read_log(self.owner, answer)
-            self._old_refusals = {
-                (entry["details"] or {}).get("resource")
-                for entry in answer.json()["entries"]
-                if entry["actor_kind"] == "unknown"
-            }
-        return resource in self._old_refusals
-
     def try_reading(self) -> None:
-        with self.table.row("Журнал читает только администратор") as row:
+        with self.table.row("Журнал читает только администратор", core=True) as row:
             for who in self.refused:
                 for path in ("", "/status", "/export"):
                     route = f"/action_log{path}"
@@ -2214,7 +2494,7 @@ class Acceptance:
             if any(_plain(after.get(e["seq"])) != _plain(e) for e in before):
                 row.problems.append("старые записи изменились")
 
-        with self.table.row("Файл CSV равен журналу") as row:
+        with self.table.row("Файл CSV равен журналу", core=True) as row:
             self._compare_csv(row)
 
         with self.table.row("Отборы: кто, действие, камера, итог, время") as row:
@@ -2295,8 +2575,11 @@ class Acceptance:
                 row.problems.append("другие столбцы")
             if len(body) != len(entries) or closing.get("rows") != str(len(entries)):
                 row.problems.append(f"строк {len(body)}, в журнале {len(entries)}")
-            if len(closing.get("log_head_hash", "")) != 64:
+            head = closing.get("log_head_seq", ""), closing.get("log_head_hash", "")
+            if not head[0].isdigit() or len(head[1]) != 64:
                 row.problems.append("в конце нет номера и хеша последней записи")
+            else:
+                self.chain.see(int(head[0]), head[1])
             wrong = [
                 entry["seq"]
                 for entry, line in zip(entries, body)
@@ -2397,7 +2680,7 @@ class Acceptance:
                 self.expect_strict(row, answer)
                 return answer
             if time.monotonic() > deadline:
-                raise RuntimeError("журнал не заработал сам после сбоя")
+                raise Trouble("журнал не заработал сам после сбоя")
             time.sleep(1)
 
     def _since(self, entries: list[dict[str, Any]], action: str, ms: int) -> bool:
@@ -2463,7 +2746,7 @@ class Acceptance:
     # -- the end ----------------------------------------------------------------
 
     def try_integrity(self) -> None:
-        with self.table.row("Цепочка записей цела") as row:
+        with self.table.row("Проверка цепочки самой программой") as row:
             asked = self.site.now_ms()
             found = self.status(check="true")
             for _ in range(240):
@@ -2475,7 +2758,10 @@ class Acceptance:
                 ):
                     break
                 time.sleep(0.5)
-                found = self.status()
+                # a check is not repeated within 30 seconds, so ask again
+                found = self.status(
+                    **({} if found["check"]["running"] else {"check": "true"})
+                )
             else:
                 raise NotTried("проверка не закончилась за 2 минуты")
             row.checks += 1
@@ -2484,11 +2770,85 @@ class Acceptance:
             if found["state"] != "ok":
                 row.notes.append(f"состояние журнала: {found['state']}")
 
+    @contextmanager
+    def part(self, row: Row, what: str) -> Iterator[None]:
+        """One thing to remove; the others follow also when it fails."""
+        try:
+            yield
+        except Exception as err:  # noqa: BLE001
+            row.notes.append(f"{what}: {reason(err)}")
+
     def clean_up(self) -> None:
         """Remove everything the script has made; that is logged as well."""
         with self.table.row("Уборка: экспорты, дело, камеры, пользователи") as row:
-            who = self.owner
-            if self.made_events:
+            with self.part(row, "Программа не отвечает"):
+                if not self.site.call(self.owner, "GET", "/api/profile").ok:
+                    self.wait_until_up()
+            # a second time for what was busy or not reachable at first
+            for again in (False, True):
+                self._remove_all(row)
+                left = self.find_left(rf"{self.run}(_\w+| .+)")
+                if not any(left.values()):
+                    break
+                if not again:
+                    time.sleep(3)
+                    self._take(left)
+            else:
+                names = ", ".join(n for found in left.values() for n in found.values())
+                row.problems.append(f"осталось: {names}; уберите запуском с --clean")
+            row.checks += 1
+
+    def find_left(self, pattern: str) -> dict[str, dict[str, str]]:
+        """What of that name there is on the system: id and name, by kind."""
+        made = re.compile(pattern)
+
+        def read(path: str) -> Any:
+            answer = self.site.call(self.owner, "GET", path)
+            if not answer.ok:
+                raise Trouble(f"{path}: ответ {answer.status}")
+            return answer.json()
+
+        config = read("/api/config")
+        cases = {
+            case["id"]: case["name"]
+            for case in read("/api/cases")
+            if made.fullmatch(case["name"])
+        }
+        return {
+            "events": {
+                event: f"событие {event}"
+                for event in self.made_events
+                if self.site.call(self.owner, "GET", f"/api/events/{event}").ok
+            },
+            "exports": {
+                item["id"]: item["name"]
+                for item in read("/api/exports")
+                if made.fullmatch(item["name"])
+                or item.get("export_case_id", item.get("export_case")) in cases
+                or item["id"] in self.made_exports
+            },
+            "cases": cases,
+            "cameras": {n: n for n in config["cameras"] if made.fullmatch(n)},
+            "roles": {n: n for n in config["auth"]["roles"] if made.fullmatch(n)},
+            "users": {
+                user["username"]: user["username"]
+                for user in read("/api/users")
+                if made.fullmatch(user["username"])
+            },
+        }
+
+    def _take(self, left: dict[str, dict[str, str]]) -> None:
+        self.made_events, self.made_exports, self.made_cases = (
+            list(left[kind]) for kind in ("events", "exports", "cases")
+        )
+        self.made_cameras, self.made_roles, self.made_users = (
+            list(left[kind]) for kind in ("cameras", "roles", "users")
+        )
+
+    def _remove_all(self, row: Row) -> None:
+        who = self.owner
+        if self.made_events:
+            with self.part(row, "Удаление событий"):
                 self.change(
                     row,
                     "Удаление событий",
@@ -2499,7 +2859,8 @@ class Acceptance:
                     {"event_ids": self.made_events},
                     details={"total": len(self.made_events)},
                 )
-            if self.made_exports:
+        if self.made_exports:
+            with self.part(row, "Удаление экспортов"):
                 self.change(
                     row,
                     "Удаление экспортов",
@@ -2510,7 +2871,8 @@ class Acceptance:
                     {"ids": self.made_exports},
                     details={"ids": self.made_exports, "total": len(self.made_exports)},
                 )
-            for case in self.made_cases:
+        for case in self.made_cases:
+            with self.part(row, "Удаление дела"):
                 self.change(
                     row,
                     "Удаление дела",
@@ -2520,9 +2882,10 @@ class Acceptance:
                     f"/api/cases/{quote(case)}",
                     object_id=case,
                 )
-            for number, camera in enumerate(self.made_cameras):
+        for number, camera in enumerate(self.made_cameras):
+            with self.part(row, f"Удаление камеры {camera}"):
                 if number == 0:
-                    answer = self.change(
+                    self.change(
                         row,
                         "Удаление камеры",
                         who,
@@ -2531,39 +2894,27 @@ class Acceptance:
                         f"/api/cameras/{camera}",
                         camera=camera,
                     )
-                else:
-                    answer = self.config_set(
-                        row,
-                        "Камера убрана в настройках",
-                        {"cameras": {camera: ""}},
-                        end_details={"fields": [f"cameras.{camera}"]},
-                    )
-                    self._camera_entry(row, answer, "camera.delete", camera)
-            if self.made_role:
+                    continue
+                answer = self.config_set(
+                    row,
+                    "Камера убрана в настройках",
+                    {"cameras": {camera: ""}},
+                    end_details={"fields": [f"cameras.{camera}"]},
+                )
+                self._camera_entry(row, answer, "camera.delete", camera)
+        for role in self.made_roles:
+            with self.part(row, f"Удаление роли {role}"):
                 self.config_set(
                     row,
                     "Удаление роли",
-                    {"auth": {"roles": {self.role: ""}}},
+                    {"auth": {"roles": {role: ""}}},
                     "config/auth",
                 )
-                answer = self.site.call(
-                    None,
-                    "POST",
-                    "/api/login",
-                    {"user": self.guard, "password": self.passwords[self.guard]},
-                )
-                if answer.status != 429:
-                    self.want(row, "Вход с удалённой ролью", answer, 401)
-                    self.expect(
-                        row,
-                        "Вход с удалённой ролью",
-                        Person("user", self.guard),
-                        "auth.login_failed",
-                        answer,
-                        result="denied",
-                        details={"reason": "role_not_allowed"},
-                    )
-            for name in list(self.made_users):
+        if self.role in self.made_roles and self.guard in self.made_users:
+            with self.part(row, "Вход с удалённой ролью"):
+                self._sign_in_without_role(row)
+        for name in list(self.made_users):
+            with self.part(row, f"Удаление пользователя {name}"):
                 self.change(
                     row,
                     f"Удаление пользователя {name}",
@@ -2574,27 +2925,64 @@ class Acceptance:
                     object_id=name,
                 )
 
+    def _sign_in_without_role(self, row: Row) -> None:
+        answer = self.site.call(
+            None,
+            "POST",
+            "/api/login",
+            {"user": self.guard, "password": self.passwords[self.guard]},
+        )
+        if answer.status == 429:
+            return
+        self.want(row, "Вход с удалённой ролью", answer, 401)
+        self.expect(
+            row,
+            "Вход с удалённой ролью",
+            Person("user", self.guard),
+            "auth.login_failed",
+            answer,
+            result="denied",
+            details={"reason": "role_not_allowed"},
+        )
+
     def judge(self) -> None:
         """Compare everything that was done with everything that was written."""
+        whole = Row("Цепочка записей пересчитана этим скриптом", core=True)
         extra = Row("Лишних записей нет")
         order = Row("Номера подряд, без пропусков")
         names_row = Row("Рядом с номером камеры есть её название")
         secret = Row("Паролей, адресов камер и ключей в журнале нет")
-        self.table.rows += [extra, order, names_row, secret]
-        # finishes and views follow the answer
+        self.table.rows += [whole, extra, order, names_row, secret]
+        # reading begins a group, and finishes and views follow the answer
+        next(self.pages())
         time.sleep(3)
-        entries = self.entries(after=self.first_seq)
+        expected = list(self.expected)
+        self.status()
+        entries, history = self._read_all(whole)
 
         own = [e for e in entries if e["actor"] in self.people and e["via"] == "web"]
         self.ip = own[0]["ip"] if own else None
-        found = compare(self.expected, entries, set(self.people), self.ip)
-        self.table.rows[-4:-4] = [r for r in (self.signing, self.reading) if r.checks]
+        found = compare(
+            expected,
+            entries,
+            set(self.people),
+            self.ip,
+            history,
+            self.options.window * 1000,
+        )
+        self.table.rows[-5:-5] = [r for r in (self.signing, self.reading) if r.checks]
         extra.checks += 1
         extra.problems += [describe(entry) for entry in found.invented]
         if found.others:
             extra.notes.append(
                 f"записей других людей за это время: {len(found.others)}"
             )
+        lost = [e for e in found.system if e["action"] == "log.integrity_failed"]
+        whole.problems += [
+            f"программа сама записала потерю или подмену: № {entry['seq']}, "
+            f"причина {(entry['details'] or {}).get('reason')}"
+            for entry in lost
+        ]
         if found.system:
             names = sorted({entry["action"] for entry in found.system})
             extra.notes.append(f"сама программа: {', '.join(names)}")
@@ -2645,6 +3033,33 @@ class Acceptance:
                 row.problems.append(describe(entry))
         if not row.checks:
             row.skipped.append("ни у одной камеры нет отдельного названия")
+
+    def _read_all(self, row: Row) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Compute the chain over the whole log.
+
+        Returns:
+            The entries since the start of the run, and those of the hour before.
+        """
+        links: list[Link] = []
+        recent: list[dict[str, Any]] = []
+        since = self.began_ms - GROUP_MAX_MS - 60_000
+        for number, page in enumerate(self.pages()):
+            # a log can hold hundreds of thousands of entries
+            if number % 100 == 99:
+                print(f"... читаю журнал, записей: {len(links)}", flush=True)
+            links += [link(entry) for entry in page]
+            recent += [
+                entry
+                for entry in page
+                if entry["seq"] > self.first_seq or entry["ts_ms"] >= since
+            ]
+        links.reverse()
+        recent.reverse()
+        self.chain.check(links, row)
+        return (
+            [entry for entry in recent if entry["seq"] > self.first_seq],
+            [entry for entry in recent if entry["seq"] <= self.first_seq],
+        )
 
 
 def _plain(entry: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -2715,7 +3130,7 @@ def locked_log(container: str, seconds: float) -> Iterator[None]:
     process.stdin.close()
     line = process.stdout.readline().strip()
     if line != "locked":
-        raise RuntimeError(f"журнал не удалось занять: {line}")
+        raise Trouble("журнал не удалось занять")
     try:
         yield
     finally:
@@ -2735,6 +3150,10 @@ class Copy:
     CONFIG = """\
 mqtt:
   enabled: false
+record:
+  enabled: true
+  continuous:
+    days: 30
 cameras:
   acceptance:
     enabled: false
@@ -2805,7 +3224,10 @@ cameras:
             timeout=120,
         )
         if result.returncode:
-            raise RuntimeError(result.stderr.strip()[-300:])
+            print(result.stderr.strip()[-300:], file=sys.stderr)
+            raise Trouble(
+                f"вторая копия: команда не выполнена, код {result.returncode}"
+            )
         return result.stdout
 
     def wait(self) -> None:
@@ -2836,9 +3258,9 @@ cameras:
                 continue
         raise NotTried("вторая копия программы не запустилась за 4 минуты")
 
-    def restart(self, between: str = "true") -> None:
+    def restart(self, between: str = "true", text: str | None = None) -> None:
         docker("stop", "-t", "60", self.name)
-        self.shell(between)
+        self.shell(between, text)
         docker("start", self.name)
         self.wait()
 
@@ -2865,6 +3287,7 @@ def try_copy(table: Table, options: argparse.Namespace) -> None:
         "Журнал не пишется (диск полон): отказ, вход и просмотр идут",
         "Журнал заработал сам, пропуск записан",
         "Возвращена старая копия журнала: замечено",
+        "Диск архива полон: стирается старое видео, не журнал",
     )
     if options.no_copy:
         for title in titles:
@@ -2927,8 +3350,130 @@ def try_copy(table: Table, options: argparse.Namespace) -> None:
                 )
                 if found[0]["seq"] <= top:
                     row.problems.append("номера пропавших записей использованы снова")
+
+        with table.row(titles[3]) as row:
+            _fill_archive(copy, row)
     finally:
         copy.end()
+
+
+# thirty pieces of video of 10 minutes and 1 MB each, the newest two hours old
+_FOOTAGE = """
+import os, sqlite3, time
+folder = "/media/frigate/recordings/acceptance"
+os.makedirs(folder, exist_ok=True)
+log = sqlite3.connect("/config/frigate.db", timeout=30)
+known = {row[1] for row in log.execute("PRAGMA table_info(recordings)")}
+first = int(time.time()) - 7 * 3600
+for number in range(30):
+    path = f"{folder}/{number:02}.mp4"
+    with open(path, "wb") as file:
+        file.write(bytes(2**20))
+    begin = first + number * 600
+    row = dict(
+        id=f"{begin}.0-accept", camera="acceptance", path=path, start_time=begin,
+        end_time=begin + 600, duration=600, motion=1, objects=1, segment_size=1.0,
+        dBFS=0, regions=0, stream_type="main",
+    )
+    row = {name: value for name, value in row.items() if name in known}
+    marks = ",".join("?" * len(row))
+    log.execute(
+        f"INSERT INTO recordings ({','.join(row)}) VALUES ({marks})",
+        list(row.values()),
+    )
+log.commit()
+"""
+
+
+def _fill_archive(copy: Copy, row: Row) -> None:
+    """Fill the disk of the archive: old video must go, and only that."""
+    copy.restart(
+        "sed -i 's/^    enabled: false/    enabled: true/' /config/config.yml"
+        " && python3 -",
+        _FOOTAGE,
+    )
+
+    def videos() -> list[str]:
+        return copy.shell("ls /media/frigate/recordings/acceptance").split()
+
+    before = videos()
+    if len(before) != 30:
+        raise NotTried("пробное видео не создано или стёрто раньше времени")
+    Acceptance.want(row, "Действие до заполнения", copy.strict(), 200)
+    chain = Chain()
+    head = copy.site.call("admin", "GET", "/api/action_log/status").json()["head"]
+    chain.see(head["seq"], head["hash"])
+    copy.shell("head -c 200M /dev/zero > /media/frigate/fill 2>/dev/null; true")
+    row.checks += 3
+    # the free space is looked at every ten seconds
+    deadline = time.monotonic() + 90
+    while len(left := videos()) == len(before) and time.monotonic() < deadline:
+        time.sleep(2)
+    time.sleep(3)
+    left = videos()
+    if left == before:
+        row.problems.append("старое видео не стёрто за 90 секунд")
+    elif not left or left != before[-len(left) :]:
+        row.problems.append("стёрто не самое старое видео")
+    Acceptance.want(row, "Действие при полном архиве", copy.strict(), 200)
+    links = [link(entry) for page in read_pages(copy.site, "admin") for entry in page][
+        ::-1
+    ]
+    chain.check(links, row)
+    row.notes[:] = [
+        f"стёрто кусков видео: {len(before) - len(left)} из {len(before)}, "
+        f"записей журнала на месте: {len(links)}",
+        "журнал лежит на другом диске, чем архив",
+    ]
+
+
+# the names the script gives to what it makes
+LEFT_BEHIND = (
+    r"acc[0-9a-f]{1,7}(_(admin|viewer|guard|guest|role|cam1|cam2)"
+    r"| (one|custom|case|case 2|b))"
+)
+
+
+def clean_old(run: Acceptance, options: argparse.Namespace) -> int:
+    """Remove what interrupted runs have left behind, after a question."""
+    left = run.find_left(LEFT_BEHIND)
+    copies = []
+    if options.container:
+        own = (options.container, f"{options.container}-disk")
+        copies = [
+            name
+            for name in docker("ps", "-a", "--format", "{{.Names}}").split()
+            if re.fullmatch(r"action-log-copy-[0-9a-f]{6}(-disk)?", name)
+            and name not in own
+        ]
+    names = [name for found in left.values() for name in found.values()] + copies
+    if not names:
+        print("От прошлых запусков ничего не осталось.")
+        return 0
+    print("Осталось от прошлых запусков:\n  " + "\n  ".join(names))
+    if input("Удалить всё это? Напишите «да»: ").strip().lower() != "да":
+        print("Ничего не удалено.")
+        return 2
+    row = Row("Уборка")
+    run._take(left)
+    run._remove_all(row)
+    for name in copies:
+        docker("rm", "-f", name, check=False)
+        for disk in ("config", "media"):
+            docker("volume", "rm", "-f", f"{name}-{disk}", check=False)
+    still = [n for found in run.find_left(LEFT_BEHIND).values() for n in found.values()]
+    for text in (*row.problems, *row.skipped, *row.notes):
+        print(text)
+    print(f"Осталось: {', '.join(still)}" if still else "Убрано.")
+    return 1 if still else 0
+
+
+def known_head(text: str) -> tuple[int, str]:
+    """Read a number and a hash given by the operator."""
+    number, _, value = text.partition(":")
+    if not number.isdigit() or not re.fullmatch(r"[0-9a-f]{64}", value):
+        raise argparse.ArgumentTypeError("нужно НОМЕР:ХЕШ, хеш из 64 знаков")
+    return int(number), value
 
 
 def parse_options() -> argparse.Namespace:
@@ -2966,6 +3511,20 @@ def parse_options() -> argparse.Namespace:
         help="для --reading: кому журнал закрыт; пароль спросит или возьмёт из "
         "переменной ACCEPTANCE_PASSWORD_ИМЯ",
     )
+    parser.add_argument(
+        "--known",
+        action="append",
+        default=[],
+        type=known_head,
+        metavar="НОМЕР:ХЕШ",
+        help="запись и её хеш из прошлого отчёта или CSV: заметить, что журнал "
+        "переписан до этого запуска",
+    )
+    parser.add_argument(
+        "--clean",
+        action="store_true",
+        help="только убрать то, что осталось от прерванного запуска",
+    )
     parser.add_argument("--copy-memory", default="3g", help="память второй копии")
     parser.add_argument("--report", help="файл отчёта, иначе в текущей папке")
     parser.add_argument(
@@ -2980,6 +3539,28 @@ def parse_options() -> argparse.Namespace:
     return options
 
 
+STEPS = {
+    "try_known_people": "Вход людей без права читать журнал",
+    "try_users": "Пользователи и роли",
+    "try_sign_in": "Вход и выход",
+    "try_live": "Просмотр вживую",
+    "try_archive": "Просмотр архива",
+    "try_images": "Снимки и события",
+    "try_exports": "Экспорты",
+    "try_downloads": "Скачивания",
+    "try_settings": "Настройки",
+    "try_commands": "Команды камере",
+    "try_probes": "Проверка камеры",
+    "try_deletions": "Удаления и прочие изменения",
+    "try_without_sign_in": "Запросы без входа",
+    "try_reading": "Чтение журнала",
+    "wait_for_groups": "Конец групп",
+    "try_locked": "Занятый журнал",
+    "try_restart": "Перезапуск",
+    "try_kill": "Жёсткое отключение",
+}
+
+
 def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
@@ -2989,6 +3570,8 @@ def main() -> int:
     run = Acceptance(options, table)
     began = datetime.now()
     run.prepare()
+    if options.clean:
+        return clean_old(run, options)
 
     steps: list[Callable[[], None]] = [
         run.try_users,
@@ -3012,14 +3595,20 @@ def main() -> int:
     if options.container:
         steps += [run.try_locked, run.try_restart, run.try_kill]
     try:
-        with table.row("Камеры с архивом найдены") as row:
+        with table.row("Камеры с архивом найдены", core=not options.reading) as row:
             run.find_footage()
             row.checks += 1
         for step in steps:
             try:
                 step()
             except NotTried as err:
-                table.note_not_tried(step.__name__, str(err))
+                table.note_not_tried(STEPS[step.__name__], str(err))
+            except Exception as err:  # noqa: BLE001
+                text = f"проверка прервана: {reason(err)}"
+                table.rows.append(Row(STEPS[step.__name__], problems=[text]))
+            # the newest entry between two steps: nothing before it may change
+            with contextlib.suppress(Exception):
+                run.status()
         if options.reading:
             table.note_not_tried(
                 "Все действия и сбои", "включено только чтение (--reading)"
@@ -3029,6 +3618,8 @@ def main() -> int:
                 "Помощник AI: наблюдение, экспорт и кадры из чата",
                 "скрипт не отправляет кадры внешней службе",
             )
+            for title, why in UNCHECKED:
+                table.note_not_tried(title, why)
             if not options.container:
                 table.note_not_tried(
                     "Сбои: занятый журнал, отключение, полный диск, старая копия",
@@ -3041,8 +3632,7 @@ def main() -> int:
     try:
         run.judge()
     except Exception as err:  # noqa: BLE001
-        table.rows.append(Row("Сравнение с журналом", problems=[str(err)]))
-        traceback.print_exc()
+        table.rows.append(Row("Сравнение с журналом", problems=[reason(err)]))
     if options.container:
         try_copy(table, options)
 
@@ -3051,8 +3641,18 @@ def main() -> int:
     with open(name, "w", encoding="utf-8") as file:
         head = f"{began:%d.%m.%Y %H:%M}, адрес {run.site.host}:{run.site.port}."
         file.write(table.markdown(head))
+        if run.chain.heads:
+            seq = max(run.chain.heads)
+            file.write(
+                "\nПоследняя известная запись. Сохраните её не на сервере и дайте "
+                "следующему запуску:\n\n"
+                f"`--known {seq}:{run.chain.heads[seq]}`\n"
+            )
     print(f"Отчёт: {name}")
-    return 1 if table.count(FAILED) else 0
+    code = table.verdict()
+    if code == 2:
+        print("Главное не проверено: этот запуск ничего не доказывает.")
+    return code
 
 
 if __name__ == "__main__":
