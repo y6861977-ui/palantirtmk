@@ -164,7 +164,7 @@
         "description": "Параметри потоку камери і FFmpeg, включаючи бінарний шлях, args, hwaccel і per-role вихідні args.",
         "path": {
             "label": "FFmpeg шлях",
-            "description": "Шлях до FFmpeg бінарний для використання або версії alias (\"7.0\" або \"8.0\")."
+            "description": "Шлях до FFmpeg бінарний для використання або версії alias (\"8.0\")."
         },
         "global_args": {
             "label": "FFmpeg глобальні аргументи",

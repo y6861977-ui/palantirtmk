@@ -66,7 +66,7 @@
         "recordings_unknown_cameras": "The recordings disk holds video of cameras that this system does not know: {{cameras}}. Recordings that are missing from the list were left as they are. If this is the right disk, add these cameras under the same names or delete their folders",
         "settings_copy_old": "There has been no good copy of the settings, users, and action log on the recordings disk for {{days}} days. Recording goes on. Run on the server: sudo ptmk copies",
         "settings_second_copy_old": "There has been no good second copy of the settings, users, and action log for {{days}} days. Check that the USB stick, disk, or network folder for it is connected, then run on the server: sudo ptmk backup",
-        "settings_ignored": "These settings in the configuration file are ignored: {{settings}}. They point at the action log, name an FFmpeg that did not come with the program, or set a variable that can load other code. Cameras keep recording; please correct the file",
+        "settings_ignored": "These settings in the configuration file are ignored: {{settings}}. They point at the action log, name an FFmpeg that does not come with the program, or set a variable that can load other code. Cameras keep recording; please correct the file",
         "update_available": "Frigate {{version}} is available",
         "analytics_prompt": "Consider sharing anonymous usage statistics to help the developers improve Frigate",
         "models_missing": "$t(views/system:health.notices.functions.{{feature}}) is off: the model files {{files}} are missing and could not be downloaded. Connect this computer to the internet, or copy the files to {{folder}}. It then starts by itself",

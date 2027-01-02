@@ -178,7 +178,7 @@
     "ffmpeg": {
         "path": {
             "label": "FFmpeg putanja",
-            "description": "Putanja do FFmpeg izvršne datoteke koja se koristi ili alijas verzije (\"7.0\" ili \"8.0\")."
+            "description": "Putanja do FFmpeg izvršne datoteke koja se koristi ili alijas verzije (\"8.0\")."
         },
         "global_args": {
             "label": "FFmpeg globalni argumenti",

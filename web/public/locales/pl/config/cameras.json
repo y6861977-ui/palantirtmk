@@ -468,7 +468,7 @@
         },
         "description": "Wejścia strumienia kamery i opcje FFmpeg, w tym ścieżka do pliku binarnego, args, hwaccel oraz argumenty wyjściowe dla poszczególnych ról.",
         "path": {
-            "description": "Ścieżka do pliku binarnego FFmpeg lub alias wersji („7.0” lub „8.0”).",
+            "description": "Ścieżka do pliku binarnego FFmpeg lub alias wersji („8.0”).",
             "label": "Ścieżka do FFmpeg"
         },
         "global_args": {

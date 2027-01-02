@@ -302,7 +302,7 @@
     "ffmpeg": {
         "path": {
             "label": "FFmpeg dosya yolu",
-            "description": "Kullanılacak FFmpeg ikili (binary) dosyasının yolu veya bir sürüm takma adı (\"7.0\" ya da \"8.0\")."
+            "description": "Kullanılacak FFmpeg ikili (binary) dosyasının yolu veya bir sürüm takma adı (\"8.0\")."
         },
         "global_args": {
             "label": "FFmpeg genel parametreleri",
