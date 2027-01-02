@@ -200,6 +200,7 @@ Key rules enforced:
 
 - **Framework**: Python unittest
 - **Run Command**: `python3 -u -m frigate.test` (parallel groups; plain `python3 -u -m unittest` runs serially)
+- **In a container**: `testing-scripts/run-tests.sh` runs the suite with the mounts it needs; started by hand, a container fails tests that are fine. `--help` names each setting and the tests that fail without it
 - **Location**: `frigate/test/`
 - **Coverage**: Aim for comprehensive test coverage of core functionality
 - **Pattern**: Use `TestCase` classes with descriptive test method names

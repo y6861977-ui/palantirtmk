@@ -43,6 +43,7 @@
       "deleteModelFailed": "Modeli pozup bolmady: {{errorMessage}}",
       "categorizeFailed": "Suraty synpa goşup bolmady: {{errorMessage}}",
       "trainingFailed": "Modeli öwredip bolmady. Jikme-jik maglumat Frigate-iň žurnalynda.",
+      "noBaseWeights": "Model öwredilmedi: öwretmek üçin gerek bolan başlangyç agramlary ýükläp alyp bolmady. Serweri internete birikdirip, gaýtadan synanyşyň. Suratlaryňyz we öňki model üýtgemedi.",
       "trainingFailedToStart": "Modeli öwretmegi başlap bolmady: {{errorMessage}}",
       "updateModelFailed": "Modeli täzeläp bolmady: {{errorMessage}}",
       "renameCategoryFailed": "Synpyň adyny üýtgedip bolmady: {{errorMessage}}",
