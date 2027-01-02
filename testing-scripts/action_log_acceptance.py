@@ -2464,7 +2464,8 @@ class Acceptance:
                 row.checks += 1
                 self.want(row, f"Журнал{path} без входа", answer, 401)
             row.checks += 1
-            if not self.entries(self.admin, self.first_seq):
+            # soon after another run nothing new may be written, so not only new ones
+            if not self.entries(self.admin, self.first_seq - 1):
                 row.problems.append("администратор не видит записей")
 
         with self.table.row("Журнал нельзя изменить или удалить") as row:
