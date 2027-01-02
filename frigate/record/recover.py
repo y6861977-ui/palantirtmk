@@ -66,6 +66,7 @@ MIN_REST = 0.02  # seconds
 LOW_SPACE = 0.05
 
 READ_SIZE = 2**20  # bytes
+MAX_UNREADABLE = 20  # files with bad sectors, with more the disk is failing
 QUERY_BATCH = 500  # paths looked up at once
 INSERT_BATCH = 50  # rows
 NAMED_CAMERAS = 5  # unknown cameras named in the notice
@@ -196,6 +197,8 @@ class RecordingRecovery(threading.Thread):
         self._last_end: dict[tuple[str, str], float] = {}
         # whether ffprobe has recognized a sound file during this run
         self._ffprobe_works = False
+        # files of this run that the disk could not read
+        self._unreadable = 0
 
     def run(self) -> None:
         if self.config_holder.config.safe_mode:
@@ -222,6 +225,7 @@ class RecordingRecovery(threading.Thread):
         self._rows = []
         self._last_end = {}
         self._ffprobe_works = False
+        self._unreadable = 0
 
         try:
             hours = deque(self._hours())
@@ -442,7 +446,16 @@ class RecordingRecovery(threading.Thread):
 
             for name in missing:
                 started = time.monotonic()
-                self._recover_file(fd, camera, stream_type, folder, name, result)
+
+                try:
+                    self._recover_file(fd, camera, stream_type, folder, name, result)
+                except OSError as e:
+                    if e.errno != errno.EIO or self._unreadable == MAX_UNREADABLE:
+                        raise
+
+                    # the next run would end here as well, before older files
+                    self._unreadable += 1
+                    self._leave(f"{self.record_dir}/{folder}/{name}", result)
 
                 if len(self._rows) >= INSERT_BATCH:
                     self._store_rows(result)

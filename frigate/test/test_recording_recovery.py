@@ -482,12 +482,31 @@ class TestDamagedFiles(RecoveryTestCase):
         paths = [self.add_file(self.now - i * DAY, content=b"x" * 99) for i in (3, 4)]
 
         with (
+            patch.object(recover, "MAX_UNREADABLE", 1),
             patch.object(recover.os, "pread", side_effect=OSError(errno.EIO, "")),
             self.assertRaises(OSError),
         ):
             self.recovery().recover()
 
         self.assertTrue(all(map(os.path.exists, paths)))
+
+    def test_one_bad_sector_does_not_hide_older_recordings(self):
+        older = self.add_file(self.now - 3 * DAY)
+        bad = self.add_file(self.now - 2 * DAY, content=self.sound + b"bad")
+        pread = os.pread
+
+        def bad_sector(fd, *args):
+            if os.fstat(fd).st_size == len(self.sound) + 3:
+                raise OSError(errno.EIO, "")
+            return pread(fd, *args)
+
+        with patch.object(recover.os, "pread", bad_sector):
+            result = self.recovery().recover()
+
+        self.assertEqual((result.recovered, result.left), (1, 1))
+        self.assertTrue(result.finished)
+        self.assertEqual(self.listed(), {older})
+        self.assertTrue(os.path.exists(bad))
 
     def test_file_replaced_during_the_check_is_kept(self):
         path = self.add_file(self.now - 2 * DAY, content=b"")
