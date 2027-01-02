@@ -50,7 +50,7 @@
         "detector_stuck": "Detector {{detector}} was restarted after it stopped responding",
         "model_download_failed": "Downloading {{file}} for {{model}} failed: {{error}}",
         "skipped_detections": "Detection could not keep up and skipped {{pct}}% of frames for over a minute",
-        "detection_failed": "Detection of this camera keeps failing, so nothing is detected and no recordings are kept. The cause is written to the detection log every minute",
+        "detection_failed": "Detection of this camera keeps failing, so nothing is detected: no events, no reviews, no object counts. The video is kept, but without them. The cause is written to the detection log every minute",
         "ffmpeg_high_cpu": "FFmpeg CPU usage is high ({{cpu}}% average)",
         "detect_high_cpu": "Detection CPU usage is high ({{cpu}}% average)",
         "recording_audio_dropout": "Recordings have video but almost no audio, so playback in History can stall. Check the camera's audio or go2rtc's audio conversion, or record without audio using the Record (Generic, no audio) preset",

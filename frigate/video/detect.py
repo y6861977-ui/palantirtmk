@@ -56,7 +56,7 @@ from frigate.util.time import get_tomorrow_at_time
 logger = logging.getLogger(__name__)
 
 # one frame that fails is a hiccup; a camera whose frames keep failing is
-# down, and its recordings are not kept
+# down: nothing is detected for it until a frame is processed again
 DETECTION_FAILURE_NOTICE_SECONDS = 60
 
 
@@ -65,8 +65,9 @@ class FrameFailureTracker:
 
     The LoopGuard of the detection process restarts process_frames after a
     frame that fails, so the state lives outside it. While every frame keeps
-    failing, nothing is detected, and the recorder, which stores a segment
-    only after frame data later than the segment, stores nothing.
+    failing, nothing is detected, and the owner must hear of it: the recorder
+    keeps the video without detection data, but there are no events, no
+    reviews, and no object counts for the camera.
     """
 
     def __init__(self) -> None:
