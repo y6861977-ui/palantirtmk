@@ -342,7 +342,7 @@ If the copy times are consistently under 1 second but you still see the warning,
 
 <FaqItem id="i-see-the-message-warning--too-many-unprocessed-recording-segments-in-cache-for-camera-this-likely-indicates-an-issue-with-the-detect-stream" question="I see the message: WARNING : Too many unprocessed recording segments in cache for camera. This likely indicates an issue with the detect stream...">
 
-This warning means that the detect stream for the affected camera has fallen behind or stopped processing frames. Frigate's recording cache holds segments waiting to be analyzed by the detector. When more than 6 segments pile up without being processed, Frigate discards the oldest ones to prevent the cache from filling up.
+This warning means that the detect stream for the affected camera has fallen behind or stopped processing frames. Frigate's recording cache holds segments waiting to be analyzed by the detector. When more than 6 segments pile up without being processed, Frigate stores the oldest ones without motion and object data, so the video is not lost while detection fails. See [Recording while detection fails](/configuration/record#recording-while-detection-fails). Segments are only discarded if they cannot be stored either, for example because the disk is full.
 
 :::warning
 

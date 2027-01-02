@@ -771,9 +771,8 @@ class TestSegmentStartChaining(unittest.IsolatedAsyncioTestCase):
         # discarded, but capture continued through B so C chains to B's end
         maintainer = _build_chaining_maintainer(self.T0, retention="motion")
         maintainer.object_recordings_info["test_cam"] = [
-            (self.T0 + 5, [], [(0, 0, 10, 10)], []),
-            (self.T0 + 25, [], [(0, 0, 10, 10)], []),
-            (self.T0 + 1000, [], [], []),
+            (self.T0 + s, [], [(0, 0, 10, 10)] if s in (5, 25) else [], [])
+            for s in range(40)
         ]
 
         await _validate_segment(maintainer, self.T0, 0, 10.4)
