@@ -92,7 +92,7 @@ export default function OverflowStrip({
     >
       <div
         className={cn(
-          "flex min-w-0 items-center overflow-hidden whitespace-nowrap",
+          "flex min-w-0 items-center overflow-hidden whitespace-nowrap touch:-my-1 touch:py-1",
           gapClassName,
         )}
       >

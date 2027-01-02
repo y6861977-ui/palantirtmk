@@ -70,6 +70,7 @@ import { useTranslation } from "react-i18next";
 import { useAllCameraOverrides } from "@/hooks/use-config-override";
 import TriggerView from "@/views/settings/TriggerView";
 import { CameraNameLabel } from "@/components/camera/FriendlyNameLabel";
+import { useCameraFriendlyName } from "@/hooks/use-camera-friendly-name";
 import {
   Sidebar,
   SidebarContent,
@@ -2059,6 +2060,7 @@ function CameraSelectButton({
   const { t } = useTranslation(["views/settings"]);
 
   const [open, setOpen] = useState(false);
+  const cameraName = useCameraFriendlyName(selectedCamera);
 
   if (!allCameras.length) {
     return null;
@@ -2067,7 +2069,9 @@ function CameraSelectButton({
   const trigger = (
     <Button
       className="flex items-center gap-2 bg-selected smart-capitalize hover:bg-selected"
-      aria-label="Select a camera"
+      aria-label={t("cameraSetting.select", {
+        camera: selectedCamera ? cameraName : t("cameraSetting.noCamera"),
+      })}
       size="sm"
     >
       <FaVideo className="text-background dark:text-primary" />

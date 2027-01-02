@@ -33,6 +33,7 @@
  *    polls for the resulting API request.
  */
 
+import { readFileSync } from "node:fs";
 import { test, expect } from "../fixtures/frigate-test";
 
 // Semantic search config override used by multiple tests. Using model:
@@ -188,6 +189,25 @@ test.describe("Explore — content @high", () => {
     await expect(frigateApp.page.locator("#pageRoot")).toBeVisible({
       timeout: 10_000,
     });
+  });
+
+  test("the number of objects is shown only when the server sent it", async ({
+    frigateApp,
+  }) => {
+    const event = JSON.parse(
+      readFileSync("e2e/fixtures/mock-data/events.json", "utf8"),
+    )[0];
+    await frigateApp.installDefaults({
+      events: [
+        { ...event, id: "person-1", event_count: 7 },
+        { ...event, id: "car-1", label: "car" },
+      ],
+    });
+    await frigateApp.goto("/explore");
+    const page = frigateApp.page.locator("#pageRoot");
+    await expect(page.getByText("7 tracked objects")).toBeVisible();
+    await expect(page.getByText("Car", { exact: true })).toBeVisible();
+    await expect(page.getByText(/trackedObjectsCount/i)).toHaveCount(0);
   });
 
   test("search fires a /api/events request with the query", async ({

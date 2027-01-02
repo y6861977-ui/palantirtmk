@@ -154,7 +154,8 @@
   },
   "cameraSetting": {
     "camera": "Kamera",
-    "noCamera": "Kamera ýok"
+    "noCamera": "Kamera ýok",
+    "select": "Kamera saýlaň: {{camera}}"
   },
   "general": {
     "title": "Interfeýs sazlamalary",

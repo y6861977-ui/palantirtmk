@@ -146,16 +146,15 @@ function ThumbnailRow({
     navigate(`/explore?${similaritySearchParams}`);
   };
 
+  const eventCount = searchResults?.[0]?.event_count;
+
   return (
     <div className="rounded-lg bg-background_alt p-2 md:px-4">
       <div className="flex flex-row items-center text-lg smart-capitalize">
         {getTranslatedLabel(label, labelType)}
-        {searchResults && (
+        {eventCount != undefined && (
           <span className="ml-3 text-sm text-secondary-foreground">
-            {t("trackedObjectsCount", {
-              // @ts-expect-error we know this is correct
-              count: searchResults[0].event_count,
-            })}
+            {t("trackedObjectsCount", { count: eventCount })}
           </span>
         )}
         {isValidating && <ActivityIndicator className="ml-2 size-4" />}
@@ -180,7 +179,7 @@ function ThumbnailRow({
           onClick={() => handleSearch(label)}
         >
           <Tooltip>
-            <TooltipTrigger>
+            <TooltipTrigger className="touch-target">
               <BsArrowRightCircle
                 className="ml-2 text-secondary-foreground transition-all duration-300 hover:text-primary"
                 size={24}

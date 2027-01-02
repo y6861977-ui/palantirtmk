@@ -136,8 +136,8 @@ function System() {
             />
           </div>
         ) : (
-          <ScrollArea className="whitespace-nowrap">
-            <div className="flex flex-row">
+          <ScrollArea className="whitespace-nowrap touch:-my-1">
+            <div className="flex flex-row touch:py-1">
               <ToggleGroup
                 className="*:rounded-md *:px-3 *:py-4"
                 type="single"

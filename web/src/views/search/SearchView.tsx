@@ -588,8 +588,8 @@ export default function SearchView({
         )}
 
         {hasExistingSearch && (
-          <ScrollArea className="w-full whitespace-nowrap lg:ml-[35%]">
-            <div className="flex flex-row gap-2">
+          <ScrollArea className="w-full whitespace-nowrap touch:-my-1 lg:ml-[35%]">
+            <div className="flex flex-row items-center gap-2 touch:py-1">
               {selectedObjects.length == 0 ? (
                 <>
                   <SearchFilterGroup

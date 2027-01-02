@@ -103,7 +103,8 @@
   },
   "cameraSetting": {
     "camera": "Камера",
-    "noCamera": "Нет камеры"
+    "noCamera": "Нет камеры",
+    "select": "Выбрать камеру: {{camera}}"
   },
   "general": {
     "title": "Настройки интерфейса",

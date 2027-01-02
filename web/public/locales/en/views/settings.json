@@ -154,7 +154,8 @@
   },
   "cameraSetting": {
     "camera": "Camera",
-    "noCamera": "No Camera"
+    "noCamera": "No Camera",
+    "select": "Select a camera: {{camera}}"
   },
   "general": {
     "title": "UI Settings",

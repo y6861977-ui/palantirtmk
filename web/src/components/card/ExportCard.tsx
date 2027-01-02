@@ -98,11 +98,11 @@ export function CaseCard({
       </div>
       <div className="absolute bottom-2 right-3 z-40">
         <DropdownMenu>
-          <DropdownMenuTrigger>
-            <BlurredIconButton
-              aria-label={t("tooltip.caseOptions")}
-              onClick={(e) => e.stopPropagation()}
-            >
+          <DropdownMenuTrigger
+            className="touch-target"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <BlurredIconButton aria-label={t("tooltip.caseOptions")}>
               <FiMoreVertical className="size-5" />
             </BlurredIconButton>
           </DropdownMenuTrigger>
@@ -393,11 +393,11 @@ export function ExportCard({
         {!exportedRecording.in_progress && !selectionMode && (
           <div className="absolute bottom-2 right-3 z-40">
             <DropdownMenu>
-              <DropdownMenuTrigger>
-                <BlurredIconButton
-                  aria-label={t("tooltip.editName")}
-                  onClick={(e) => e.stopPropagation()}
-                >
+              <DropdownMenuTrigger
+                className="touch-target"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <BlurredIconButton aria-label={t("tooltip.editName")}>
                   <FiMoreVertical className="size-5" />
                 </BlurredIconButton>
               </DropdownMenuTrigger>
