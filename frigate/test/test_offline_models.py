@@ -25,6 +25,9 @@ from frigate.data_processing.common.audio_transcription.model import (
     AudioTranscriptionModelRunner,
     load_whisper_model,
 )
+from frigate.data_processing.common.audio_transcription.whisper import (
+    load_faster_whisper,
+)
 from frigate.data_processing.common.face import detector as face_detector
 from frigate.data_processing.common.license_plate.model import LicensePlateModelRunner
 from frigate.data_processing.model_feature import (
@@ -110,6 +113,8 @@ class OfflineTest(unittest.TestCase):
         return FrigateConfig(
             **{
                 "mqtt": {"enabled": False},
+                # the licence policy has tests of its own
+                "allow_restricted_models": True,
                 "cameras": {
                     "gate": {
                         "ffmpeg": {
@@ -246,7 +251,7 @@ class TestEveryFunctionNamesItsFiles(OfflineTest):
         link.symlink_to(blob)
 
         # the library itself is happy with both
-        with patch("faster_whisper.WhisperModel"):
+        with patch.object(load_faster_whisper(), "WhisperModel"):
             load_whisper_model("tiny", "cpu", "int8")
             blob.write_bytes(words[:-3])
 

@@ -14,13 +14,15 @@ from pathlib import Path
 
 import psutil
 import uvicorn
-from peewee import SqliteDatabase
+from peewee import PeeweeException, SqliteDatabase
 from peewee_migrate import Router
 
 from frigate.action_log import ActionLogError, NewActionLogEntry
 from frigate.action_log.commands import CommandLog
 from frigate.action_log.exports import close_unfinished_exports
+from frigate.action_log.reserve import RESERVE_NAME, Reserve
 from frigate.action_log.service import ActionLogService
+from frigate.action_log.storage import default_db_path
 from frigate.analytics.reporter import AnalyticsReporter
 from frigate.api.action_log import installation_timezone
 from frigate.api.auth import hash_password
@@ -89,6 +91,7 @@ from frigate.notices import (
     resolve_kind,
 )
 from frigate.notices.registry import NoticeRegistry
+from frigate.notices.restricted_models import report_restricted_models
 from frigate.object_detection.base import ObjectDetectProcess
 from frigate.object_detection.util import create_detection_input_shm
 from frigate.output.output import OutputProcess
@@ -115,6 +118,9 @@ from frigate.version import VERSION
 from frigate.watchdog import FrigateWatchdog
 
 logger = logging.getLogger(__name__)
+
+# without this much free space, the start takes some from the action log reserve
+DATABASE_START_BYTES = 16 * 2**20
 
 
 class FrigateApp:
@@ -208,6 +214,27 @@ class FrigateApp:
         # Queue for timeline events
         self.timeline_queue: Queue = mp.Queue()
 
+    def _make_room_for_database(self) -> None:
+        """Take space from the reserve of the action log on a full settings disk.
+
+        The database cannot even be opened without some, so a restart while the
+        disk is full would end all recording.
+        """
+        folder = os.path.dirname(self.config.database.path)
+        reserve = Reserve(
+            os.path.join(os.path.dirname(default_db_path()), RESERVE_NAME)
+        )
+
+        try:
+            while (
+                shutil.disk_usage(folder).free < DATABASE_START_BYTES
+                and os.stat(folder).st_dev == os.stat(reserve.path).st_dev
+                and reserve.release()
+            ):
+                pass
+        except OSError as e:
+            logger.warning("Unable to make room for the database: %s", e)
+
     def init_database(self) -> None:
         def vacuum_db(db: SqliteDatabase) -> None:
             logger.info("Running database vacuum")
@@ -242,6 +269,7 @@ class FrigateApp:
         # the ownership sweep covers /config and /media/frigate only, so a
         # database kept elsewhere can still be owned by root after upgrading
         exit_if_unwritable(db_files[:3])
+        self._make_room_for_database()
 
         # Migrate DB schema
         migrate_db = SqliteDatabase(db_path)
@@ -384,7 +412,7 @@ class FrigateApp:
             try:
                 with open(f"{CONFIG_DIR}/.exports", "w") as f:
                     f.write(str(datetime.datetime.now().timestamp()))
-            except PermissionError:
+            except OSError:
                 logger.error("Unable to write to /config to save export state")
 
             migrate_exports(self.config.ffmpeg, list(self.config.cameras.keys()))
@@ -809,6 +837,10 @@ class FrigateApp:
 
         self.init_auth()
 
+        # the safe mode config knows nothing about the features of the real one
+        if not self.config.safe_mode:
+            report_restricted_models(self.config.restricted_models_disabled)
+
         try:
             uvicorn.run(
                 create_fastapi_app(
@@ -852,12 +884,19 @@ class FrigateApp:
         stop_started = time.monotonic()
 
         # set an end_time on entries without an end_time before exiting
-        Event.update(
-            end_time=datetime.datetime.now().timestamp(), has_snapshot=False
-        ).where(Event.end_time == None).execute()
-        ReviewSegment.update(end_time=datetime.datetime.now().timestamp()).where(
-            ReviewSegment.end_time == None
-        ).execute()
+        now = datetime.datetime.now().timestamp()
+
+        try:
+            Event.update(end_time=now, has_snapshot=False).where(
+                Event.end_time == None
+            ).execute()
+            ReviewSegment.update(end_time=now).where(
+                ReviewSegment.end_time == None
+            ).execute()
+        except PeeweeException as e:
+            # e.g. a full disk: without the steps below the process never ends,
+            # and the container cannot start it again
+            logger.error("Unable to end the open entries: %s", e)
 
         # stop the audio process
         if self.audio_process:

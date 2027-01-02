@@ -6,8 +6,6 @@ import logging
 from collections.abc import Callable, Iterable
 from typing import Any, cast
 
-from peewee import IntegrityError
-
 from frigate.camera import PTZMetrics
 from frigate.camera.activity_manager import AudioActivityManager, CameraActivityManager
 from frigate.comms.base_communicator import Communicator
@@ -28,6 +26,7 @@ from frigate.config.config import RuntimeFilterConfig, RuntimeMotionConfig
 from frigate.config.profile_manager import ProfileManager
 from frigate.const import (
     CLEAR_ONGOING_REVIEW_SEGMENTS,
+    ENTRIES_WAITING,
     EXPIRE_AUDIO_ACTIVITY,
     INSERT_MANY_RECORDINGS,
     INSERT_PREVIEW,
@@ -45,9 +44,11 @@ from frigate.const import (
     UPDATE_REVIEW_DESCRIPTION,
     UPSERT_REVIEW_SEGMENT,
 )
-from frigate.models import Event, Previews, Recordings, ReviewSegment
+from frigate.db.held_writes import HeldWrites
+from frigate.models import Event, ReviewSegment
 from frigate.notices.registry import NoticeRegistry
 from frigate.ptz.onvif import OnvifCommandEnum, OnvifController
+from frigate.record.pending import pending_entries
 from frigate.types import ModelStatusTypesEnum, TrackedObjectUpdateTypesEnum
 from frigate.util.object import get_camera_regions_grid
 from frigate.util.services import restart_frigate
@@ -78,6 +79,7 @@ class Dispatcher:
         self.ptz_metrics = ptz_metrics
         self.comms = communicators
         self.notice_registry = notice_registry
+        self.held_reviews = HeldWrites("review items")
 
         if notice_registry is not None:
             notice_registry.subscribe(self._publish_notices)
@@ -268,22 +270,16 @@ class Dispatcher:
         def handle_restart() -> None:
             restart_frigate()
 
-        def handle_insert_many_recordings() -> None:
-            try:
-                Recordings.insert_many(payload).execute()
-            except IntegrityError:
-                logger.warning(
-                    "Batch recording insert failed, inserting rows individually"
-                )
+        def handle_insert_many_recordings() -> str | None:
+            # sent every few seconds, also without any recording
+            reviews_stored = self.held_reviews.retry()
+            pending_entries.store()
+            stored = pending_entries.insert("recordings", payload)
 
-                for recording in payload:
-                    try:
-                        Recordings.insert(recording).execute()
-                    except IntegrityError:
-                        logger.warning(
-                            "Skipping recording that is already stored: %s",
-                            recording.get(Recordings.path.name),
-                        )
+            if reviews_stored and stored and pending_entries.is_empty():
+                return None
+
+            return ENTRIES_WAITING
 
         def handle_request_region_grid() -> Any:
             camera = payload
@@ -299,13 +295,18 @@ class Dispatcher:
             return grid
 
         def handle_insert_preview() -> None:
-            Previews.insert(payload).execute()
+            pending_entries.insert("previews", [payload])
 
         def handle_upsert_review_segment() -> None:
-            ReviewSegment.insert(payload).on_conflict(
-                conflict_target=[ReviewSegment.id],
-                update=payload,
-            ).execute()
+            self.held_reviews.run(
+                payload[ReviewSegment.id.name],
+                ReviewSegment.insert(payload)
+                .on_conflict(
+                    conflict_target=[ReviewSegment.id],
+                    update=payload,
+                )
+                .execute,
+            )
 
         def handle_clear_ongoing_review_segments() -> None:
             ReviewSegment.update(end_time=datetime.datetime.now().timestamp()).where(

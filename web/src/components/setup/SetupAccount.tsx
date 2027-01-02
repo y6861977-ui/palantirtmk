@@ -3,6 +3,7 @@ import CreateUserDialog from "@/components/overlay/CreateUserDialog";
 import SetPasswordDialog from "@/components/overlay/SetPasswordDialog";
 import { Button } from "@/components/ui/button";
 import { AuthContext } from "@/context/auth-context";
+import { getPasswordErrorMessage } from "@/utils/passwordUtil";
 import axios from "axios";
 import { useCallback, useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -26,7 +27,7 @@ export default function SetupAccount({
   onBack,
   onSkip,
 }: SetupAccountProps) {
-  const { t } = useTranslation(["views/setup"]);
+  const { t } = useTranslation(["views/setup", "views/settings"]);
   const { auth } = useContext(AuthContext);
 
   const {
@@ -60,9 +61,11 @@ export default function SetupAccount({
         })
         .catch((error) => {
           setPasswordError(
-            error.response?.data?.message ||
-              error.response?.data?.detail ||
+            getPasswordErrorMessage(
+              error,
+              t,
               t("setupWizard.errors.saveFailed"),
+            ),
           );
         })
         .finally(() => setPasswordSaving(false));
@@ -80,9 +83,11 @@ export default function SetupAccount({
         })
         .catch((error) => {
           toast.error(
-            error.response?.data?.message ||
-              error.response?.data?.detail ||
+            getPasswordErrorMessage(
+              error,
+              t,
               t("setupWizard.account.userFailed"),
+            ),
           );
         }),
     [mutateUsers, t],

@@ -64,12 +64,15 @@
         "action_log_entries_lost": "Hereketler žurnaly ýazylmaýarka ýitirilen ýazgylar: {{count}}",
         "action_log_checkpoint_missing": "Hereketler žurnalynyň barlag belgisi ýok. Ýazgylar diski çalşylandan soň bu kadaly ýagdaý; başga ýagdaýda ony biri pozan bolup biler",
         "recordings_unknown_cameras": "Ýazgylar diskinde bu ulgamda ýok kameralaryň wideosy bar: {{cameras}}. Sanawda ýok ýazgylar üýtgedilmän galdyryldy. Disk dogry bolsa, bu kameralary şol atlar bilen goşuň ýa-da olaryň bukjalaryny pozuň",
+        "settings_copy_old": "Ýazgy diskinde sazlamalaryň, ulanyjylaryň we hereketler žurnalynyň gowy nusgasy {{days}} gün bäri ýok. Wideo ýazgysy dowam edýär. Serwerde ýerine ýetiriň: sudo ptmk copies",
+        "settings_second_copy_old": "Sazlamalaryň, ulanyjylaryň we hereketler žurnalynyň gowy ikinji nusgasy {{days}} gün bäri ýok. Onuň üçin USB ýygnaýjynyň ýa-da tor bukjasynyň birikdirilendigini barlaň we serwerde ýerine ýetiriň: sudo ptmk backup",
         "settings_ignored": "Sazlama faýlyndaky şu sazlamalar işlemeýär: {{settings}}. Olar hereketler žurnalyna barýar, programma bilen gelmedik FFmpeg-i görkezýär ýa-da başga kody ýükläp bilýän üýtgeýjini goýýar. Kameralar ýazýar; faýly düzediň",
         "update_available": "Frigate {{version}} çykdy",
         "analytics_prompt": "Işläp düzüjilere Frigate-i gowulandyrmaga kömek etmek üçin anonim ulanyş maglumatyny paýlaşyp bilersiňiz",
         "models_missing": "$t(views/system:health.notices.functions.{{feature}}) işlemeýär: {{files}} model faýllary ýok we olary ýükläp bolmady. Kompýuteri internete birikdiriň ýa-da faýllary {{folder}} papkasyna göçüriň. Soňra ol özi işläp başlar",
         "models_damaged": "$t(views/system:health.notices.functions.{{feature}}) işlemeýär: {{folder}} papkasyndaky {{files}} model faýllary açylmady, olar zaýalanan bolmagy mümkin. Olary çalşyň ýa-da täzeden ýüklenmegi üçin pozuň. Soňra ol özi işläp başlar",
         "storage_space_low": "Disk dolup barýar (boş ýer: {{free_gb}} GB), köne ýazgylary pozmak kömek etmeýär. Ýazgy bes edilip bilner. Diskden artykmaç faýllary pozuň ýa-da uly disk goýuň",
+        "settings_disk_full": "Sazlamalaryň we maglumat bazasynyň diski doldy. Wideo ýazylmagyny dowam edýär, ýöne täze ýazgylar diňe ýer boşandan soň arhiwde görner, sazlamalary bolsa üýtgedip bolmaýar. Ulgam diskinden artykmaç faýllary pozuň",
         "storage_retention_short": "Saýlanan saklanyş möhleti üçin disk kiçi: takmynan {{needed_gb}} GB gerek, ýazgylar üçin {{available_gb}} GB bar. Iň köne wideo möhletinden öň pozular. Ýazgy sazlamalarynda saklanyş möhletini azaldyň ýa-da uly disk goýuň",
         "storage_filled_by_others": "Diski ýazgy däl faýllar doldurýar: {{used_gb}} GB ýer tutuldy, şondan diňe {{recordings_gb}} GB ýazgy. Ýazgyda boşluklar bolup biler. Diskden artykmaç faýllary pozuň ýa-da olary döredýän programmany togtadyň",
         "recording_failed": "Ýazgyda näsazlyk bar. {{reason}}"
@@ -80,7 +83,8 @@
         "bird_classification": "Guş tanamak",
         "license_plates": "Awtoulag belgisini tanamak",
         "audio_transcription": "Ýazgylardaky sesi teksde öwürmek",
-        "live_transcription": "Göni ýaýlymdaky sesi teksde öwürmek"
+        "live_transcription": "Göni ýaýlymdaky sesi teksde öwürmek",
+        "{{feature}}": "{{feature}}"
       },
       "reasons": {
         "disk_full": "Disk doldy, täze wideo saklanmaýar. Diskden artykmaç faýllary pozuň ýa-da saklanyş möhletini azaldyň",

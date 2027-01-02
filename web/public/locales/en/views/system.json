@@ -64,12 +64,15 @@
         "action_log_entries_lost": "{{count}} action log entries were lost while the log could not be written",
         "action_log_checkpoint_missing": "The checkpoint of the action log is missing. This is normal after the recordings disk was replaced; otherwise someone may have removed it",
         "recordings_unknown_cameras": "The recordings disk holds video of cameras that this system does not know: {{cameras}}. Recordings that are missing from the list were left as they are. If this is the right disk, add these cameras under the same names or delete their folders",
+        "settings_copy_old": "There has been no good copy of the settings, users, and action log on the recordings disk for {{days}} days. Recording goes on. Run on the server: sudo ptmk copies",
+        "settings_second_copy_old": "There has been no good second copy of the settings, users, and action log for {{days}} days. Check that the USB stick, disk, or network folder for it is connected, then run on the server: sudo ptmk backup",
         "settings_ignored": "These settings in the configuration file are ignored: {{settings}}. They point at the action log, name an FFmpeg that did not come with the program, or set a variable that can load other code. Cameras keep recording; please correct the file",
         "update_available": "Frigate {{version}} is available",
         "analytics_prompt": "Consider sharing anonymous usage statistics to help the developers improve Frigate",
         "models_missing": "$t(views/system:health.notices.functions.{{feature}}) is off: the model files {{files}} are missing and could not be downloaded. Connect this computer to the internet, or copy the files to {{folder}}. It then starts by itself",
         "models_damaged": "$t(views/system:health.notices.functions.{{feature}}) is off: the model files {{files}} in {{folder}} could not be loaded and are probably damaged. Replace them, or delete them to download them again. It then starts by itself",
         "storage_space_low": "The disk is almost full ({{free_gb}} GB free), and deleting old recordings does not help. Recording may stop. Remove other files from the disk or install a larger one",
+        "settings_disk_full": "The disk with the settings and the database is full. Video is still recorded, but the newest recordings will only appear in the archive once there is space, and settings cannot be changed. Remove other files from the system disk",
         "storage_retention_short": "The disk is too small for the chosen retention: about {{needed_gb}} GB are needed, {{available_gb}} GB are available for recordings. The oldest video will be deleted early. Reduce the retention days in the recording settings or install a larger disk",
         "recording_failed": "Problem with recording. {{reason}}",
         "storage_filled_by_others": "Something other than recordings is filling the disk: {{used_gb}} GB are used, only {{recordings_gb}} GB of them are recordings. Recordings may have gaps. Remove the other files from the disk or stop the program that writes them"
@@ -80,7 +83,8 @@
         "bird_classification": "Bird recognition",
         "license_plates": "License plate recognition",
         "audio_transcription": "Transcription of recordings",
-        "live_transcription": "Live transcription"
+        "live_transcription": "Live transcription",
+        "{{feature}}": "{{feature}}"
       },
       "reasons": {
         "disk_full": "The disk is full, new video is not saved. Remove other files from the disk or reduce the retention days",
@@ -88,7 +92,11 @@
         "disk_missing": "The disk for recordings is not connected. Video is saved to the system disk for now, where space is limited. Check the cable and power of the disk, then restart the computer",
         "disk_error": "The disk does not respond, new video is not saved. Check the cable and power of the disk, then restart the computer. If that does not help, replace the disk",
         "system_disk_reserve": "The disk for recordings is not connected and the system disk is almost full, so new video is not saved. Check the cable and power of the disk, then restart the computer",
-        "other": "New video cannot be saved to the disk. Restart the computer, and if that does not help, contact whoever installed the system"
+        "other": "New video cannot be saved to the disk. Restart the computer, and if that does not help, contact whoever installed the system",
+        "restricted_semantic_search_disabled": "Smart search is switched off: the licence of its model jina-clip-v2 does not allow commercial use. The index and the settings are kept. Choose the model jinav1, or, with permission for this model, set allow_restricted_models to true in config.yml and restart",
+        "restricted_face_recognition_disabled": "Face recognition is switched off: the licence of its models forbids commercial use or is unclear. The face library and the settings are kept. With permission for these models, set allow_restricted_models to true in config.yml and restart",
+        "restricted_bird_disabled": "Bird classification is switched off: the licence of its model is unclear. The settings are kept. With permission for this model, set allow_restricted_models to true in config.yml and restart",
+        "restricted_lpr_disabled": "License plate recognition is switched off: the licence of its model is unclear. The plates found so far and the settings are kept. With permission for this model, set allow_restricted_models to true in config.yml and restart"
       },
       "streamPrefix": "Stream {{index}}: {{message}}",
       "streamPrefixRestream": "Stream {{index}} (via go2rtc): {{message}}",

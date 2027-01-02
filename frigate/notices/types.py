@@ -125,6 +125,15 @@ _KINDS = (
         counts_repeats=False,
         lasting=True,
     ),
+    # the disk with the database and the settings has no space left
+    NoticeKind(
+        "settings_disk_full",
+        NoticeSeverity.error,
+        "system",
+        link="/system#storage",
+        counts_repeats=False,
+        lasting=True,
+    ),
     # recordings of one camera are not reaching the archive disk
     NoticeKind(
         "recording_failed",
@@ -133,6 +142,36 @@ _KINDS = (
         link="/system#cameras",
         counts_repeats=False,
         lasting=True,
+    ),
+    # features switched off at startup because their models have a
+    # non-commercial or unclear licence and are not expressly allowed
+    NoticeKind(
+        "restricted_semantic_search_disabled",
+        NoticeSeverity.warning,
+        "system",
+        link="/settings",
+        counts_repeats=False,
+    ),
+    NoticeKind(
+        "restricted_face_recognition_disabled",
+        NoticeSeverity.warning,
+        "system",
+        link="/settings",
+        counts_repeats=False,
+    ),
+    NoticeKind(
+        "restricted_bird_disabled",
+        NoticeSeverity.warning,
+        "system",
+        link="/settings",
+        counts_repeats=False,
+    ),
+    NoticeKind(
+        "restricted_lpr_disabled",
+        NoticeSeverity.warning,
+        "system",
+        link="/settings",
+        counts_repeats=False,
     ),
     NoticeKind(
         "object_processing_behind",
@@ -185,6 +224,23 @@ _KINDS = (
         "system",
         link="/system#storage",
         counts_repeats=False,
+        reportable=False,
+    ),
+    # the nightly copies of the installation kit, see settings_copies.py
+    NoticeKind(
+        "settings_copy_old",
+        NoticeSeverity.warning,
+        "system",
+        counts_repeats=False,
+        lasting=True,
+        reportable=False,
+    ),
+    NoticeKind(
+        "settings_second_copy_old",
+        NoticeSeverity.warning,
+        "system",
+        counts_repeats=False,
+        lasting=True,
         reportable=False,
     ),
     # settings in the file that the program does not follow

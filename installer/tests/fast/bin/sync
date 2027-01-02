@@ -1,0 +1,4 @@
+#!/bin/bash
+# Fake sync: with /fake/hang the second place does not answer any more.
+case "$PWD/" in "${PTMK_SECOND:-/run/ptmk-second}"/*) [ ! -e /fake/hang ] || exec /usr/bin/sleep 300 ;; esac
+exec /usr/bin/sync "$@"

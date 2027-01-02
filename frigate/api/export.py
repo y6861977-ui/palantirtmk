@@ -68,6 +68,7 @@ from frigate.api.defs.response.export_response import (
 )
 from frigate.api.defs.response.generic_response import GenericResponse
 from frigate.api.defs.tags import Tags
+from frigate.api.deletion import delete_export, refuse_if_unwritable
 from frigate.api.media_auth import deny_response_for_media_uri
 from frigate.const import CLIPS_DIR, EXPORT_DIR
 from frigate.jobs.export import (
@@ -680,15 +681,16 @@ def delete_export_case(case_id: str, request: Request, delete_exports: bool = Fa
 
         exports = list(Export.select().where(Export.export_case == case_id))
         for export in exports:
-            Path(export.video_path).unlink(missing_ok=True)
-            if export.thumb_path:
-                Path(export.thumb_path).unlink(missing_ok=True)
-            export.delete_instance()
+            delete_export(export)
     else:
         # Unassign exports from this case but keep the exports themselves
-        Export.update(export_case=None).where(Export.export_case == case_id).execute()
+        with refuse_if_unwritable():
+            Export.update(export_case=None).where(
+                Export.export_case == case_id
+            ).execute()
 
-    case.delete_instance()
+    with refuse_if_unwritable():
+        case.delete_instance()
 
     return JSONResponse(
         content={"success": True, "message": "Successfully deleted export case."}
@@ -1312,20 +1314,21 @@ def bulk_delete_exports(request: Request, body: ExportBulkDeleteBody):
                 status_code=400,
             )
 
-    for export in exports:
-        Path(export.video_path).unlink(missing_ok=True)
-        if export.thumb_path:
-            Path(export.thumb_path).unlink(missing_ok=True)
+    deleted: list[Export] = []
 
-    Export.delete().where(Export.id << body.ids).execute()
-
-    set_finish_details(
-        request,
-        {
-            "deleted": len(exports),
-            "cameras": camera_details(export.camera for export in exports),
-        },
-    )
+    try:
+        for export in exports:
+            delete_export(export)
+            deleted.append(export)
+    finally:
+        # also when one is refused: the earlier exports are gone
+        set_finish_details(
+            request,
+            {
+                "deleted": len(deleted),
+                "cameras": camera_details(export.camera for export in deleted),
+            },
+        )
 
     return JSONResponse(
         content={
