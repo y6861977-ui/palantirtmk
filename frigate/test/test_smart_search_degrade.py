@@ -63,6 +63,12 @@ class TestMaintainer(SmartSearchTestCase):
         maintainer._start_model_features(self.database())
         return maintainer
 
+    def test_the_notice_is_dropped_when_smart_search_is_off(self) -> None:
+        config = build_config(enabled=False)
+        with patch(MODULE + "resolve_kind") as resolve_kind:
+            self.start(config)
+        resolve_kind.assert_called_once_with("smart_search_unavailable")
+
     def features(self, maintainer: EmbeddingMaintainer) -> list[str]:
         return [c.args[0] for c in maintainer._add_model_feature.call_args_list]
 

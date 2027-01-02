@@ -259,6 +259,9 @@ class EmbeddingMaintainer(threading.Thread):
         and the rest do not need these tables.
         """
         if not self.config.semantic_search.enabled:
+            # an unavailable smart search that was switched off since the
+            # notice must not keep it for ever
+            resolve_kind("smart_search_unavailable")
             return None
 
         try:
