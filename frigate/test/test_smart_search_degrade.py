@@ -20,6 +20,7 @@ MODULE = "frigate.embeddings.maintainer."
 
 def build_config(enabled: bool = True) -> FrigateConfig:
     return FrigateConfig(
+        allow_restricted_models=True,
         mqtt={"enabled": False},
         semantic_search={"enabled": enabled},
         face_recognition={"enabled": True},
