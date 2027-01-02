@@ -199,6 +199,12 @@ Because recording segments are written in 10 second chunks, pre-capture timing d
 
 Pre and post capture footage is included in the **recording timeline**, visible in the History view. Note that pre/post capture settings only affect which recording segments are **retained on disk**. They do not change the start and end points shown in the UI. The History view will still center on the review item's actual time range, but you can scrub backward and forward through the retained pre/post capture footage on the timeline. The Explore view shows object-specific clips that are trimmed to when the tracked object was actually visible, so pre/post capture time will not be reflected there.
 
+## Recording While Detection Fails
+
+If object detection of a camera stops or fails, nobody knows whether the video shows motion or an alert. Frigate then stores all video of the camera, also when only motion, alerts or detections are configured to be kept, because otherwise an incident during the failure would be lost. The same applies to a segment of which more than 6 seconds were not processed.
+
+These recordings have no motion and object data. They are kept for the longest of the configured periods (continuous, motion, alerts and detections). While the failure lasts, a camera without continuous recording needs as much space as one with it. If the disk fills up, the oldest recordings are deleted first, as usual.
+
 ## Configuring Recording Retention
 
 Frigate supports both continuous and tracked object based recordings with separate retention modes and retention periods.
