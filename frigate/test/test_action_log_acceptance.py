@@ -262,6 +262,8 @@ class TestSecondCopy(AcceptanceTestCase):
             def call(self, who: str, method: str, path: str, body: Any = None) -> Any:
                 calls.append((method, path))
                 if path == "/api/users/admin/password":
+                    if body.get("old_password") != current[0]:
+                        return answer(400)
                     current[0] = body["password"]
                     return answer(200)
                 return answer(403 if current[0] == "printed" else 200)

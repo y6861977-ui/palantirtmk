@@ -3280,7 +3280,10 @@ cameras:
         """Replace the printed password: with it the program can refuse the rest."""
         new = f"Zq7-{secrets.token_hex(12)}"
         answer = self.site.call(
-            "admin", "PUT", "/api/users/admin/password", {"password": new}
+            "admin",
+            "PUT",
+            "/api/users/admin/password",
+            {"password": new, "old_password": self.password},
         )
         if not answer.ok:
             raise Trouble(f"вторая копия: пароль не сменён, ответ {answer.status}")
