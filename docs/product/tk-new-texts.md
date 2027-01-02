@@ -461,6 +461,12 @@
 | `health.notices.reasons.system_disk_reserve` | Диск для записей не подключен, а системный диск почти заполнен, поэтому новое видео не сохраняется. Проверьте кабель и питание диска, затем перезагрузите компьютер | Ýazgylar üçin disk birikdirilmedik, ulgam diski bolsa dolup barýar, şonuň üçin täze wideo saklanmaýar. Diskiň kabelini we elektrik üpjünçiligini barlaň, soňra kompýuteri täzeden işlediň | 7, 13 |
 | `health.notices.reasons.other` | Новое видео не удается сохранить на диск. Перезагрузите компьютер, а если не поможет, обратитесь к тому, кто устанавливал систему | Täze wideony diskde saklap bolmady. Kompýuteri täzeden işlediň, kömek etmese, ulgamy guran adama ýüz tutuň | 7 |
 
+## Обучение модели (`views/classificationModel.json`)
+
+| Ключ | Русский | Туркменский | Вопрос |
+| --- | --- | --- | --- |
+| `toast.error.noBaseWeights` | Модель не обучена: не удалось скачать начальные веса, без которых обучение невозможно. Подключите сервер к интернету и попробуйте ещё раз. Ваши изображения и прежняя модель не изменились. | Model öwredilmedi: öwretmek üçin gerek bolan başlangyç agramlary ýükläp alyp bolmady. Serweri internete birikdirip, gaýtadan synanyşyň. Suratlaryňyz we öňki model üýtgemedi. | «Веса» модели переведены дословно как «agramlar». Есть ли принятое слово? |
+
 ## Названия звуков (`audio.json`)
 
 | Ключ | Русский | Туркменский | Вопрос |
