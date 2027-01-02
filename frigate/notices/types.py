@@ -224,6 +224,7 @@ _KINDS = (
         "system",
         link="/system#storage",
         counts_repeats=False,
+        lasting=True,
         reportable=False,
     ),
     # the nightly copies of the installation kit, see settings_copies.py

@@ -16,6 +16,7 @@ from peewee import SqliteDatabase
 
 from frigate.config import FrigateConfig
 from frigate.models import Previews, Recordings, ReviewSegment, UserReviewStatus
+from frigate.notices.types import NOTICE_KINDS
 from frigate.record import recover
 from frigate.record.cleanup import RecordingCleanup
 from frigate.record.pending import PendingEntries, archive_unsearched
@@ -627,6 +628,9 @@ class TestLimits(RecoveryTestCase):
         result = self.recovery("front", "warehouse").recover()
         self.assertEqual((result.recovered, result.deleted), (2, 2))
         self.resolve_notice.assert_called_once_with("recordings_unknown_cameras")
+
+    def test_hidden_notice_returns_with_the_next_strange_archive(self):
+        self.assertTrue(NOTICE_KINDS[recover.NOTICE_KIND].acknowledgeable)
 
     def test_removed_camera_with_rows_is_known(self):
         self.add_row(self.now - 3 * DAY, "old")
